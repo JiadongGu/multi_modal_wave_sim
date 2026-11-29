@@ -19,8 +19,8 @@ before any timing run. "Pass" criteria are fixed in advance; record failures, do
 
 | # | What | How | Pass / record |
 |---|---|---|---|
-| A1 | Why it dropped off at 2026-11-19 23:27:51 EST | `journalctl --list-boots`; `journalctl -b <that boot> --since "2026-11-19 22:30" --until "2026-11-19 23:40"`; `-k` for kernel; grep `Xid`, `NVRM`, `thermal`, `oom`, `watchdog`, `BUG`, `panic` | Record what is (or is not) there. Second silent stop in a week (first: 2026-11-13 06:30) |
-| A2 | Install a health logger | cron or tmux loop, every 60 s: `date`, `nvidia-smi --query-gpu=temperature.gpu,power.draw,memory.used,utilization.gpu`, `uptime`, `free -m` → `~/health.log` | Logger running; the next freeze leaves evidence |
+| A1 | Why it dropped off at 2026-11-19 23:27:51 EST | `python3 tools/lab/postmortem.py --boot <that boot>` (find it with `journalctl --list-boots`); recovery steps in `docs/LAB_RECOVERY.md` | Record the verdict and flagged lines. Second silent stop in a week (first: 2026-11-13 06:30). No health log existed then, so the verdict rests on the boot records |
+| A2 | Start the health logger | `tmux new -d -s health "python3 ~/dev/mmws-usv-core/tools/lab/health.py"` (by hand after each boot; the account is shared) | `~/health/health-<date>.csv` gains a line a minute |
 | A3 | Backup route | `hostname -I` → note the campus IP in memory | Recorded |
 | A4 | Driver and kernel unchanged | `uname -r`, `nvidia-smi`, `dkms status` | Kernel 6.8.0-149, driver 565.77 (or note what changed) |
 
