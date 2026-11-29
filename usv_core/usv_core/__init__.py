@@ -20,7 +20,8 @@ from .adapters import ConventionAdapter
 from .spectrum import SeaCfg, WaveComponents
 from .waves import FlatWater, SeaView, SineWaveField, WaveField
 from .fleet import Fleet, VesselGroup
-from .world import Berths, Shape, WorldObjects, box, capsule, circle, footprint_outline, place_outline, polyline
+from .world import (Berths, Shape, VesselBoxes, WorldObjects, box, capsule, circle, footprint_outline, place_outline,
+                    polyline, ray_ranges)
 from .hull import ColumnBuoyancy, HullCfg, HullGeometry
 from .damping import DampingCfg, HydroDamping
 from .propulsion import ActuatorCfg, Actuators, ThrusterCfg, TwinThruster
@@ -38,6 +39,7 @@ __all__ = [
     "Berths",
     "Fleet",
     "Shape",
+    "VesselBoxes",
     "WorldObjects",
     "box",
     "capsule",
@@ -45,6 +47,7 @@ __all__ = [
     "footprint_outline",
     "place_outline",
     "polyline",
+    "ray_ranges",
     "SeaView",
     "VesselGroup",
     "SeaCfg",

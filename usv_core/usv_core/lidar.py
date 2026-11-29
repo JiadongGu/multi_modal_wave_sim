@@ -67,7 +67,14 @@ class SeaLidar:
     def num_rays(self) -> int:
         return self.directions.shape[0]
 
-    def scan(self, state: BodyState, sea, t) -> LidarScan:
+    def scan(self, state: BodyState, sea, t, objects=None, vessels=None, rows=None, self_slot=None) -> LidarScan:
+        """One scan for every row of `state`. Rays stop at the first thing they hit: the sea and, if given,
+        `objects` (world.WorldObjects: obstacles, docks, walls) and `vessels` (world.VesselBoxes: other hulls).
+
+        rows       [N] world of each row (default: row i is world i). `sea` must already answer per row
+                   (a world sea when rows are worlds, or its select(rows) view; see fleet.VesselGroup.sea)
+        self_slot  [N] each row's own slot in `vessels` (from VesselBoxes.build), so a lidar never sees its hull
+        """
         c, n, r = self.cfg, state.num_envs, self.num_rays
         origin = state.pos + body_to_world(state.quat, self.mount.expand(n, 3))             # [N, 3]
         d = body_to_world(state.quat, self.directions.expand(n, -1, -1))                    # [N, R, 3]
@@ -114,6 +121,24 @@ class SeaLidar:
 
         ranges = torch.where(found, high, torch.full_like(high, math.inf))
         ranges = torch.where(submerged, torch.zeros_like(ranges), ranges)
+        if objects is not None or vessels is not None:
+            from .world import BOX, ray_ranges
+
+            w = torch.arange(n, device=o.device) if rows is None else torch.as_tensor(rows, dtype=torch.long, device=o.device)
+            if objects is not None:
+                g = lambda x: x[w]
+                ranges = torch.minimum(ranges, ray_ranges(o, d, g(objects.kind), g(objects.a), g(objects.b), g(objects.radius),
+                                                          g(objects.yaw), g(objects.top), g(objects.active), c.max_range))
+            if vessels is not None and vessels.active.shape[1] > 0:
+                active = vessels.active[w].clone()
+                if self_slot is not None:
+                    own = torch.as_tensor(self_slot, dtype=torch.long, device=o.device)
+                    mine = own >= 0
+                    active[mine.nonzero(as_tuple=False).squeeze(-1), own[mine]] = False
+                kind = torch.full_like(active, BOX, dtype=torch.long)
+                zeros = torch.zeros_like(vessels.yaw[w])
+                ranges = torch.minimum(ranges, ray_ranges(o, d, kind, vessels.centre[w], vessels.half[w], zeros,
+                                                          vessels.yaw[w], vessels.top[w], active, c.max_range))
         hits = torch.where(torch.isfinite(ranges)[..., None], o + torch.nan_to_num(ranges, posinf=0.0)[..., None] * d,
                            torch.full_like(o, math.inf))
         return LidarScan(ranges, hits)

@@ -217,3 +217,132 @@ class Berths:
         dist = (pos[:, :2] - p).norm(dim=-1)
         err = torch.atan2(torch.sin(yaw - h), torch.cos(yaw - h))
         return dist, err
+
+
+# ---------------------------------------------------------------------------------------- rays (for the lidar)
+
+def _interval_circle(ox, oy, dx, dy, cx, cy, r):
+    """Ray parameter interval (s_in, s_out) where the horizontal track is inside a circle; (inf, -inf) if never."""
+    A = dx * dx + dy * dy
+    px, py = ox - cx, oy - cy
+    B = 2.0 * (dx * px + dy * py)
+    C = px * px + py * py - r * r
+    disc = B * B - 4.0 * A * C
+    flat = A < 1e-12                                     # vertical ray: inside for all s, or never
+    sq = torch.sqrt(disc.clamp_min(0.0))
+    A_ = torch.where(flat, torch.ones_like(A), A)
+    s_in, s_out = (-B - sq) / (2.0 * A_), (-B + sq) / (2.0 * A_)
+    inf = torch.full_like(s_in, math.inf)
+    miss = (disc < 0.0) & ~flat
+    s_in = torch.where(miss, inf, s_in)
+    s_out = torch.where(miss, -inf, s_out)
+    s_in = torch.where(flat, torch.where(C <= 0.0, -inf, inf), s_in)
+    s_out = torch.where(flat, torch.where(C <= 0.0, inf, -inf), s_out)
+    return s_in, s_out
+
+
+def _interval_box(ox, oy, dx, dy, cx, cy, hx, hy, yaw):
+    """Same for a rotated rectangle (slab method in the box's own frame)."""
+    c, s = torch.cos(yaw), torch.sin(yaw)
+    rx, ry = ox - cx, oy - cy
+    lo = [c * rx + s * ry, -s * rx + c * ry]
+    ld = [c * dx + s * dy, -s * dx + c * dy]
+    s_in = torch.full_like(ox, -math.inf)
+    s_out = torch.full_like(ox, math.inf)
+    for o_, d_, h_ in ((lo[0], ld[0], hx), (lo[1], ld[1], hy)):
+        level = d_.abs() < 1e-12
+        safe = torch.where(level, torch.ones_like(d_), d_)
+        t1, t2 = (-h_ - o_) / safe, (h_ - o_) / safe
+        near, far = torch.minimum(t1, t2), torch.maximum(t1, t2)
+        inside_slab = o_.abs() <= h_
+        near = torch.where(level, torch.where(inside_slab, torch.full_like(near, -math.inf), torch.full_like(near, math.inf)), near)
+        far = torch.where(level, torch.where(inside_slab, torch.full_like(far, math.inf), torch.full_like(far, -math.inf)), far)
+        s_in, s_out = torch.maximum(s_in, near), torch.minimum(s_out, far)
+    return s_in, s_out
+
+
+def _first_hit(s_in, s_out, oz, dz, top, max_range):
+    """First hit on a solid that is the outline extruded from below the water up to `top`: the side where the
+    ray enters the outline below the top, or the top face for a ray that comes down onto it. inf if none."""
+    valid = (s_in <= s_out) & (s_out >= 0.0)
+    s_enter = s_in.clamp_min(0.0)
+    z_enter = oz + dz * s_enter
+    side = valid & (z_enter <= top)
+    safe_dz = torch.where(dz.abs() < 1e-9, torch.full_like(dz, -1e-9), dz)
+    s_top = (top - oz) / safe_dz
+    on_top = valid & ~side & (dz < 0.0) & (s_top >= s_enter) & (s_top <= s_out)
+    hit = torch.where(side, s_enter, torch.where(on_top, s_top, torch.full_like(s_in, math.inf)))
+    return torch.where(hit <= max_range, hit, torch.full_like(hit, math.inf))
+
+
+def ray_ranges(o, d, kind, a, b, radius, yaw, top, active, max_range: float) -> torch.Tensor:
+    """[B, R] distance along each ray to the first shape it hits (inf if none).
+
+    o, d: [B, R, 3] ray origins and unit directions (voyage frame). Shape tensors are [B, S] / [B, S, 2], one row
+    of slots per ray row. Shapes are looped over one slot at a time so memory stays at one [B, R] per term.
+    A box's corner rounding is ignored here (sharp corners); capsules are a box plus two end circles."""
+    ox, oy, oz = o[..., 0], o[..., 1], o[..., 2]
+    dx, dy, dz = d[..., 0], d[..., 1], d[..., 2]
+    best = torch.full_like(ox, math.inf)
+    for k in range(kind.shape[1]):
+        if not bool(active[:, k].any()):
+            continue
+        col = lambda t: t[:, k, None]                            # [B, 1] -> broadcasts over rays
+        kk, on, h = kind[:, k, None], active[:, k, None], col(top)
+        ax, ay, bx, by, r = a[:, k, 0, None], a[:, k, 1, None], b[:, k, 0, None], b[:, k, 1, None], col(radius)
+        # circle (also each end of a capsule)
+        hit_c = _first_hit(*_interval_circle(ox, oy, dx, dy, ax, ay, r), oz, dz, h, max_range)
+        hit_e = _first_hit(*_interval_circle(ox, oy, dx, dy, bx, by, r), oz, dz, h, max_range)
+        # box, and the middle of a capsule as a box along its segment
+        seg_len = torch.sqrt((bx - ax) ** 2 + (by - ay) ** 2)
+        seg_yaw = torch.atan2(by - ay, bx - ax)
+        hit_m = _first_hit(*_interval_box(ox, oy, dx, dy, 0.5 * (ax + bx), 0.5 * (ay + by), 0.5 * seg_len, r, seg_yaw),
+                           oz, dz, h, max_range)
+        hit_b = _first_hit(*_interval_box(ox, oy, dx, dy, ax, ay, bx, by, col(yaw)), oz, dz, h, max_range)
+        hit = torch.where(kk == CIRCLE, hit_c, torch.where(kk == BOX, hit_b, torch.minimum(hit_m, torch.minimum(hit_c, hit_e))))
+        best = torch.minimum(best, torch.where(on, hit, torch.full_like(hit, math.inf)))
+    return best
+
+
+@dataclass
+class VesselBoxes:
+    """Hulls of the vessels in each world as boxes, for other vessels' lidars: [W, V] slots.
+
+    Built every scan from the vessels' current voyage poses (VesselBoxes.build); `slot` says which slot each
+    vessel landed in, so a lidar can leave out its own hull."""
+
+    centre: torch.Tensor     # [W, V, 2]
+    half: torch.Tensor       # [W, V, 2] half length, half beam
+    yaw: torch.Tensor        # [W, V]
+    top: torch.Tensor        # [W, V] deck height (absolute z)
+    active: torch.Tensor     # [W, V] bool
+
+    @classmethod
+    def build(cls, num_worlds: int, world: torch.Tensor, pos: torch.Tensor, quat: torch.Tensor,
+              half_length, half_beam, deck_above_com, max_per_world: int | None = None):
+        """(boxes, slot [V]). world [V], pos [V, 3], quat [V, 4]; sizes are numbers or [V] tensors."""
+        world = torch.as_tensor(world, dtype=torch.long, device=pos.device)
+        v = world.numel()
+        order = torch.argsort(world, stable=True)
+        sorted_world = world[order]
+        first = torch.searchsorted(sorted_world, sorted_world, right=False)
+        slot = torch.empty_like(world)
+        slot[order] = torch.arange(v, device=pos.device) - first
+        n_slots = int(slot.max()) + 1 if v else 0
+        if max_per_world is not None:
+            if n_slots > max_per_world:
+                raise ValueError(f"{n_slots} vessels in one world, more than max_per_world={max_per_world}")
+            n_slots = max_per_world
+        kw = {"device": pos.device, "dtype": pos.dtype}
+        full = lambda x: torch.as_tensor(x, **kw).expand(v) if torch.as_tensor(x).dim() == 0 else torch.as_tensor(x, **kw)
+        x, y, z, w = quat.unbind(-1)
+        yaw = torch.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
+        boxes = cls(torch.zeros(num_worlds, n_slots, 2, **kw), torch.zeros(num_worlds, n_slots, 2, **kw),
+                    torch.zeros(num_worlds, n_slots, **kw), torch.zeros(num_worlds, n_slots, **kw),
+                    torch.zeros(num_worlds, n_slots, dtype=torch.bool, device=pos.device))
+        boxes.centre[world, slot] = pos[:, :2]
+        boxes.half[world, slot] = torch.stack([full(half_length), full(half_beam)], -1)
+        boxes.yaw[world, slot] = yaw
+        boxes.top[world, slot] = pos[:, 2] + full(deck_above_com)
+        boxes.active[world, slot] = True
+        return boxes, slot

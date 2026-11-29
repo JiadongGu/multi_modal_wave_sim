@@ -89,6 +89,8 @@ Legend: `[x]` done · `[ ]` to do · **blocked:** needs someone else first.
       treadmill offset; single-boat forces bit-identical. Isaac side (P2c) not started.
 - [x] P2b part 1, world shapes (`usv_core/world.py`): circle / capsule / box / polyline per world, signed distance,
       vessel clearance and collision from a footprint outline, berths; each shape carries an asset name for visuals.
+- [x] P2b part 2, lidar sees objects and other vessels (`lidar.scan(objects=, vessels=, self_slot=)`, exact
+      ray vs extruded shapes incl. tops; `VesselBoxes`). Plain scans bit-identical. GPU checks: ISAAC_TEST_PLAN G.
 
 ## Questions for Tim
 

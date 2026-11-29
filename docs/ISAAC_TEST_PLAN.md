@@ -1,7 +1,7 @@
 # Tests to run when Isaac Sim is available again
 
 Living list, updated as work lands. Everything here needs the lab GPU (or a cloud GPU with an RTX card);
-everything that can be tested without Isaac is already covered by `usv_core/tests` (137 tests, Mac CPU).
+everything that can be tested without Isaac is already covered by `usv_core/tests` (145 tests, Mac CPU).
 Last update: 2026-11-29 (lab offline since 2026-11-19 23:27 EST).
 
 Conventions: run from `~/IsaacLab` after `conda deactivate`; scripts are in `~/dev/mmws-usv-core/usv_lab/scripts`;
@@ -81,13 +81,15 @@ Write `usv_lab/scripts/bench_core.py` (plain python with torch on cuda).
 | F6 | Model swap | Same seed with two asset variants: physics outputs bit-identical, images differ |
 | F7 | Cost per object at 1,024 worlds (1, 4, 16 objects) | ms and GB recorded; camera ceiling with objects |
 
-## G. Lidar sees objects and vessels (after Step 3)
+## G. Lidar sees objects and vessels (Step 3 landed 2026-11-29: `lidar.scan(..., objects=, vessels=, rows=, self_slot=)`)
 
 | # | What | Pass |
 |---|---|---|
-| G1 | Hit distances on cuda vs CPU | allclose 1e-4 |
-| G2 | In the scene: lidar hits vs camera depth on the same object | Agree within 2 cm |
-| G3 | Cost at 1,024 / 4,096 worlds with 0 / 4 / 16 objects + 1 other vessel | ms recorded vs B4 |
+| G1 | Same scans on cuda as on CPU (objects + vessel boxes, 256 worlds) | allclose 1e-4 on ranges |
+| G2 | In the scene: lidar hits vs camera depth on the same object (pillar, pontoon top, tanker side) | Agree within 2 cm |
+| G3 | Cost at 1,024 / 4,096 worlds with 0 / 4 / 16 objects + 1 other vessel | ms recorded vs B4. CPU baseline: 16 objects added ~4 % to a sea scan (256 worlds) |
+| G4 | Own hull never appears in its lidar, the other vessel does | With `self_slot`: no hits closer than the hull edge on downward channels; tanker hits at the expected range |
+| G5 | Lidar in the env uses `rows` + a `VesselGroup` sea view with 2 vessels per world | Ranges match a single-vessel scan placed at the same pose |
 
 ## H. Traffic (after Step 4)
 
