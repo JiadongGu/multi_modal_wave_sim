@@ -93,6 +93,8 @@ Legend: `[x]` done · `[ ]` to do · **blocked:** needs someone else first.
       ray vs extruded shapes incl. tops; `VesselBoxes`). Plain scans bit-identical. GPU checks: ISAAC_TEST_PLAN G.
 - [x] P2b part 3, scripted traffic (`usv_core/traffic.py`): steady and waypoint vessels, wave riding, encounter
       generator (head-on / crossing / overtaking at a chosen CPA and time), CPA/TCPA, lidar boxes, clearance shapes.
+- [x] Sea-state presets (`usv_core/seastate.py`): WMO heights + NATO modal periods (USNA EN400 Table 8.1), spans
+      for curricula, Froude scaling, code_of(), steepness check (1/15 rule of thumb).
 
 ## Questions for Tim
 

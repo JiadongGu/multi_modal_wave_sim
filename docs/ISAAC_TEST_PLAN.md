@@ -1,7 +1,7 @@
 # Tests to run when Isaac Sim is available again
 
 Living list, updated as work lands. Everything here needs the lab GPU (or a cloud GPU with an RTX card);
-everything that can be tested without Isaac is already covered by `usv_core/tests` (159 tests, Mac CPU).
+everything that can be tested without Isaac is already covered by `usv_core/tests` (173 tests, Mac CPU).
 Last update: 2026-11-29 (lab offline since 2026-11-19 23:27 EST).
 
 Conventions: run from `~/IsaacLab` after `conda deactivate`; scripts are in `~/dev/mmws-usv-core/usv_lab/scripts`;

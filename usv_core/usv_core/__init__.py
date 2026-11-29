@@ -18,6 +18,7 @@ from .conventions import (
 from .model import Composite, HullModel, ModelContext, ZeroModel
 from .adapters import ConventionAdapter
 from .spectrum import SeaCfg, WaveComponents
+from .seastate import SEA_STATES, check_steepness, code_of, sea_state, steepness
 from .waves import FlatWater, SeaView, SineWaveField, WaveField
 from .fleet import Fleet, VesselGroup
 from .traffic import Traffic, encounter, quat_from_euler
@@ -45,15 +46,20 @@ __all__ = [
     "WorldObjects",
     "box",
     "capsule",
+    "check_steepness",
     "circle",
+    "code_of",
     "encounter",
     "footprint_outline",
     "place_outline",
     "polyline",
     "quat_from_euler",
+    "sea_state",
+    "steepness",
     "ray_ranges",
     "SeaView",
     "VesselGroup",
+    "SEA_STATES",
     "SeaCfg",
     "SineWaveField",
     "ThrusterCfg",
