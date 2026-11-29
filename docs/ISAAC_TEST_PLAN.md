@@ -1,0 +1,113 @@
+# Tests to run when Isaac Sim is available again
+
+Living list, updated as work lands. Everything here needs the lab GPU (or a cloud GPU with an RTX card);
+everything that can be tested without Isaac is already covered by `usv_core/tests` (137 tests, Mac CPU).
+Last update: 2026-11-29 (lab offline since 2026-11-19 23:27 EST).
+
+Conventions: run from `~/IsaacLab` after `conda deactivate`; scripts are in `~/dev/mmws-usv-core/usv_lab/scripts`;
+results go to `~/bench/<name>/` and are copied into the repo's `bench/results/<name>/`. Stop the live stream
+before any timing run. "Pass" criteria are fixed in advance; record failures, don't loosen them after the fact.
+
+## Order for the first session back (about 2.5 h)
+
+1. A (machine health, 15 min) → 2. B (regression, 30 min) → 3. C (new usv_core code on the GPU, 20 min)
+→ 4. D (manager-based check, P0, 1 h) → the rest as the corresponding work lands.
+
+---
+
+## A. Machine health (after the 2026-11-19 outage)
+
+| # | What | How | Pass / record |
+|---|---|---|---|
+| A1 | Why it dropped off at 2026-11-19 23:27:51 EST | `journalctl --list-boots`; `journalctl -b <that boot> --since "2026-11-19 22:30" --until "2026-11-19 23:40"`; `-k` for kernel; grep `Xid`, `NVRM`, `thermal`, `oom`, `watchdog`, `BUG`, `panic` | Record what is (or is not) there. Second silent stop in a week (first: 2026-11-13 06:30) |
+| A2 | Install a health logger | cron or tmux loop, every 60 s: `date`, `nvidia-smi --query-gpu=temperature.gpu,power.draw,memory.used,utilization.gpu`, `uptime`, `free -m` → `~/health.log` | Logger running; the next freeze leaves evidence |
+| A3 | Backup route | `hostname -I` → note the campus IP in memory | Recorded |
+| A4 | Driver and kernel unchanged | `uname -r`, `nvidia-smi`, `dkms status` | Kernel 6.8.0-149, driver 565.77 (or note what changed) |
+
+## B. Regression: nothing that worked has changed
+
+Code changed since the last GPU run: `waves.py` (select/version counter), new `fleet.py`, `world.py`. The env
+does not use the new code yet, so these runs must match the 11-16 results.
+
+| # | What | Command | Pass |
+|---|---|---|---|
+| B1 | Smoke, flat and waves | `smoke.py --sea flat --steps 300`; `smoke.py --sea waves --throttle 1.0 --steps 300` | Flat: heave mean 0.000 m, tilt 0.0 deg; waves: no NaN, no resets except the known spawn dip |
+| B2 | Sensors | `check_sensors.py --num_envs 4` | All 6 CHECK PASS (IMU at rest 9.81, IMU under thrust within 5 %, camera mount 0 cm, isolation) |
+| B3 | Water | `check_water.py --num_envs 16`; `--num_envs 1024 --res 129x97` | 16: PASS, 0 GPU fallbacks; 1024: every eligible camera within 0.15 m except patch-edge views |
+| B4 | Lidar | `check_lidar.py --num_envs 16` | Worst hit error < 1 mm; timing within 10 % of 7 / 76 / 300 ms (16 / 256 / 1024) |
+| B5 | Throughput parity | `bench.py --num_envs 1024 --sensors none`; `--sensors all --water -1` | Within 3 % of `bench/results/full` (49.7k and 4.29k env-steps/s) |
+
+## C. New usv_core code on the GPU (micro-benchmarks, no Isaac scene needed)
+
+Write `usv_lab/scripts/bench_core.py` (plain python with torch on cuda).
+
+| # | What | Pass / record |
+|---|---|---|
+| C1 | `fleet.VesselGroup` wrench, 1 vs 2 groups per world, 1,024 and 4,096 worlds | Same forces as on CPU (allclose 1e-4); ms per call recorded |
+| C2 | `SeaView` overhead vs the plain sea | < 5 % extra per force call |
+| C3 | `world.WorldObjects.clearance`, 4,096 worlds × 16 objects × 12 points | ms recorded (CPU was 32 ms); expect a few ms |
+| C4 | Treadmill with several vessels: shift + apply_shift on cuda | Forces before/after allclose |
+
+## D. Harness P0: Isaac Lab manager-based environment (docs/HARNESS_PLAN.md)
+
+| # | What | Pass |
+|---|---|---|
+| D1 | Port the float env to manager-based (action term does thrust + hydrodynamics each substep; treadmill + water before physics) | Runs; same obs layout |
+| D2 | Physics parity | `smoke.py` numbers identical to B1 (same seed) |
+| D3 | Sensor parity | `check_sensors.py`, `check_water.py`, `check_lidar.py` as in B |
+| D4 | Speed parity at 1,024 and 4,096 worlds, none and all sensors | Within 5 % of the direct env. **More than 10 % slower → keep the direct env** (plan D1 alternative) |
+| D5 | Isaac Lab's standard train script runs the task for a few iterations (rsl_rl or skrl), optional W&B logging | Finishes; rewards logged |
+
+## E. Several vessels in the Isaac scene (P2c, after the env wiring)
+
+| # | What | Pass |
+|---|---|---|
+| E1 | Spawn a second vessel (60 m tanker) per world, physics-driven via its own `VesselGroup` | Floats at its design draft (±5 mm) in flat water |
+| E2 | Both vessels ride the same sea | Tanker and ego placed at the same point in a test: same heave (within 1 cm) |
+| E3 | Treadmill with two vessels | After a recenter: relative position unchanged (< 1 mm), voyage positions continuous, no jump in either vessel's IMU |
+| E4 | Kinematic (scripted) vessel mode | Follows its prescribed path exactly; drawn pose matches |
+| E5 | Cameras see the other vessel, only in their own world | Ego camera depth at the tanker equals the analytic distance (±2 cm); env 1's tanker never appears in env 0's camera |
+| E6 | Cost per extra vessel at 1,024 worlds | ms per step and GB recorded (physics, forces, rendering) |
+
+## F. Objects in the scene (world.py → USD prims)
+
+| # | What | Pass |
+|---|---|---|
+| F1 | Spawn visuals for `WorldObjects` (circle/capsule/box/polyline) from the asset registry | Prims at the shape positions |
+| F2 | Camera depth matches the physics shape | Centre-pixel depth vs analytic distance to the shape, ±2 cm |
+| F3 | Per-world isolation | No world's objects in another world's camera |
+| F4 | Treadmill moves object visuals with the world | Depth image continuous across a recenter |
+| F5 | Collision agrees with what the camera sees | Drive into a pier: `collided` turns true at contact; depth at that moment ≈ 0 |
+| F6 | Model swap | Same seed with two asset variants: physics outputs bit-identical, images differ |
+| F7 | Cost per object at 1,024 worlds (1, 4, 16 objects) | ms and GB recorded; camera ceiling with objects |
+
+## G. Lidar sees objects and vessels (after Step 3)
+
+| # | What | Pass |
+|---|---|---|
+| G1 | Hit distances on cuda vs CPU | allclose 1e-4 |
+| G2 | In the scene: lidar hits vs camera depth on the same object | Agree within 2 cm |
+| G3 | Cost at 1,024 / 4,096 worlds with 0 / 4 / 16 objects + 1 other vessel | ms recorded vs B4 |
+
+## H. Traffic (after Step 4)
+
+| # | What | Pass |
+|---|---|---|
+| H1 | Scripted traffic drawn where the physics says | Pose error < 1 cm |
+| H2 | Clearance / closest-approach metrics during a crossing encounter | Match a hand calculation |
+
+## I. Photorealism (P2c visuals)
+
+| # | What | Pass / record |
+|---|---|---|
+| I1 | Water material variants (reflective, darker, glints) and lower sun | Pictures sent for review; render ms recorded |
+| I2 | Horizon ring | `check_water.py` "looking past the patch" count drops to 0 at Hs up to 2 m |
+| I3 | Visual randomisation between variants | Images differ per episode; physics bit-identical |
+
+## J. Older open items (PLAN.md F)
+
+| # | What | Pass |
+|---|---|---|
+| J1 | Spawn dip fix (boat diving at start in waves) | No boat below -1.5 m in the first 4 s of `smoke.py --sea waves --throttle 1.0` |
+| J2 | Treadmill continuity of IMU and camera | No spike in IMU readings at a recenter; camera image continuous |
+| J3 | W&B logging from bench/sweep (if added) | Run appears in Forge W&B with its metrics; key read from the environment, never printed |
