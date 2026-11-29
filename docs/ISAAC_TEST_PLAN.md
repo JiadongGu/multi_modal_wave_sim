@@ -1,7 +1,7 @@
 # Tests to run when Isaac Sim is available again
 
 Living list, updated as work lands. Everything here needs the lab GPU (or a cloud GPU with an RTX card);
-everything that can be tested without Isaac is already covered by `usv_core/tests` (145 tests, Mac CPU).
+everything that can be tested without Isaac is already covered by `usv_core/tests` (159 tests, Mac CPU).
 Last update: 2026-11-29 (lab offline since 2026-11-19 23:27 EST).
 
 Conventions: run from `~/IsaacLab` after `conda deactivate`; scripts are in `~/dev/mmws-usv-core/usv_lab/scripts`;
@@ -91,12 +91,16 @@ Write `usv_lab/scripts/bench_core.py` (plain python with torch on cuda).
 | G4 | Own hull never appears in its lidar, the other vessel does | With `self_slot`: no hits closer than the hull edge on downward channels; tanker hits at the expected range |
 | G5 | Lidar in the env uses `rows` + a `VesselGroup` sea view with 2 vessels per world | Ranges match a single-vessel scan placed at the same pose |
 
-## H. Traffic (after Step 4)
+## H. Scripted traffic (Step 4 landed 2026-11-29: `usv_core/traffic.py`)
 
 | # | What | Pass |
 |---|---|---|
-| H1 | Scripted traffic drawn where the physics says | Pose error < 1 cm |
-| H2 | Clearance / closest-approach metrics during a crossing encounter | Match a hand calculation |
+| H1 | Traffic drawn where the physics says (steady and waypoint vessels, with and without wave riding) | Drawn pose vs `Traffic.pose()` < 1 cm, < 0.1 deg |
+| H2 | Encounter generator in the scene: head-on, crossing (both sides), overtaking | Measured closest approach and time match the requested values (±0.5 m, ±0.2 s) |
+| H3 | Cameras and lidar see the moving traffic | Lidar range vs camera depth on a traffic hull within 2 cm |
+| H4 | Traffic far from the ego is hidden or respawned | Nothing drawn beyond ~50 m of the plot centre; no traffic ever visible in a neighbouring world's camera |
+| H5 | Collision with traffic ends the episode | `objects().collided` fires at contact; episode ends that step |
+| H6 | Cost at 1,024 / 4,096 worlds with 0 / 2 / 8 traffic vessels | ms and GB recorded. CPU baseline: step + riding + CPA for 4,096 x 8 = 43 ms |
 
 ## I. Photorealism (P2c visuals)
 

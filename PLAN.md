@@ -91,6 +91,8 @@ Legend: `[x]` done · `[ ]` to do · **blocked:** needs someone else first.
       vessel clearance and collision from a footprint outline, berths; each shape carries an asset name for visuals.
 - [x] P2b part 2, lidar sees objects and other vessels (`lidar.scan(objects=, vessels=, self_slot=)`, exact
       ray vs extruded shapes incl. tops; `VesselBoxes`). Plain scans bit-identical. GPU checks: ISAAC_TEST_PLAN G.
+- [x] P2b part 3, scripted traffic (`usv_core/traffic.py`): steady and waypoint vessels, wave riding, encounter
+      generator (head-on / crossing / overtaking at a chosen CPA and time), CPA/TCPA, lidar boxes, clearance shapes.
 
 ## Questions for Tim
 

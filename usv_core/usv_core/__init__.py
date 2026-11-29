@@ -20,6 +20,7 @@ from .adapters import ConventionAdapter
 from .spectrum import SeaCfg, WaveComponents
 from .waves import FlatWater, SeaView, SineWaveField, WaveField
 from .fleet import Fleet, VesselGroup
+from .traffic import Traffic, encounter, quat_from_euler
 from .world import (Berths, Shape, VesselBoxes, WorldObjects, box, capsule, circle, footprint_outline, place_outline,
                     polyline, ray_ranges)
 from .hull import ColumnBuoyancy, HullCfg, HullGeometry
@@ -39,14 +40,17 @@ __all__ = [
     "Berths",
     "Fleet",
     "Shape",
+    "Traffic",
     "VesselBoxes",
     "WorldObjects",
     "box",
     "capsule",
     "circle",
+    "encounter",
     "footprint_outline",
     "place_outline",
     "polyline",
+    "quat_from_euler",
     "ray_ranges",
     "SeaView",
     "VesselGroup",
