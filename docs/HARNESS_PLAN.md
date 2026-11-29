@@ -98,6 +98,13 @@ Estimates are focused working days and are rough.
     treadmill jump.
 - **2c. Isaac scene.** Other vessels and objects appear in each world, so cameras see them. Option for a second
   physics-driven vessel.
+  - **Visual models are separate from physics shapes.** Every shape and vessel carries an asset name (stored in
+    `usv_core.world` already); a registry in usv_lab maps names to detailed USD models. Swapping a model changes
+    one registry entry, and training can draw each episode's look from several variants (models, materials,
+    colours) so camera policies do not overfit one appearance.
+  - **Photorealism work for cameras:** a proper water material (reflection, darker water, specular glints), lighting
+    with a lower sun and sky variation, and a coarse sea ring out to the horizon (the 80 m patch edge is visible
+    today). Measure the render cost of each with the existing benchmark.
   - **Pass:** at 1,024 worlds with 2 vessels each, cameras and lidar see the other vessel; the cost per extra
     entity is measured.
 
