@@ -84,7 +84,9 @@ Legend: `[x]` done · `[ ]` to do · **blocked:** needs someone else first.
 
 ## G. Task harness (refuelling alongside, obstacles + traffic, docking)
 
-- [ ] Plan drafted: `docs/HARNESS_PLAN.md` (2026-11-25). Decisions D1-D5 first, then phases P0-P5.
+- [x] Plan drafted: `docs/HARNESS_PLAN.md` (2026-11-25). Decisions D1-D5 first, then phases P0-P5.
+- [x] P2a fleet batching (`usv_core/fleet.py`, `WaveField.select`): several vessels per world share its sea and
+      treadmill offset; single-boat forces bit-identical. Isaac side (P2c) not started.
 
 ## Questions for Tim
 

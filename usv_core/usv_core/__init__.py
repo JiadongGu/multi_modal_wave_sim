@@ -18,7 +18,8 @@ from .conventions import (
 from .model import Composite, HullModel, ModelContext, ZeroModel
 from .adapters import ConventionAdapter
 from .spectrum import SeaCfg, WaveComponents
-from .waves import FlatWater, SineWaveField, WaveField
+from .waves import FlatWater, SeaView, SineWaveField, WaveField
+from .fleet import Fleet, VesselGroup
 from .hull import ColumnBuoyancy, HullCfg, HullGeometry
 from .damping import DampingCfg, HydroDamping
 from .propulsion import ActuatorCfg, Actuators, ThrusterCfg, TwinThruster
@@ -33,6 +34,9 @@ __all__ = [
     "ConventionAdapter",
     "DampingCfg",
     "FlatWater",
+    "Fleet",
+    "SeaView",
+    "VesselGroup",
     "SeaCfg",
     "SineWaveField",
     "ThrusterCfg",

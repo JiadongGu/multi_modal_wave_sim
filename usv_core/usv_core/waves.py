@@ -10,6 +10,7 @@ water level. A sea knows nothing about boats.
     slope(xy, t)     [N, M, 2] -> [N, M, 2]   d(eta)/dx, d(eta)/dy
     sea_state()      -> dict of [N]           summary, for observations or parameter-driven models
     resample(ids)    new seas for those environments only
+    select(rows)     the same seas for a different set of rows (several vessels per world, fleet.py)
 
 `t` is a number, or an [N] tensor when environments run on separate clocks.
 
@@ -54,6 +55,18 @@ class WaveField(ABC):
     def resample(self, env_ids: torch.Tensor | None = None) -> None:
         """New seas for env_ids (None: all). Seas with nothing to randomise ignore it."""
 
+    def select(self, rows) -> "WaveField":
+        """This sea, asked about a different set of rows: row j is answered with environment rows[j]'s sea.
+
+        For several vessels per world: give each vessel row its world's index and they all ride their
+        world's waves. The view stays current when this sea is resampled; resample the world sea, not the view.
+        """
+        return SeaView(self, rows)
+
+    def _rows(self, rows: torch.Tensor) -> "WaveField":
+        """A standalone sea whose row j is environment rows[j]. Each kind of sea implements this to support select()."""
+        raise NotImplementedError(f"{type(self).__name__} does not support select() yet")
+
 
 class FlatWater(WaveField):
     """Still water: zero height, velocity and slope everywhere. For still-water tests and as a baseline."""
@@ -76,6 +89,9 @@ class FlatWater(WaveField):
     def sea_state(self):
         z = torch.zeros(self.num_envs, device=self.device, dtype=self.dtype)
         return {"hs": z, "tp": z.clone(), "heading": z.clone()}
+
+    def _rows(self, rows):
+        return FlatWater(rows.numel(), device=self.device, dtype=self.dtype)
 
 
 class SineWaveField(WaveField):
@@ -111,6 +127,7 @@ class SineWaveField(WaveField):
         self.num_envs, self.device, self.dtype = num_envs, torch.device(device), dtype
         self._gen = torch.Generator(device=self.device).manual_seed(seed)
         self.waves = sample_components(self.cfg, num_envs, self.device, dtype, self._gen)
+        self._version = 0                                  # bumped on every resample, so select() views refresh
 
     @classmethod
     def from_components(cls, waves: WaveComponents) -> "SineWaveField":
@@ -120,6 +137,7 @@ class SineWaveField(WaveField):
         obj.num_envs, obj.device, obj.dtype = waves.num_envs, waves.amp.device, waves.amp.dtype
         obj._gen = torch.Generator(device=obj.device).manual_seed(0)
         obj.waves = waves
+        obj._version = 0
         return obj
 
     def _phase(self, xy: torch.Tensor, t) -> torch.Tensor:
@@ -159,9 +177,70 @@ class SineWaveField(WaveField):
     def resample(self, env_ids=None):
         if env_ids is None:
             self.waves = sample_components(self.cfg, self.num_envs, self.device, self.dtype, self._gen)
+            self._version += 1
             return
         env_ids = torch.as_tensor(env_ids, device=self.device, dtype=torch.long)
         if env_ids.numel() == 0:
             return
         fresh = sample_components(self.cfg, env_ids.numel(), self.device, self.dtype, self._gen)
         self.waves.copy_rows_(env_ids, fresh)
+        self._version += 1
+
+    def _rows(self, rows):
+        return SineWaveField.from_components(
+            WaveComponents(**{name: getattr(self.waves, name)[rows] for name in self.waves.__dataclass_fields__}))
+
+
+class SeaView(WaveField):
+    """A world sea seen from a different set of rows (see WaveField.select). Row j answers with world rows[j].
+
+    The rows' own copy of the waves is gathered once and rebuilt only when the world sea is resampled,
+    so asking the view costs the same as asking the world sea. A per-world time ([num_worlds] tensor)
+    is picked per row too.
+    """
+
+    def __init__(self, parent: WaveField, rows) -> None:
+        self.parent = parent
+        device = getattr(parent, "device", None)
+        self.rows = torch.as_tensor(rows, dtype=torch.long, device=device)
+        if self.rows.dim() != 1:
+            raise ValueError("rows must be a 1-D list of world indices")
+        if self.rows.numel() and (int(self.rows.min()) < 0 or int(self.rows.max()) >= parent.num_envs):
+            raise IndexError(f"rows refer to worlds outside 0..{parent.num_envs - 1}")
+        self.num_envs = self.rows.numel()
+        self.device = self.rows.device
+        self._field: WaveField | None = None
+        self._seen = None
+
+    def _current(self) -> WaveField:
+        version = getattr(self.parent, "_version", 0)
+        if self._field is None or version != self._seen:
+            self._field = self.parent._rows(self.rows)
+            self._seen = version
+        return self._field
+
+    def _t(self, t):
+        if torch.is_tensor(t) and t.dim() == 1 and t.numel() == self.parent.num_envs:
+            return t[self.rows.to(t.device)]
+        return t
+
+    def height(self, xy, t):
+        return self._current().height(xy, self._t(t))
+
+    def velocity(self, xyz, t):
+        return self._current().velocity(xyz, self._t(t))
+
+    def slope(self, xy, t):
+        return self._current().slope(xy, self._t(t))
+
+    def sea_state(self):
+        return self._current().sea_state()
+
+    def height_bound(self):
+        return self._current().height_bound()
+
+    def resample(self, env_ids=None):
+        raise RuntimeError("resample the world sea, not a vessel view of it: every vessel in a world shares one sea")
+
+    def select(self, rows):
+        return SeaView(self.parent, self.rows[torch.as_tensor(rows, dtype=torch.long, device=self.rows.device)])
