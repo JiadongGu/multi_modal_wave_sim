@@ -1,0 +1,72 @@
+"""Moving: the thrust + hydrodynamics action term (every physics substep).
+
+Imported by task settings files BEFORE Isaac starts: nothing in usv_lab.mdp may import isaaclab.envs (it loads USD
+too early and breaks Kit's libraries; see bug_log 2026-11-30). The env appears only as a type hint.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import torch
+
+from isaaclab.managers import ActionTerm, ActionTermCfg
+from isaaclab.utils import configclass
+
+from usv_core import ModelContext
+
+if TYPE_CHECKING:
+    from usv_lab.tasks.usv_manager_env import UsvManagerEnv
+
+
+class UsvThrustAction(ActionTerm):
+    """(surge, turn) in [-1, 1] -> actuators -> usv_core forces on the boat, every physics substep."""
+
+    cfg: "UsvThrustActionCfg"
+    _env: "UsvManagerEnv"
+
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        self._raw = torch.zeros(env.num_envs, 2, device=env.device)
+
+    @property
+    def action_dim(self) -> int:
+        return 2
+
+    @property
+    def raw_actions(self) -> torch.Tensor:
+        return self._raw
+
+    @property
+    def processed_actions(self) -> torch.Tensor:
+        return self._env.requested
+
+    def process_actions(self, actions: torch.Tensor):
+        env = self._env
+        self._raw[:] = actions
+        env.requested = actions.clamp(-1.0, 1.0)
+        with env.timer("lidar"):
+            env.update_lidar()
+        with env.timer("treadmill"):
+            env.recenter()
+        if env.water is not None:
+            with env.timer("water"):
+                env.water.update(env.sea, env.sim_time + env.step_dt, env.plot_position()[:, :2], env.sea_offset)
+
+    def apply_actions(self):
+        env = self._env
+        dt = env.physics_dt
+        with env.timer("forces"):
+            commands = env.actuators.step(env.requested, dt)
+            ctx = ModelContext(t=env.sim_time, dt=dt, sea=env.sea, actions=commands)
+            w = env.model(env.boat_state(), ctx)
+            env.boat.permanent_wrench_composer.set_forces_and_torques_index(
+                forces=w.force[:, None, :], torques=w.torque[:, None, :], is_global=True
+            )
+        env.sim_time += dt
+
+
+@configclass
+class UsvThrustActionCfg(ActionTermCfg):
+    class_type: type = UsvThrustAction
+    asset_name: str = "boat"

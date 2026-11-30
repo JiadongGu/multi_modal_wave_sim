@@ -21,7 +21,7 @@ from isaaclab_physx.physics import PhysxCfg
 
 from usv_core import ActuatorCfg, DampingCfg, HullCfg, LidarCfg, RomCfg, SeaCfg, ThrusterCfg
 
-from . import usv_manager_mdp as mdp
+from usv_lab import mdp
 from .usv_env_cfg import DECK_Z, HULL, UsvSceneCfg
 
 

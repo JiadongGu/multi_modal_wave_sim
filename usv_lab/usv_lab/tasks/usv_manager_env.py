@@ -8,7 +8,7 @@ Same physics as usv_env.py, same order in each step; only the bookkeeping moves:
     reward term                     zero (no task yet)
     water                           created by the env just before the simulation first starts (_init_sim)
     event term    reset            new sea, boat back to its plot centre on the wave surface
-The pieces are in usv_manager_mdp.py (imported by the settings file before Isaac starts, so it must
+The pieces are in usv_lab/mdp/ (imported by the settings file before Isaac starts, so it must
 not import any env class: that loads USD too early). The sea, force model, treadmill offset and lidar live on the env, so every term (and the existing scripts) reads
 them by the same names as in the direct env (`boat_state()`, `sea`, `geo`, `sim_time`, ...).
 """
@@ -23,7 +23,7 @@ from usv_core import (Actuators, ColumnBuoyancy, Composite, FlatWater, HullGeome
                       SineWaveField, TorchModel, TwinThruster)
 
 from .timing import StepTimer
-from .usv_manager_mdp import create_water
+from usv_lab.mdp import create_water
 from .usv_env import UsvEnv
 
 
