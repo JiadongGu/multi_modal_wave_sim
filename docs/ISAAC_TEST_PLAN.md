@@ -81,6 +81,13 @@ printed FAIL, now fixed). G3 lidar with 0 / 4 / 16 objects + 1 vessel: 1,024 wor
 | D4 | Speed parity at 1,024 and 4,096 worlds, none and all sensors | Within 5 % of the direct env. **More than 10 % slower → keep the direct env** (plan D1 alternative) |
 | D5 | Isaac Lab's standard train script runs the task for a few iterations (rsl_rl or skrl), optional W&B logging | Finishes; rewards logged |
 
+**D1–D4 done 2026-11-30: PASS, manager-based adopted** (`Usv-Float-Manager-v0`, logs in lab `~/bench/p0/`).
+D2: smoke.py output identical, character for character, to the direct env (seed 42, waves + throttle 1.0 and flat,
+300 steps). D3: 6/6 CHECK PASS, water 3/3, lidar worst 0.7 mm. D4 (env-steps/s, direct vs manager): 1,024 none
+49.3k vs 48.3k (-2.1 %), 4,096 none 190.8k vs 186.4k (-2.3 %), 1,024 all 4,285 vs 4,259 (-0.6 %; rerun 4,367 vs
+4,375). Run-to-run noise is about ±2 %. 4,096 all sensors crashes on both (known 2,048 camera ceiling). Per-step
+breakdown matches (forces 16.5 vs 16.8 ms, lidar 77 vs 77, sensor read-out 125 vs 125). D5 moves to step 2 (P1).
+
 ## E. Several vessels in the Isaac scene (P2c, after the env wiring)
 
 | # | What | Pass |

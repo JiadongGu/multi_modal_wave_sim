@@ -25,7 +25,7 @@ ENGINE    usv_core physics + ROM socket, sea, sensors, treadmill, scaling       
 
 | # | Decision | Proposed | Why / alternative |
 |---|---|---|---|
-| D1 | Task config format | **Isaac Lab's manager-based environments** (observation, reward, termination, event, curriculum, command terms) | The standard RL people already know; Isaac Lab's train scripts use it. Alternative: keep the current "direct" env and write a thin term registry ourselves (only if D1 costs too much speed, see P0) |
+| D1 | Task config format | **DECIDED 2026-11-30 after P0: Isaac Lab's manager-based environments** (2 % slower, within noise; physics identical) (observation, reward, termination, event, curriculum, command terms) | The standard RL people already know; Isaac Lab's train scripts use it. Alternative: keep the current "direct" env and write a thin term registry ourselves (only if D1 costs too much speed, see P0) |
 | D2 | Ego vessel for the reference tasks | **Decided 2026-11-29: the 6 m Wigley.** Kept configurable; GPPH (Eric's ROM hull) would need its mesh and a planing model (ROM or Savitsky) | Which hull matters for sea states: a 1.2 m BlueBoat in sea state 5 is mostly underwater. Should match the hull Eric's ROM is for (GPPH?) |
 | D3 | Relationship with USVBench | **Reuse its task ideas and evaluation habits on our engine; ask the owners before copying code/assets** (licence TBD) | Alternatives: co-develop with them, or stay separate and compare |
 | D4 | Sea-state naming | **WMO sea-state codes** mapped to JONSWAP Hs/Tp ranges | "Sea state 5" then means the same thing to everyone |
