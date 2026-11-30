@@ -11,11 +11,13 @@ from isaaclab.app import add_launcher_args, launch_simulation
 # Our own flags first, then strip them from sys.argv: the launcher re-reads the
 # command line internally and rejects flags it does not know.
 ours = argparse.ArgumentParser(add_help=False)
+ours.add_argument("--task", default="Usv-Float-Direct-v0", help="or Usv-Float-Manager-v0")
 ours.add_argument("--num_envs", type=int, default=16)
 ours.add_argument("--steps", type=int, default=300, help="policy steps (each is `decimation` physics steps)")
 ours.add_argument("--sea", choices=["waves", "flat"], default="waves")
 ours.add_argument("--throttle", type=float, default=0.0)
 ours.add_argument("--debug", action="store_true")
+ours.add_argument("--seed", type=int, default=None, help="fixed seed (parity runs)")
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
 add_launcher_args(parser)
@@ -30,11 +32,13 @@ import torch  # noqa: E402
 import usv_lab.tasks  # noqa: E402,F401
 from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
 
-TASK = "Usv-Float-Direct-v0"
+TASK = args.task
 launcher_argv, sys.argv = sys.argv, sys.argv[:1]   # Hydra (config loader) reads argv too; give it none
 cfg, _ = resolve_task_config(TASK, "")
 sys.argv = launcher_argv
 cfg.scene.num_envs = args.num_envs
+if args.seed is not None:
+    cfg.seed = args.seed
 if args.sea == "flat":
     cfg.sea.hs = (1e-6, 1e-6)
 

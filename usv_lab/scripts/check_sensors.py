@@ -18,6 +18,7 @@ import sys
 from isaaclab.app import add_launcher_args, launch_simulation
 
 ours = argparse.ArgumentParser(add_help=False)
+ours.add_argument("--task", default="Usv-Float-Direct-v0", help="or Usv-Float-Manager-v0")
 ours.add_argument("--num_envs", type=int, default=4)
 ours.add_argument("--out", type=str, default=os.path.expanduser("~/sensor_check"))
 ours.add_argument("--no_partition", action="store_true", help="turn per-env scene partitioning OFF (negative control)")
@@ -37,7 +38,7 @@ from isaaclab.sensors import save_images_to_file  # noqa: E402
 from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
 from usv_core import body_to_world  # noqa: E402
 
-TASK = "Usv-Float-Direct-v0"
+TASK = args.task
 launcher_argv, sys.argv = sys.argv, sys.argv[:1]
 cfg, _ = resolve_task_config(TASK, "")
 sys.argv = launcher_argv

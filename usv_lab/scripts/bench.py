@@ -18,6 +18,7 @@ from isaaclab.app import add_launcher_args, launch_simulation
 SENSOR_SETS = {"none": (), "imu": ("imu",), "camera": ("camera",), "lidar": ("lidar",), "all": ("imu", "camera", "lidar")}
 
 ours = argparse.ArgumentParser(add_help=False)
+ours.add_argument("--task", default="Usv-Float-Direct-v0", help="or Usv-Float-Manager-v0")
 ours.add_argument("--num_envs", type=int, default=16)
 ours.add_argument("--sensors", choices=list(SENSOR_SETS), default="none")
 ours.add_argument("--sea", choices=["waves", "flat"], default="waves", help="flat: no wave maths at all (plain Fossen)")
@@ -52,7 +53,7 @@ import torch  # noqa: E402
 import usv_lab.tasks  # noqa: E402,F401
 from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
 
-TASK = "Usv-Float-Direct-v0"
+TASK = args.task
 INSIDE = ["physics", "render", "write_sim", "scene_update", "forces", "lidar", "treadmill", "water", "reset"]
 PARTS = INSIDE + ["other", "total", "read_sensors", "rom"]   # rom: part of forces, shown on its own   # other = total - the parts above (Isaac Lab bookkeeping)
 COLUMNS = (

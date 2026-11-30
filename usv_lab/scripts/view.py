@@ -15,6 +15,7 @@ import sys
 from isaaclab.app import add_launcher_args, launch_simulation
 
 ours = argparse.ArgumentParser(add_help=False)
+ours.add_argument("--task", default="Usv-Float-Direct-v0", help="or Usv-Float-Manager-v0")
 ours.add_argument("--num_envs", type=int, default=16)
 ours.add_argument("--hold", type=float, default=4.0, help="seconds each random command is held")
 ours.add_argument("--max_throttle", type=float, default=0.6)
@@ -37,7 +38,7 @@ import torch  # noqa: E402
 import usv_lab.tasks  # noqa: E402,F401
 from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
 
-TASK = "Usv-Float-Direct-v0"
+TASK = args.task
 launcher_argv, sys.argv = sys.argv, sys.argv[:1]   # Hydra (config loader) reads argv too; give it none
 cfg, _ = resolve_task_config(TASK, "")
 sys.argv = launcher_argv

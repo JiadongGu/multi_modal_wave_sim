@@ -10,6 +10,7 @@ import time
 from isaaclab.app import add_launcher_args, launch_simulation
 
 ours = argparse.ArgumentParser(add_help=False)
+ours.add_argument("--task", default="Usv-Float-Direct-v0", help="or Usv-Float-Manager-v0")
 ours.add_argument("--num_envs", type=int, default=16)
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
@@ -26,7 +27,7 @@ import usv_lab.tasks  # noqa: E402,F401
 from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
 from usv_core import SeaCfg, SineWaveField, BodyState, SeaLidar  # noqa: E402
 
-TASK = "Usv-Float-Direct-v0"
+TASK = args.task
 launcher_argv, sys.argv = sys.argv, sys.argv[:1]
 cfg, _ = resolve_task_config(TASK, "")
 sys.argv = launcher_argv
