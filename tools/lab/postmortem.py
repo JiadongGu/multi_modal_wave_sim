@@ -25,7 +25,7 @@ import subprocess
 
 FLAGS = re.compile(r"Xid|NVRM|thermal|throttl|oom|out of memory|watchdog|BUG|panic|hung_task|soft lockup|"
                    r"machine check|MCE|EDAC|I/O error|Power key|power button", re.IGNORECASE)
-NOISE = re.compile(r"CrowdStrike|falcon-sensor|gnome-session-binary|blkmapd|bluetoothd", re.IGNORECASE)
+NOISE = re.compile(r"CrowdStrike|falcon-sensor|gnome-session-binary|blkmapd|bluetoothd|gdm-x-session", re.IGNORECASE)
 
 
 def run(cmd: list[str], timeout: float = 30.0) -> str:

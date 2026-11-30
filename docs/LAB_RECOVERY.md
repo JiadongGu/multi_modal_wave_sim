@@ -49,5 +49,14 @@ gsettings get org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type   #
 cat /proc/net/wireless                                                     # Wi-Fi signal (a wired link would be steadier)
 ```
 
+**19 Nov was the Wi-Fi, not a freeze** (found 30 Nov): the machine stayed up; NetworkManager dropped MWireless,
+the eduroam fallback failed, and it stopped retrying after its default 4 attempts. Fixed at the machine (SSH cannot
+change it):
+
+```bash
+nmcli connection modify MWireless connection.autoconnect-retries 0   # 0 = retry forever
+nmcli connection modify eduroam connection.autoconnect no            # its saved login fails anyway
+```
+
 Worth raising with whoever administers the machine: a **wired network connection**, and the two silent drop-offs
 (if the post-mortem says "stopped", it is likely hardware, power or driver, not anything a user did).

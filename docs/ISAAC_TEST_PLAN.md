@@ -24,6 +24,11 @@ before any timing run. "Pass" criteria are fixed in advance; record failures, do
 | A3 | Backup route | `hostname -I` → note the campus IP in memory | Recorded |
 | A4 | Driver and kernel unchanged | `uname -r`, `nvidia-smi`, `dkms status` | Kernel 6.8.0-149, driver 565.77 (or note what changed) |
 
+**Done 2026-11-30.** A1: no reboot happened (up 14 days), so the journal, not the post-mortem, gave the answer:
+Wi-Fi dropped at 23:26:48 and NetworkManager stopped retrying. Network only, fixed (`docs/LAB_RECOVERY.md`). The 11-13
+hang stays unexplained. A2: logging since 09:33. A3: 67.194.42.221. A4: unchanged (6.8.0-149, 565.77, DKMS for 138
+and 149).
+
 ## B. Regression: nothing that worked has changed
 
 Code changed since the last GPU run: `waves.py` (select/version counter), new `fleet.py`, `world.py`. The env
@@ -37,6 +42,13 @@ does not use the new code yet, so these runs must match the 11-16 results.
 | B4 | Lidar | `check_lidar.py --num_envs 16` | Worst hit error < 1 mm; timing within 10 % of 7 / 76 / 300 ms (16 / 256 / 1024) |
 | B5 | Throughput parity | `bench.py --num_envs 1024 --sensors none`; `--sensors all --water -1` | Within 3 % of `bench/results/full` (49.7k and 4.29k env-steps/s) |
 
+**B1–B4 done 2026-11-30, all pass** (logs in lab `~/bench/regress-1130/`). B1 flat: heave 0.000 m, tilt 0.0 deg,
+0 resets; waves: finite, 0 resets, tilt peak 23.5 deg at 2 s (spawn). B2: 6/6 CHECK PASS (IMU at rest 9.813, thrust
+2.8 %). B3 16: PASS 3/3, no GPU fallback; 1024: 4 of ~1020 cameras past the patch edge at t=2 s only (known PLAN item,
+0.4 %), the rest within 0.017 m. B4: worst 0.8 mm; 7.2 / 78.7 / 312 ms (+3–4 %, old GUI still open then); again
+with the GPU free: 6.8 / 78.8 / 315 ms. B5: none 47.9k, 48.8k, 49.7k, 48.6k (mean 48.7k, -1.9 %, run-to-run ±2 %); all
+4.23k (-1.3 %). PASS. Logs: lab `~/bench/batch-1130/`.
+
 ## C. New usv_core code on the GPU (micro-benchmarks, no Isaac scene needed)
 
 Write `usv_lab/scripts/bench_core.py` (plain python with torch on cuda).
@@ -47,6 +59,17 @@ Write `usv_lab/scripts/bench_core.py` (plain python with torch on cuda).
 | C2 | `SeaView` overhead vs the plain sea | < 5 % extra per force call |
 | C3 | `world.WorldObjects.clearance`, 4,096 worlds × 16 objects × 12 points | ms recorded (CPU was 32 ms); expect a few ms |
 | C4 | Treadmill with several vessels: shift + apply_shift on cuda | Forces before/after allclose |
+
+**C done 2026-11-30, 10/10 PASS** (`usv_lab/scripts/bench_core.py`). C1 wrench GPU == CPU: 2.66 ms one group, 5.3–5.5 ms
+two groups, same at 1,024 and 4,096 (launch-bound, not size-bound). C2 SeaView: -2 to -1 % (no overhead). C3 clearance
+4,096 × 16 objects × 12 points: 0.49 ms (CPU 32 ms). C4 treadmill with ego + tanker: voyage positions and forces unchanged.
+
+**G1, G3, G4, H6 run early 2026-11-30** (`usv_lab/scripts/bench_core2.py`, pure GPU). G1: 0 hit/miss disagreements in
+737k rays; worst 3.05 mm at 88 m (3.4e-5 relative: PASS on the plan's 1e-4 rule; the script first used a 1 mm bar and
+printed FAIL, now fixed). G3 lidar with 0 / 4 / 16 objects + 1 vessel: 1,024 worlds 304 / 320 / 367 ms vs 299 sea only
+(+1 / +7 / +23 %); 4,096: 1,249 / 1,382 / 1,781 vs 1,215 ms (+3 / +14 / +47 %), peak 4.98 GB. G4: 0 own-hull hits with
+`self_slot` (52k without), tanker seen in 64/64 worlds at 20.00 m. H6 traffic step + riding + CPA: 0.57–0.60 ms for
+2 or 8 per world at 1,024 and 4,096 (CPU 43 ms). PASS.
 
 ## D. Harness P0: Isaac Lab manager-based environment (docs/HARNESS_PLAN.md)
 
