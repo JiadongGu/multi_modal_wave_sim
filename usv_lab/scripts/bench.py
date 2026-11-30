@@ -163,7 +163,9 @@ row = {"tag": args.tag, "time": datetime.datetime.now().isoformat(timespec="seco
 with launch_simulation(cfg, args):
     try:
         row.update(versions())
+        t_phase = time.perf_counter()
         env = gym.make(TASK, cfg=cfg)
+        t_make = time.perf_counter() - t_phase
         u = env.unwrapped
         n = u.num_envs
         row["rendering"] = bool(u.sim.is_rendering)
@@ -205,10 +207,15 @@ with launch_simulation(cfg, args):
                         read_sensors()
                 state["resets"] += int((term | trunc).sum())
 
+        t_phase = time.perf_counter()
         env.reset()
+        t_reset = time.perf_counter() - t_phase
         print(f"BENCH n={n} sensors={args.sensors} sea={args.sea} water={args.water} rendering={row['rendering']}", flush=True)
 
+        t_phase = time.perf_counter()
         run(args.warmup, timed=False)
+        print(f"BENCH start-up: make env {t_make:.1f} s, first reset {t_reset:.1f} s, "
+              f"warm-up {time.perf_counter() - t_phase:.1f} s ({args.warmup} steps)", flush=True)
         mem_proc = max(mem_proc, gpu_memory_gb()[0])
         state["resets"] = 0
 
