@@ -48,7 +48,6 @@ class ObservationsCfg:
 
 @configclass
 class EventsCfg:
-    water = EventTerm(func=mdp.create_water, mode="prestartup")
     reset_boats = EventTerm(func=mdp.reset_boats, mode="reset")
 
 

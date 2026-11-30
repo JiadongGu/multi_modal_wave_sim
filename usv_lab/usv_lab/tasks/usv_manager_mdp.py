@@ -115,7 +115,7 @@ def zero_reward(env: UsvManagerEnv) -> torch.Tensor:
 # ---------------------------------------------------------------- event terms
 
 def create_water(env: UsvManagerEnv, env_ids=None) -> None:
-    """Prestartup: the water meshes must exist before the simulation first starts, or they are never drawn."""
+    """Called by the env just before the simulation first starts: water meshes made later are never drawn."""
     if env.cfg.draw_water_envs <= 0:
         return
     from .water_visual import WaterPatches
