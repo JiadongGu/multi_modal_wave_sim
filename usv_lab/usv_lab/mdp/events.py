@@ -21,6 +21,11 @@ def create_water(env: "UsvManagerEnv", env_ids=None) -> None:
     """Called by the env just before the simulation first starts: water meshes made later are never drawn."""
     if env.cfg.draw_water_envs <= 0:
         return
+    if not env.sim.is_rendering:
+        # Nothing draws it (headless training without --video): the meshes would never reach Fabric, so the GPU
+        # path finds none and the CPU fallback costs time every step for no picture.
+        print("[water] not drawn: nothing is rendering", flush=True)
+        return
     from usv_lab.tasks.water_visual import WaterPatches
 
     n = env.scene.num_envs
