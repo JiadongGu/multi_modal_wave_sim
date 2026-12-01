@@ -84,6 +84,9 @@ with launch_simulation(cfg, args):
         for label, (f, tq) in cases.items():
             env.reset()
             w0 = T(t.data.root_com_ang_vel_w).clone()
+            print(f"TORQUE state after reset: tanker link pose {[round(v, 4) for v in T(t.data.root_link_pose_w)[0].tolist()]} "
+                  f"com pos {[round(v, 3) for v in T(t.data.root_com_pos_w)[0].tolist()]} ang vel {[round(v, 4) for v in w0[0].tolist()]} "
+                  f"lin vel {[round(v, 3) for v in T(t.data.root_com_lin_vel_w)[0].tolist()]}", flush=True)
             force = torch.tensor(f, device=dev).expand(n, 1, 3).clone()
             torque = torch.tensor(tq, device=dev).expand(n, 1, 3).clone()
             t.permanent_wrench_composer.set_forces_and_torques_index(forces=force, torques=torque, is_global=True)
