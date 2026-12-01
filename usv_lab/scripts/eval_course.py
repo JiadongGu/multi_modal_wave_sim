@@ -19,6 +19,8 @@ ours.add_argument("--task", default="Usv-HoldCourse-v0")
 ours.add_argument("--run", default=None, help="skrl run folder (default: newest under logs/skrl/usv_hold_course)")
 ours.add_argument("--num_envs", type=int, default=16)
 ours.add_argument("--zero", action="store_true", help="zero commands instead of the policy (baseline)")
+ours.add_argument("--ckpt", default="best_agent.pt", help="checkpoint file in <run>/checkpoints")
+ours.add_argument("--sample", action="store_true", help="sampled actions (as in training) instead of the mean")
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
 add_launcher_args(parser)
@@ -60,7 +62,7 @@ with launch_simulation(cfg, args):
     agent_cfg["agent"]["experiment"]["checkpoint_interval"] = 0
     agent_cfg["agent"]["experiment"]["directory"] = os.path.join(run, "eval")
     runner = Runner(wrapped, agent_cfg)
-    ckpt = os.path.join(run, "checkpoints", "best_agent.pt")
+    ckpt = os.path.join(run, "checkpoints", args.ckpt)
     runner.agent.load(ckpt)
     runner.agent.enable_training_mode(False, apply_to_models=True)
 
@@ -75,7 +77,12 @@ with launch_simulation(cfg, args):
                 actions = torch.zeros(u.num_envs, 2, device=u.device)
             else:
                 out = runner.agent.act(obs, states, timestep=0, timesteps=0)
-                actions = out[-1].get("mean_actions", out[0])
+                actions = out[0] if args.sample else out[-1].get("mean_actions", out[0])
+        if _ % 150 == 0:
+            o = obs if isinstance(obs, torch.Tensor) else obs.get("policy", obs)
+            print(f"EVAL t={_ * u.step_dt:5.1f}s boat0 command {actions[0].tolist()} speed err obs {o[0, 11].item():+.2f} "
+                  f"(true {u.boat_state().lin_vel_body[0, 0].item() - mdp.course(u)[0, 0].item():+.2f})  "
+                  f"mean surge cmd {actions[:, 0].mean().item():+.2f}", flush=True)
             obs, _, term, trunc, _ = wrapped.step(actions)
             states = wrapped.state()
         s = u.boat_state()
@@ -119,7 +126,7 @@ with launch_simulation(cfg, args):
     fig.tight_layout()
     out = os.path.join(run, "eval")
     os.makedirs(out, exist_ok=True)
-    png = os.path.join(out, "course_zero.png" if args.zero else "course.png")
+    png = os.path.join(out, "course_zero.png" if args.zero else f"course_{args.ckpt[:-3]}{'_sampled' if args.sample else ''}.png")
     fig.savefig(png, dpi=110)
     print(f"EVAL picture: {png}", flush=True)
     env.close()
