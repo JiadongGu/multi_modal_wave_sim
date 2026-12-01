@@ -10,7 +10,7 @@ requires-python = ">=3.10"
 dependencies = ["usv_core"]
 
 # Isaac Lab's train/play/random_agent scripts import every package registered here,
-# which is what makes `--task Usv-Float-Direct-v0` resolvable.
+# which is what makes `--task Usv-Float-v0` resolvable.
 [project.entry-points."isaaclab.tasks"]
 usv_lab = "usv_lab.tasks"
 

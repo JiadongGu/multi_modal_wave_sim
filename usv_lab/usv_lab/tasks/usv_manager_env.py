@@ -1,6 +1,6 @@
-"""The floating-boat environment built from Isaac Lab's manager pieces ("terms"), next to the direct version.
+"""The boat environment, built from Isaac Lab's manager pieces ("terms"). Every task uses this class.
 
-Same physics as usv_env.py, same order in each step; only the bookkeeping moves:
+Each step (same order as the retired direct env, checked identical 2026-11-30):
     action term   process_actions  once per policy step: lidar scan, treadmill, water drawing
                   apply_actions    every physics substep: actuators, then usv_core's forces
     observation terms               body velocities, gravity direction, actuator state (same 11 numbers)
@@ -8,9 +8,20 @@ Same physics as usv_env.py, same order in each step; only the bookkeeping moves:
     reward term                     zero (no task yet)
     water                           created by the env just before the simulation first starts (_init_sim)
     event term    reset            new sea, boat back to its plot centre on the wave surface
-The pieces are in usv_lab/mdp/ (imported by the settings file before Isaac starts, so it must
-not import any env class: that loads USD too early). The sea, force model, treadmill offset and lidar live on the env, so every term (and the existing scripts) reads
-them by the same names as in the direct env (`boat_state()`, `sea`, `geo`, `sim_time`, ...).
+The pieces are in usv_lab/mdp/ (imported by settings files before Isaac starts, so they must not import any env
+class: that loads USD too early). The sea, force model, treadmill offset and lidar live on the env, so every term
+(and the scripts) reads them by name (`boat_state()`, `sea`, `geo`, `sim_time`, ...).
+
+Treadmill (keeping boats on their plot)
+---------------------------------------
+Each boat has a plot of `env_spacing` metres around its env origin. When a boat
+gets more than `recenter_radius` from the plot centre, it is moved back to the
+centre with its velocity, heading and tilt unchanged, and the distance it was
+moved is added to its `sea_offset`. Every position the physics sees is
+plot position + sea_offset, so the boat keeps meeting the waves it would have
+met had it kept going: forces depend only on the sea there and on relative
+positions, so the move is invisible to the physics. The boat feels open sea;
+in the scene it never leaves its plot.
 """
 
 from __future__ import annotations
@@ -19,12 +30,12 @@ import torch
 
 from isaaclab.envs import ManagerBasedRLEnv
 
-from usv_core import (Actuators, ColumnBuoyancy, Composite, FlatWater, HullGeometry, HydroDamping, SeaLidar,
+from usv_core import (Actuators, BodyState, ColumnBuoyancy, Composite, FlatWater, HullGeometry, HydroDamping, SeaLidar,
                       SineWaveField, TorchModel, TwinThruster)
 
-from .timing import StepTimer
 from usv_lab.mdp import create_water
-from .usv_env import UsvEnv
+
+from .timing import StepTimer
 
 
 class UsvManagerEnv(ManagerBasedRLEnv):
@@ -68,7 +79,8 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         self.imu = self.scene.sensors.get("imu")
         self.camera = self.scene.sensors.get("top_cam")
         self.geo = HullGeometry(cfg.hull, device=dev, dtype=torch.float32)
-        # mass and inertia from the hull (the body has no collider; see usv_env.py)
+        # Mass and inertia from the hull, not the engine: the body has no collision shape, so PhysX would fall back to
+        # a tiny default inertia (~170x too small) and the hull capsizes on flat water.
         inertia = torch.diag(torch.tensor(self.geo.inertia(), device=dev)).reshape(1, 1, 9).repeat(self.num_envs, 1, 1)
         self.boat.set_masses_index(masses=torch.full((self.num_envs, 1), self.geo.mass, device=dev))
         self.boat.set_inertias_index(inertias=inertia)
@@ -99,11 +111,52 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         if self.water is not None:
             self.water.bind_fabric()
 
-    # the same physics helpers as the direct env (they only read the attributes set above)
-    plot_position = UsvEnv.plot_position
-    boat_state = UsvEnv.boat_state
-    update_lidar = UsvEnv.update_lidar
-    recenter = UsvEnv.recenter
+    # ------------------------------------------------------------------ physics helpers
+
+    def plot_position(self) -> torch.Tensor:
+        """[N, 3] CoM position relative to the boat's own plot centre (what the scene shows)."""
+        return self.boat.data.root_com_pos_w.torch - self.scene.env_origins
+
+    def boat_state(self) -> BodyState:
+        """The boats as the physics sees them: plot position + treadmill offset (the 'true' voyage position)."""
+        d = self.boat.data
+        return BodyState(
+            pos=self.plot_position() + self.sea_offset,
+            quat=d.root_link_quat_w.torch,
+            lin_vel=d.root_com_lin_vel_w.torch,
+            ang_vel=d.root_com_ang_vel_w.torch,
+        )
+
+    def update_lidar(self) -> None:
+        """Scan when the lidar is due, before any treadmill move so position and offset agree."""
+        if self.lidar is None or self.sim_time < self._next_lidar_time:
+            return
+        scan = self.lidar.scan(self.boat_state(), self.sea, self.sim_time)
+        self.lidar_ranges, self.lidar_hits = scan.ranges, scan.hits
+        self._next_lidar_time = self.sim_time + self.cfg.lidar.update_period
+
+    def recenter(self) -> None:
+        """Treadmill: move boats that strayed back to their plot centre and remember how far."""
+        plot = self.plot_position()
+        far = plot[:, :2].norm(dim=-1) > self.cfg.recenter_radius
+        if not bool(far.any()):
+            return
+        ids = far.nonzero(as_tuple=False).squeeze(-1)
+        shift = torch.zeros_like(plot[ids])
+        shift[:, :2] = plot[ids, :2]                        # horizontal only; height and attitude untouched
+        self.sea_offset[ids] += shift
+        pose = self.boat.data.root_link_pose_w.torch[ids].clone()   # (x, y, z, qx, qy, qz, qw)
+        pose[:, :3] -= shift
+        self.boat.write_root_pose_to_sim_index(root_pose=pose, env_ids=ids)   # velocities are not touched
+
+    def reset(self, *args, **kwargs):
+        """With cfg.random_episode_start, the first reset also spreads the boats over their episode (as rsl_rl's
+        init_at_random_ep_len): otherwise all of them time out on the same step and PPO sees them in lockstep."""
+        out = super().reset(*args, **kwargs)
+        if getattr(self.cfg, "random_episode_start", False) and not getattr(self, "_spread", False):
+            self._spread = True
+            self.episode_length_buf[:] = torch.randint_like(self.episode_length_buf, high=int(self.max_episode_length))
+        return out
 
     def step(self, action):
         out = super().step(action)

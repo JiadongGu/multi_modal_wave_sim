@@ -1,4 +1,4 @@
-"""Configuration for the floating-boat environment.
+"""The scene and hull every boat task shares (the task settings files add the pieces).
 
 The hull is described once (HullCfg) and both sides read it: usv_core for the
 buoyancy columns, damping and thrusters, and Isaac Lab for the rigid body's
@@ -24,16 +24,12 @@ import math
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
-from isaaclab.envs import DirectRLEnvCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg, ImuCfg
-from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass
-from isaaclab.visualizers import VisualizerCfg
-from isaaclab_physx.physics import PhysxCfg
 from isaaclab_physx.sim.schemas import PhysxRigidBodyCfg
 
-from usv_core import ActuatorCfg, DampingCfg, HullCfg, HullGeometry, LidarCfg, RomCfg, SeaCfg, ThrusterCfg
+from usv_core import HullCfg, HullGeometry
 
 DRAFT, FREEBOARD = 0.60, 0.40
 HULL = HullCfg(
@@ -103,50 +99,3 @@ class UsvSceneCfg(InteractiveSceneCfg):
         spawn=sim_utils.DistantLightCfg(intensity=3000.0),
         init_state=AssetBaseCfg.InitialStateCfg(rot=(0.0, math.sin(math.radians(30)), 0.0, math.cos(math.radians(30)))),
     )
-
-
-@configclass
-class UsvFloatEnvCfg(DirectRLEnvCfg):
-    """Boats floating in irregular seas, driven by (surge, turn) in [-1, 1]. No task and no reward."""
-
-    decimation = 4                       # physics 120 Hz, policy 30 Hz
-    episode_length_s = 60.0
-    action_space = 2
-    observation_space = 11               # body lin vel 3, body ang vel 3, gravity in body 3, commands 2
-    state_space = 0
-
-    sim: SimulationCfg = SimulationCfg(dt=1 / 120, render_interval=decimation, physics=PhysxCfg())
-    scene: UsvSceneCfg = UsvSceneCfg(num_envs=16, env_spacing=100.0, replicate_physics=True)
-
-    hull: HullCfg = HULL
-    sea: SeaCfg | None = SeaCfg(hs=(0.5, 2.0), tp=(5.0, 9.0))   # None: flat water (no wave maths at all)
-    damping: DampingCfg = DampingCfg()
-    thruster: ThrusterCfg = ThrusterCfg(max_thrust=1000.0)
-    actuators: ActuatorCfg = ActuatorCfg()
-    # one lidar per boat, 1 m above the deck centre; None switches it off
-    lidar: LidarCfg | None = LidarCfg(mount=(0.0, 0.0, DECK_Z + 1.0))
-    sea_seed: int = 0
-    # a trained reduced-order model (usv_core/rom.py), or None. mode: add | replace | cost_only
-    rom: RomCfg | None = None
-
-    capsize_up_z = 0.2                   # reset when the hull's up axis has z below this (> ~78 degrees of tilt)
-    recenter_radius = 10.0               # treadmill: move a boat back to its plot centre beyond this [m]
-    reset_yaw = (-math.pi, math.pi)
-
-    # Live feed for scripts/live_view.py (see live_feed.py): off unless switched on
-    live_feed = False
-    live_feed_dir = "~/usv_feed"
-    live_feed_period_s = 1.0             # wall-clock seconds between updates
-    live_feed_sensors = False            # also show camera and lidar (only those the run already has)
-    live_feed_boats = 4                  # boats whose camera and lidar are shown
-
-    # Drawn water (visual only): the first `draw_water_envs` environments get their own sea mesh.
-    # Patch + 2 x recenter_radius must stay below env_spacing so patches never overlap.
-    draw_water_envs = 0
-    water_patch_size = 80.0              # [m], centred on the boat
-    water_resolution = 96                # vertices per side
-    water_gpu = True                     # write the meshes on the GPU (water_kernel.py); False: through the CPU
-
-    def __post_init__(self):
-        # Overhead view of the grid (16 envs at 100 m spacing span about 300 m).
-        self.sim.default_visualizer_cfg = VisualizerCfg(eye=(-230.0, -230.0, 170.0), lookat=(0.0, 0.0, 0.0))

@@ -1,7 +1,6 @@
-"""Settings for the manager-based floating-boat environment: which pieces (terms) it is built from.
+"""Settings for the floating-boat environment (Usv-Float-v0): which pieces (terms) it is built from.
 
-Scene, hull, sea, sensors and every option keep the names of usv_env_cfg.py, so the scripts run either version
-with `--task Usv-Float-Manager-v0`. A task is this file with other observation / reward / termination terms.
+Scene and hull come from usv_env_cfg.py. A task is this file with other observation / reward / termination terms.
 """
 
 from __future__ import annotations
@@ -77,27 +76,35 @@ class UsvFloatManagerEnvCfg(ManagerBasedRLEnvCfg):
     terminations: TerminationsCfg = TerminationsCfg()
     rewards: RewardsCfg = RewardsCfg()
 
-    # Same options as UsvFloatEnvCfg (usv_env_cfg.py); see there for what each does.
     hull: HullCfg = HULL
-    sea: SeaCfg | None = SeaCfg(hs=(0.5, 2.0), tp=(5.0, 9.0))
+    sea: SeaCfg | None = SeaCfg(hs=(0.5, 2.0), tp=(5.0, 9.0))   # None: flat water (no wave maths at all)
     damping: DampingCfg = DampingCfg()
     thruster: ThrusterCfg = ThrusterCfg(max_thrust=1000.0)
     actuators: ActuatorCfg = ActuatorCfg()
+    # one lidar per boat, 1 m above the deck centre; None switches it off
     lidar: LidarCfg | None = LidarCfg(mount=(0.0, 0.0, DECK_Z + 1.0))
     sea_seed: int = 0
+    # a trained reduced-order model (usv_core/rom.py), or None. mode: add | replace | cost_only
     rom: RomCfg | None = None
-    capsize_up_z = 0.2
-    recenter_radius = 10.0
+
+    capsize_up_z = 0.2                   # reset when the hull's up axis has z below this (> ~78 degrees of tilt)
+    recenter_radius = 10.0               # treadmill: move a boat back to its plot centre beyond this [m]
     reset_yaw = (-math.pi, math.pi)
+    random_episode_start = False         # spread the boats over the episode at the first reset (training)
+
+    # Live feed for scripts/live_view.py (see live_feed.py): off unless switched on
     live_feed = False
     live_feed_dir = "~/usv_feed"
-    live_feed_period_s = 1.0
-    live_feed_sensors = False
-    live_feed_boats = 4
+    live_feed_period_s = 1.0             # wall-clock seconds between updates
+    live_feed_sensors = False            # also show camera and lidar (only those the run already has)
+    live_feed_boats = 4                  # boats whose camera and lidar are shown
+
+    # Drawn water (visual only): the first `draw_water_envs` environments get their own sea mesh.
+    # Patch + 2 x recenter_radius must stay below env_spacing so patches never overlap.
     draw_water_envs = 0
-    water_patch_size = 80.0
-    water_resolution = 96
-    water_gpu = True
+    water_patch_size = 80.0              # [m], centred on the boat
+    water_resolution = 96                # vertices per side
+    water_gpu = True                     # write the meshes on the GPU (water_kernel.py); False: through the CPU
 
     def __post_init__(self):
         self.sim.default_visualizer_cfg = VisualizerCfg(eye=(-230.0, -230.0, 170.0), lookat=(0.0, 0.0, 0.0))

@@ -13,7 +13,7 @@ import sys
 from isaaclab.app import add_launcher_args, launch_simulation
 
 ours = argparse.ArgumentParser(add_help=False)
-ours.add_argument("--task", default="Usv-Float-Direct-v0", help="or Usv-Float-Manager-v0")
+ours.add_argument("--task", default="Usv-Float-v0", help="registered task id (usv_lab/tasks/__init__.py)")
 ours.add_argument("--num_envs", type=int, default=16)
 ours.add_argument("--out", type=str, default=os.path.expanduser("~/water_check"))
 ours.add_argument("--samples", type=int, default=3, help="how many checks to make")

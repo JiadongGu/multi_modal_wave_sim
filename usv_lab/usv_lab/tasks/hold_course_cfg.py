@@ -65,6 +65,7 @@ class HoldCourseEnvCfg(UsvFloatManagerEnvCfg):
     rewards: RewardsCfg = RewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
     lidar = None
+    random_episode_start = True
     draw_water_envs = 100_000            # every boat's sea is drawn (visual only, ~2 ms per step at 1,024)
 
     def __post_init__(self):
@@ -72,5 +73,6 @@ class HoldCourseEnvCfg(UsvFloatManagerEnvCfg):
         self.scene.num_envs = 1024
         self.scene.imu = None
         self.scene.top_cam = None
-        # video camera: low and close over the boats nearest the grid centre (origins sit at +-50 m)
-        self.sim.default_visualizer_cfg = VisualizerCfg(eye=(-5.0, -5.0, 22.0), lookat=(50.0, 50.0, 0.0))
+        # video camera: about 25 m from the boat whose plot centre is (50, 50), 8 m up (the treadmill keeps it within
+        # 10 m of there)
+        self.sim.default_visualizer_cfg = VisualizerCfg(eye=(32.0, 36.0, 8.0), lookat=(50.0, 50.0, 0.5))

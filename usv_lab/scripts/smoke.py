@@ -11,7 +11,7 @@ from isaaclab.app import add_launcher_args, launch_simulation
 # Our own flags first, then strip them from sys.argv: the launcher re-reads the
 # command line internally and rejects flags it does not know.
 ours = argparse.ArgumentParser(add_help=False)
-ours.add_argument("--task", default="Usv-Float-Direct-v0", help="or Usv-Float-Manager-v0")
+ours.add_argument("--task", default="Usv-Float-v0", help="registered task id (usv_lab/tasks/__init__.py)")
 ours.add_argument("--num_envs", type=int, default=16)
 ours.add_argument("--steps", type=int, default=300, help="policy steps (each is `decimation` physics steps)")
 ours.add_argument("--sea", choices=["waves", "flat"], default="waves")

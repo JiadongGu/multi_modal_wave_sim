@@ -13,3 +13,5 @@ venv/
 .thumbs/
 # Generated hulls, skies and run captures. All regenerable.
 out/
+# W&B local run folders (tools/wandb_sync.py)
+wandb/

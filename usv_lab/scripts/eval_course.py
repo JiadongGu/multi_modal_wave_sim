@@ -19,7 +19,7 @@ ours.add_argument("--task", default="Usv-HoldCourse-v0")
 ours.add_argument("--run", default=None, help="skrl run folder (default: newest under logs/skrl/usv_hold_course)")
 ours.add_argument("--num_envs", type=int, default=16)
 ours.add_argument("--zero", action="store_true", help="zero commands instead of the policy (baseline)")
-ours.add_argument("--ckpt", default="best_agent.pt", help="checkpoint file in <run>/checkpoints")
+ours.add_argument("--ckpt", default=None, help="file in <run>/checkpoints (default: the last; best_agent.pt is picked on a noisy reward)")
 ours.add_argument("--sample", action="store_true", help="sampled actions (as in training) instead of the mean")
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
@@ -43,6 +43,7 @@ sys.argv = launcher_argv
 cfg.scene.num_envs = args.num_envs
 cfg.draw_water_envs = 0
 cfg.seed = 7
+cfg.random_episode_start = False          # every boat plays one whole episode
 
 with launch_simulation(cfg, args):
     from isaaclab_rl.skrl import SkrlVecEnvWrapper
@@ -62,7 +63,11 @@ with launch_simulation(cfg, args):
     agent_cfg["agent"]["experiment"]["checkpoint_interval"] = 0
     agent_cfg["agent"]["experiment"]["directory"] = os.path.join(run, "eval")
     runner = Runner(wrapped, agent_cfg)
+    if args.ckpt is None:
+        args.ckpt = max((os.path.basename(p) for p in glob.glob(os.path.join(run, "checkpoints", "agent_*.pt"))),
+                        key=lambda n: int(n[6:-3]))
     ckpt = os.path.join(run, "checkpoints", args.ckpt)
+    print(f"EVAL checkpoint {ckpt}", flush=True)
     runner.agent.load(ckpt)
     runner.agent.enable_training_mode(False, apply_to_models=True)
 
