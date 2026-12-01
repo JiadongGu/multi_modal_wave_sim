@@ -20,6 +20,7 @@ ours = argparse.ArgumentParser(add_help=False)
 ours.add_argument("--task", default="Usv-Float-Tanker-v0")
 ours.add_argument("--sea", choices=["flat", "waves"], default="flat")
 ours.add_argument("--num_envs", type=int, default=4)
+ours.add_argument("--spawn_on_waves", action="store_true", help="tanker starts on the wave surface (TankerCfg)")
 ours.add_argument("--out", type=str, default=os.path.expanduser("~/tanker_check"))
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
@@ -44,6 +45,7 @@ cfg.reset_yaw = (0.0, 0.0)                                    # every ego faces 
 cfg.terminations.lost_tanker.params["max_distance"] = 1e6     # the ego stays put while the tanker sails off
 if args.sea == "flat":
     cfg.sea.hs = (1e-6, 1e-6)
+cfg.tanker.spawn_on_waves = args.spawn_on_waves
 os.makedirs(args.out, exist_ok=True)
 results = []
 

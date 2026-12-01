@@ -32,7 +32,7 @@ from isaaclab.envs import ManagerBasedRLEnv
 
 from usv_core import (Actuators, Autopilot, BodyState, ColumnBuoyancy, Composite, FlatWater, Fleet, HullGeometry,
                       HydroDamping, SeaLidar, SineWaveField, TorchModel, TwinThruster, VesselBoxes, VesselGroup,
-                      WorldObjects, cruise_command, footprint_outline, yaw_of)
+                      WorldObjects, cruise_command, footprint_outline, quat_from_euler, yaw_of)
 
 from usv_lab.mdp import create_water
 
@@ -231,14 +231,29 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         cos, sin = torch.cos(ego_yaw), torch.sin(ego_yaw)
         ox, oy = c.offset
         xy = torch.stack([cos * ox - sin * oy, sin * ox + cos * oy], -1)            # plot frame (ego at the centre)
-        probe = torch.zeros(self.num_envs, 1, 2, device=self.device)
-        probe[env_ids, 0] = xy + self.sea_offset[env_ids, :2]
-        eta = self.sea.height(probe, self.sim_time)[env_ids, 0]
+        roll = pitch = torch.zeros_like(ego_yaw)
+        if c.spawn_on_waves:
+            # least-squares plane z = a + b x + c y through the sea under a 7 x 3 grid on the hull (body x, y)
+            gx, gy = torch.meshgrid(torch.linspace(-c.hull.length / 2, c.hull.length / 2, 7, device=self.device),
+                                    torch.linspace(-c.hull.beam / 2, c.hull.beam / 2, 3, device=self.device), indexing="ij")
+            bx, by = gx.reshape(-1), gy.reshape(-1)                                   # [P] body frame
+            wx = xy[:, None, 0] + cos[:, None] * bx - sin[:, None] * by
+            wy = xy[:, None, 1] + sin[:, None] * bx + cos[:, None] * by
+            probe = torch.zeros(self.num_envs, bx.numel(), 2, device=self.device)
+            probe[env_ids] = torch.stack([wx, wy], -1) + self.sea_offset[env_ids, None, :2]
+            z = self.sea.height(probe, self.sim_time)[env_ids]                       # [n, P]
+            A = torch.stack([torch.ones_like(bx), bx, by], -1)                       # [P, 3]
+            coef = z @ torch.linalg.pinv(A).T                                        # [n, 3]
+            eta = coef[:, 0]
+            pitch, roll = -torch.atan(coef[:, 1]), torch.atan(coef[:, 2])            # bow up = negative pitch (FLU)
+        else:
+            probe = torch.zeros(self.num_envs, 1, 2, device=self.device)
+            probe[env_ids, 0] = xy + self.sea_offset[env_ids, :2]
+            eta = self.sea.height(probe, self.sim_time)[env_ids, 0]
         pose = self.tanker.data.default_root_pose.torch[env_ids].clone()
         pose[:, :2] = self.scene.env_origins[env_ids, :2] + xy
         pose[:, 2] = self.scene.env_origins[env_ids, 2] + c.hull.com[2] + eta
-        pose[:, 3:7] = torch.stack([torch.zeros_like(ego_yaw), torch.zeros_like(ego_yaw), torch.sin(ego_yaw / 2),
-                                    torch.cos(ego_yaw / 2)], -1)
+        pose[:, 3:7] = quat_from_euler(roll, pitch, ego_yaw)
         vel = torch.zeros(n, 6, device=self.device)
         vel[:, 0], vel[:, 1] = c.speed * cos, c.speed * sin
         self.tanker.write_root_pose_to_sim_index(root_pose=pose, env_ids=env_ids)
