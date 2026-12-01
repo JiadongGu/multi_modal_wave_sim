@@ -59,6 +59,59 @@
   ]
  },
  {
+  "name": "smoke Usv-Float-Obstacles-v0",
+  "kind": "smoke",
+  "task": "Usv-Float-Obstacles-v0",
+  "script": "usv_lab/scripts/smoke.py",
+  "args": [
+   "--task",
+   "Usv-Float-Obstacles-v0",
+   "--steps",
+   "120",
+   "--num_envs",
+   "16"
+  ],
+  "timeout_s": 600
+ },
+ {
+  "name": "obstacle checks (F1, F2, G2, F4, F5)",
+  "kind": "check",
+  "task": "Usv-Float-Obstacles-v0",
+  "script": "usv_lab/scripts/check_objects.py",
+  "args": [
+   "--out",
+   "~/runs_media/objects"
+  ],
+  "timeout_s": 900,
+  "media": [
+   "~/runs_media/objects/*.png"
+  ]
+ },
+ {
+  "name": "picture: obstacles scene",
+  "kind": "other",
+  "task": "Usv-Float-Obstacles-v0",
+  "script": "usv_lab/scripts/snapshot.py",
+  "args": [
+   "--task",
+   "Usv-Float-Obstacles-v0",
+   "--eye",
+   "-30",
+   "-25",
+   "16",
+   "--lookat",
+   "10",
+   "5",
+   "0",
+   "--out",
+   "~/runs_media/shots/obstacles.png"
+  ],
+  "timeout_s": 600,
+  "media": [
+   "~/runs_media/shots/obstacles.png"
+  ]
+ },
+ {
   "name": "smoke Usv-StationKeep-v0",
   "kind": "smoke",
   "task": "Usv-StationKeep-v0",
@@ -463,5 +516,43 @@
    "~/bench/night2"
   ],
   "timeout_s": 1200
+ },
+ {
+  "name": "E6 bench Usv-Float-Obstacles-v0 lidar 1024",
+  "kind": "bench",
+  "task": "Usv-Float-Obstacles-v0",
+  "script": "usv_lab/scripts/bench.py",
+  "args": [
+   "--task",
+   "Usv-Float-Obstacles-v0",
+   "--num_envs",
+   "1024",
+   "--sensors",
+   "lidar",
+   "--tag",
+   "obstacles_lidar_1024",
+   "--out",
+   "~/bench/night2"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "E6 bench Usv-Float-v0 lidar 1024",
+  "kind": "bench",
+  "task": "Usv-Float-v0",
+  "script": "usv_lab/scripts/bench.py",
+  "args": [
+   "--task",
+   "Usv-Float-v0",
+   "--num_envs",
+   "1024",
+   "--sensors",
+   "lidar",
+   "--tag",
+   "float_lidar_1024",
+   "--out",
+   "~/bench/night2"
+  ],
+  "timeout_s": 900
  }
 ]

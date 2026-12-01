@@ -134,3 +134,21 @@ def test_speed_4096_worlds_16_objects():
     assert torch.isfinite(gap).all()
     print(f"clearance for 4,096 worlds x 16 objects x 12 footprint points: {dt * 1e3:.1f} ms on CPU")
     assert dt < 2.0
+
+
+def test_set_slot_matches_set_per_world_and_respects_active():
+    import math as _m
+    W = 3
+    a, b = WorldObjects(W, 2), WorldObjects(W, 2)
+    centres = torch.tensor([[5.0, 0.0], [0.0, 8.0], [-3.0, -3.0]])
+    for w in range(W):
+        a.set(w, [circle(*centres[w].tolist(), 1.5, top=4.0)])
+    b.set_slot(0, "circle", centres, radius=1.5, top=4.0)
+    pts = torch.tensor([[[0.0, 0.0], [5.0, 3.0]]] * W)
+    assert torch.allclose(a.signed_distance(pts)[0], b.signed_distance(pts)[0])
+    b.set_slot(1, "box", torch.tensor([[20.0, 0.0]] * W), torch.tensor([[6.0, 1.5]] * W), yaw=torch.tensor([0.0, _m.pi / 2, 0.0]),
+               top=0.6, active=torch.tensor([True, False, True]))
+    assert b.count().tolist() == [2, 1, 2]
+    d, idx = b.signed_distance(torch.tensor([[[12.0, 0.0]]] * W))
+    assert abs(d[0, 0].item() - 2.0) < 1e-5 and idx[0, 0].item() == 1          # box face at x = 14
+    assert idx[1, 0].item() == 0                                                 # world 1's box is off: only its circle

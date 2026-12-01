@@ -56,3 +56,10 @@ def left_station(env: "UsvManagerEnv", max_distance: float = 40.0) -> torch.Tens
     if getattr(env, "station_target", None) is None:
         return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
     return (env.station_target[:, :2] - env.boat_state().pos[:, :2]).norm(dim=-1) > max_distance
+
+
+def hit_obstacle(env: "UsvManagerEnv") -> torch.Tensor:
+    """The ego's footprint reaches an obstacle (distance check against the WorldObjects table; no contact physics)."""
+    if getattr(env, "objects", None) is None:
+        return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+    return env.obstacle_gap() < 0.0

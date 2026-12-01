@@ -113,3 +113,31 @@ def _ids(env, env_ids) -> torch.Tensor:
     if env_ids is None or isinstance(env_ids, slice):
         env_ids = env.boat._ALL_INDICES
     return torch.as_tensor(env_ids, device=env.device, dtype=torch.long)
+
+
+def place_obstacles(env: "UsvManagerEnv", env_ids) -> None:
+    """Reset: use the first n slots (n drawn per world from cfg.obstacles.count), each at a random bearing and a
+    distance in cfg.obstacles.ring from the boat's start, random yaw; write the table, then draw the bodies there."""
+    from usv_core.world import BOX, CIRCLE
+    env_ids = _ids(env, env_ids)
+    n = env_ids.numel()
+    c, o = env.cfg.obstacles, env.objects
+    start = env.sea_offset[env_ids, :2]
+    lo, hi = c.count
+    used = torch.randint(lo, hi + 1, (n,), device=env.device)
+    for k, slot in enumerate(env.obstacle_slots):
+        r = sample_uniform(*c.ring, (n,), env.device)
+        a = sample_uniform(-math.pi, math.pi, (n,), env.device)
+        o.a[env_ids, k] = start + torch.stack([r * torch.cos(a), r * torch.sin(a)], -1)
+        o.yaw[env_ids, k] = sample_uniform(-math.pi, math.pi, (n,), env.device)
+        o.top[env_ids, k] = slot.top
+        o.active[env_ids, k] = k < used
+        if slot.kind == "pillar":
+            o.kind[env_ids, k] = CIRCLE
+            o.radius[env_ids, k] = slot.radius
+            o.b[env_ids, k] = 0.0
+        else:
+            o.kind[env_ids, k] = BOX
+            o.radius[env_ids, k] = 0.0
+            o.b[env_ids, k] = torch.tensor(slot.half, device=env.device, dtype=o.b.dtype)
+    env.place_obstacle_bodies(env_ids)

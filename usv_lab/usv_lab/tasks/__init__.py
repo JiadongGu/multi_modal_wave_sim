@@ -35,3 +35,10 @@ for _id, _cfg, _agent in (("Usv-StationKeep-v0", "station_keep_cfg:StationKeepEn
         disable_env_checker=True,
         kwargs={"env_cfg_entry_point": f"{__name__}.{_cfg}", "skrl_cfg_entry_point": f"{__name__}.agents:{_agent}"},
     )
+
+gym.register(
+    id="Usv-Float-Obstacles-v0",
+    entry_point=f"{__name__}.usv_manager_env:UsvManagerEnv",
+    disable_env_checker=True,
+    kwargs={"env_cfg_entry_point": f"{__name__}.obstacles_cfg:FloatObstaclesEnvCfg"},
+)

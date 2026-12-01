@@ -135,6 +135,21 @@ class WorldObjects:
         self.active[world_ids] = False
         self.asset_id[world_ids] = -1
 
+    def set_slot(self, slot: int, kind: str, a: torch.Tensor, b: torch.Tensor | None = None, radius=0.0, yaw=0.0,
+                 top=2.0, active: torch.Tensor | None = None) -> None:
+        """Every world's slot `slot` becomes a `kind` shape ("circle" / "capsule" / "box") in one batched write:
+        a [W, 2] (centre, or one capsule end), b [W, 2] (box half-sizes or the other capsule end), radius, yaw, top as
+        numbers or [W]; `active` [W] bool (default all). For per-episode placement of many worlds at once."""
+        def col(v):
+            return torch.as_tensor(v, dtype=self.top.dtype, device=self.top.device).expand(self.num_worlds).clone()
+        self.kind[:, slot] = _KINDS[kind]
+        self.a[:, slot] = a.to(self.a)
+        self.b[:, slot] = torch.zeros_like(self.a[:, slot]) if b is None else b.to(self.b)
+        self.radius[:, slot] = col(radius)
+        self.yaw[:, slot] = col(yaw)
+        self.top[:, slot] = col(top)
+        self.active[:, slot] = True if active is None else active.to(self.active.device)
+
     def set_boxes(self, slot: int, centre: torch.Tensor, half: torch.Tensor, yaw: torch.Tensor, top) -> None:
         """Every world's slot `slot` becomes a box, in one batched write: centre [W, 2], half-sizes [W, 2]
         (along its x, its y), yaw [W], top [W] or a number. For moving things updated each step (a hull as an

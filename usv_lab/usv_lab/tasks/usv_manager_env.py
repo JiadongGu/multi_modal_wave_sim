@@ -108,6 +108,14 @@ class UsvManagerEnv(ManagerBasedRLEnv):
             self._next_lidar_time = 0.0
         self.sim_time = 0.0
         self._down = torch.tensor([0.0, 0.0, -1.0], device=dev).expand(self.num_envs, 3)
+        h = cfg.hull
+        self._ego_outline = footprint_outline(h.length, h.beam, n=12, style="ellipse").to(dev)   # Wigley planform
+        self.objects, self.obstacle_bodies = None, []
+        if cfg.obstacles is not None:
+            from .obstacles_cfg import SLOTS
+            self.obstacle_slots = SLOTS
+            self.objects = WorldObjects(self.num_envs, len(SLOTS), device=dev)
+            self.obstacle_bodies = [self.scene[f"obstacle_{k}"] for k in range(len(SLOTS))]
         groups = [VesselGroup.per_world("ego", self.num_envs, 1, self.model, device=dev)]
         self.tanker = None
         if cfg.tanker is not None:
@@ -140,7 +148,6 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         self._box_half_beam = torch.tensor([h.beam / 2] * n + [t.beam / 2] * n, device=dev)
         self._box_deck = torch.tensor([(h.draft + h.freeboard) / 2] * n + [(t.draft + t.freeboard) / 2] * n, device=dev)
         self._tanker_obstacle = WorldObjects(n, 1, device=dev)
-        self._ego_outline = footprint_outline(h.length, h.beam, n=12, style="rect").to(dev)
         return VesselGroup.per_world("tanker", n, 1, model, device=dev)
 
     @property
@@ -195,15 +202,35 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         ego = self.boat_state()
         return self._tanker_obstacle.clearance(ego.pos, ego.quat, self._ego_outline)[0]
 
+    def obstacle_gap(self) -> torch.Tensor:
+        """[N] smallest gap between the ego's footprint and any active obstacle [m]; below 0 they touch."""
+        ego = self.boat_state()
+        return self.objects.clearance(ego.pos, ego.quat, self._ego_outline)[0]
+
+    def place_obstacle_bodies(self, env_ids: torch.Tensor) -> None:
+        """Draw each slot where the WorldObjects table says (voyage frame -> this world's plot), or parked if unused."""
+        from .obstacles_cfg import PARKED_Z
+        o = self.objects
+        for k, (body, slot) in enumerate(zip(self.obstacle_bodies, self.obstacle_slots)):
+            pose = body.data.default_root_pose.torch[env_ids].clone()
+            on = o.active[env_ids, k]
+            plot = o.a[env_ids, k] - self.sea_offset[env_ids, :2]
+            pose[:, :2] = self.scene.env_origins[env_ids, :2] + plot
+            pose[:, 2] = self.scene.env_origins[env_ids, 2] + torch.where(on, torch.full_like(plot[:, 0], slot.centre_z),
+                                                                          torch.full_like(plot[:, 0], PARKED_Z))
+            yaw = o.yaw[env_ids, k]
+            pose[:, 3:7] = torch.stack([torch.zeros_like(yaw), torch.zeros_like(yaw), torch.sin(yaw / 2), torch.cos(yaw / 2)], -1)
+            body.write_root_pose_to_sim_index(root_pose=pose, env_ids=env_ids)
+
     def update_lidar(self) -> None:
         """Scan when the lidar is due, before any treadmill move so position and offset agree."""
         if self.lidar is None or self.sim_time < self._next_lidar_time:
             return
         if self.tanker is None:
-            scan = self.lidar.scan(self.boat_state(), self.sea, self.sim_time)
+            scan = self.lidar.scan(self.boat_state(), self.sea, self.sim_time, objects=self.objects)
         else:
             boxes, own = self.vessel_boxes()
-            scan = self.lidar.scan(self.boat_state(), self.sea, self.sim_time, vessels=boxes,
+            scan = self.lidar.scan(self.boat_state(), self.sea, self.sim_time, objects=self.objects, vessels=boxes,
                                    rows=torch.arange(self.num_envs, device=self.device), self_slot=own)
         self.lidar_ranges, self.lidar_hits = scan.ranges, scan.hits
         self._next_lidar_time = self.sim_time + self.cfg.lidar.update_period
@@ -218,7 +245,7 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         shift = torch.zeros_like(plot)
         shift[ids, :2] = plot[ids, :2]                      # horizontal only; height and attitude untouched
         self.fleet.apply_shift(shift)                       # one offset per world: every vessel in it moves together
-        for body in (self.boat, self.tanker):
+        for body in (self.boat, self.tanker, *self.obstacle_bodies):   # obstacles ride the treadmill like vessels
             if body is None:
                 continue
             pose = body.data.root_link_pose_w.torch[ids].clone()   # (x, y, z, qx, qy, qz, qw)

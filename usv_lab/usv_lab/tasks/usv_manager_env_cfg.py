@@ -102,6 +102,8 @@ class UsvFloatManagerEnvCfg(ManagerBasedRLEnvCfg):
     rom: RomCfg | None = None
     # a second vessel (tasks set this together with scene.tanker), or None
     tanker: TankerCfg | None = None
+    # obstacle slots (obstacles_cfg.py sets this with a scene that has obstacle_0..k), or None
+    obstacles: object | None = None
 
     capsize_up_z = 0.2                   # reset when the hull's up axis has z below this (> ~78 degrees of tilt)
     recenter_radius = 10.0               # treadmill: move a boat back to its plot centre beyond this [m]

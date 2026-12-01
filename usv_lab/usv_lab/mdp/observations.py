@@ -99,3 +99,21 @@ def waypoint_targets(env: "UsvManagerEnv") -> torch.Tensor:
     nxt = pts[rows, (idx + 1).clamp(max=k - 1)]
     last = (idx >= k - 1).float()[:, None]
     return torch.cat([to_body_xy(env, cur) / 20.0, to_body_xy(env, nxt) / 20.0, last], -1)
+
+
+def nearest_obstacles(env: "UsvManagerEnv", k: int = 3) -> torch.Tensor:
+    """[N, 3k] the k nearest active obstacles seen from the boat: (centre ahead / 20 m, centre to port / 20 m,
+    distance / 20 m), nearest first; the distance is to a pillar's edge but to a pontoon's centre (approximation).
+    Unused entries read (5, 0, 5): far ahead."""
+    o = env.objects
+    n, s = o.a.shape[:2]
+    rel = torch.stack([to_body_xy(env, o.a[:, j]) for j in range(s)], 1)               # [N, S, 2]
+    edge = (rel.norm(dim=-1) - o.radius).clamp_min(0.0)
+    edge = torch.where(o.active, edge, torch.full_like(edge, 1e6))
+    order = edge.argsort(dim=1)[:, :k]
+    rows = torch.arange(n, device=env.device)[:, None]
+    rel_k, edge_k = rel[rows, order], edge[rows, order]
+    far = edge_k > 1e5
+    rel_k = torch.where(far[..., None], torch.tensor([100.0, 0.0], device=env.device), rel_k)
+    edge_k = torch.where(far, torch.full_like(edge_k, 100.0), edge_k)
+    return torch.cat([rel_k / 20.0, edge_k[..., None] / 20.0], -1).reshape(n, 3 * k)
