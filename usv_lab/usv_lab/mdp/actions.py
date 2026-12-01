@@ -63,6 +63,14 @@ class UsvThrustAction(ActionTerm):
             env.boat.permanent_wrench_composer.set_forces_and_torques_index(
                 forces=w.force[:, None, :], torques=w.torque[:, None, :], is_global=True
             )
+        if env.tanker is not None:
+            with env.timer("tanker"):
+                t = env.tanker_state()
+                cmd = env.tanker_actuators.step(env.tanker_autopilot(t, dt), dt)
+                wt = env.fleet["tanker"].wrench(t, ModelContext(t=env.sim_time, dt=dt, actions=cmd), env.sea)
+                env.tanker.permanent_wrench_composer.set_forces_and_torques_index(
+                    forces=wt.force[:, None, :], torques=wt.torque[:, None, :], is_global=True
+                )
         env.sim_time += dt
 
 

@@ -28,3 +28,17 @@ def not_finite(env: "UsvManagerEnv") -> torch.Tensor:
 
 def time_out(env: "UsvManagerEnv") -> torch.Tensor:
     return env.episode_length_buf >= env.max_episode_length - 1          # same rule as the direct env
+
+
+def touched_vessel(env: "UsvManagerEnv") -> torch.Tensor:
+    """The ego's footprint reaches the tanker's hull (no contact physics: the hulls would pass through)."""
+    if env.tanker is None:
+        return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+    return env.tanker_gap() < 0.0
+
+
+def vessel_too_far(env: "UsvManagerEnv", max_distance: float = 80.0) -> torch.Tensor:
+    """Ego and tanker centres more than max_distance apart: the scenario is lost (and the tanker leaves its tile)."""
+    if env.tanker is None:
+        return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+    return (env.tanker_state().pos[:, :2] - env.boat_state().pos[:, :2]).norm(dim=-1) > max_distance

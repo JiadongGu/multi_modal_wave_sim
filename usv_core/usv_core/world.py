@@ -135,6 +135,18 @@ class WorldObjects:
         self.active[world_ids] = False
         self.asset_id[world_ids] = -1
 
+    def set_boxes(self, slot: int, centre: torch.Tensor, half: torch.Tensor, yaw: torch.Tensor, top) -> None:
+        """Every world's slot `slot` becomes a box, in one batched write: centre [W, 2], half-sizes [W, 2]
+        (along its x, its y), yaw [W], top [W] or a number. For moving things updated each step (a hull as an
+        obstacle), where set() would loop in Python."""
+        self.kind[:, slot] = BOX
+        self.a[:, slot] = centre.to(self.a)
+        self.b[:, slot] = half.to(self.b)
+        self.radius[:, slot] = 0.0
+        self.yaw[:, slot] = yaw.to(self.yaw)
+        self.top[:, slot] = torch.as_tensor(top, dtype=self.top.dtype, device=self.top.device)
+        self.active[:, slot] = True
+
     def count(self) -> torch.Tensor:
         """[W] number of objects in each world."""
         return self.active.sum(-1)

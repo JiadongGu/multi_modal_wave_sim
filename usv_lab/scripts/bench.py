@@ -54,7 +54,7 @@ import usv_lab.tasks  # noqa: E402,F401
 from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
 
 TASK = args.task
-INSIDE = ["physics", "render", "write_sim", "scene_update", "forces", "lidar", "treadmill", "water", "reset"]
+INSIDE = ["physics", "render", "write_sim", "scene_update", "forces", "tanker", "lidar", "treadmill", "water", "reset"]
 PARTS = INSIDE + ["other", "total", "read_sensors", "rom"]   # rom: part of forces, shown on its own   # other = total - the parts above (Isaac Lab bookkeeping)
 COLUMNS = (
     ["tag", "time", "status", "num_envs", "sensors", "sea", "water_envs", "water_gpu", "cam_res", "live_feed", "rom", "warmup", "steps",

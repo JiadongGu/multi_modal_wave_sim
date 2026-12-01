@@ -18,3 +18,10 @@ gym.register(
         "skrl_cfg_entry_point": f"{__name__}.agents:skrl_hold_course_ppo.yaml",
     },
 )
+
+gym.register(
+    id="Usv-Float-Tanker-v0",
+    entry_point=f"{__name__}.usv_manager_env:UsvManagerEnv",
+    disable_env_checker=True,
+    kwargs={"env_cfg_entry_point": f"{__name__}.float_tanker_cfg:FloatTankerEnvCfg"},
+)

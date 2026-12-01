@@ -30,8 +30,9 @@ import torch
 
 from isaaclab.envs import ManagerBasedRLEnv
 
-from usv_core import (Actuators, BodyState, ColumnBuoyancy, Composite, FlatWater, HullGeometry, HydroDamping, SeaLidar,
-                      SineWaveField, TorchModel, TwinThruster)
+from usv_core import (Actuators, Autopilot, BodyState, ColumnBuoyancy, Composite, FlatWater, Fleet, HullGeometry,
+                      HydroDamping, SeaLidar, SineWaveField, TorchModel, TwinThruster, VesselBoxes, VesselGroup,
+                      WorldObjects, cruise_command, footprint_outline, yaw_of)
 
 from usv_lab.mdp import create_water
 
@@ -107,9 +108,49 @@ class UsvManagerEnv(ManagerBasedRLEnv):
             self._next_lidar_time = 0.0
         self.sim_time = 0.0
         self._down = torch.tensor([0.0, 0.0, -1.0], device=dev).expand(self.num_envs, 3)
-        self.sea_offset = torch.zeros(self.num_envs, 3, device=dev)
+        groups = [VesselGroup.per_world("ego", self.num_envs, 1, self.model, device=dev)]
+        self.tanker = None
+        if cfg.tanker is not None:
+            groups.append(self._init_tanker())
+        # one treadmill offset per world, shared by every vessel in it (sea_offset is the same tensor)
+        self.fleet = Fleet(self.num_envs, groups, device=dev)
         if self.water is not None:
             self.water.bind_fabric()
+
+    def _init_tanker(self) -> VesselGroup:
+        """The second vessel: its own hull, forces, actuators and autopilot; shares the world's sea and treadmill."""
+        c, dev, n = self.cfg.tanker, self.device, self.num_envs
+        self.tanker = self.scene["tanker"]
+        self.tanker_geo = HullGeometry(c.hull, device=dev, dtype=torch.float32)
+        inertia = torch.diag(torch.tensor(self.tanker_geo.inertia(), device=dev)).reshape(1, 1, 9).repeat(n, 1, 1)
+        self.tanker.set_masses_index(masses=torch.full((n, 1), self.tanker_geo.mass, device=dev))
+        self.tanker.set_inertias_index(inertias=inertia)
+        model = Composite({
+            "buoyancy": ColumnBuoyancy(self.tanker_geo),
+            "damping": HydroDamping(self.tanker_geo, c.damping),
+            "thrust": TwinThruster(self.tanker_geo, c.thruster),
+        })
+        self.tanker_actuators = Actuators(n, c.actuators, device=dev)
+        self.tanker_autopilot = Autopilot(n, c.autopilot, device=dev)
+        self.tanker_cruise = float(cruise_command(self.tanker_geo, c.damping, c.thruster, c.speed))
+        # hull boxes for the lidar (ego rows 0..n-1, tanker rows n..2n-1) and the tanker as an obstacle for clearance
+        h, t = self.cfg.hull, c.hull
+        self._box_world = torch.arange(n, device=dev).repeat(2)
+        self._box_half_length = torch.tensor([h.length / 2] * n + [t.length / 2] * n, device=dev)
+        self._box_half_beam = torch.tensor([h.beam / 2] * n + [t.beam / 2] * n, device=dev)
+        self._box_deck = torch.tensor([(h.draft + h.freeboard) / 2] * n + [(t.draft + t.freeboard) / 2] * n, device=dev)
+        self._tanker_obstacle = WorldObjects(n, 1, device=dev)
+        self._ego_outline = footprint_outline(h.length, h.beam, n=12, style="rect").to(dev)
+        return VesselGroup.per_world("tanker", n, 1, model, device=dev)
+
+    @property
+    def sea_offset(self) -> torch.Tensor:
+        """[N, 3] treadmill offset per world: voyage position = plot position + sea_offset, for every vessel."""
+        return self.fleet.world_offset
+
+    @sea_offset.setter
+    def sea_offset(self, value: torch.Tensor) -> None:
+        self.fleet.world_offset = value
 
     # ------------------------------------------------------------------ physics helpers
 
@@ -127,11 +168,43 @@ class UsvManagerEnv(ManagerBasedRLEnv):
             ang_vel=d.root_com_ang_vel_w.torch,
         )
 
+    def tanker_state(self) -> BodyState:
+        """The tanker in the voyage frame (its plot position + the world's treadmill offset)."""
+        d = self.tanker.data
+        return BodyState(
+            pos=d.root_com_pos_w.torch - self.scene.env_origins + self.sea_offset,
+            quat=d.root_link_quat_w.torch,
+            lin_vel=d.root_com_lin_vel_w.torch,
+            ang_vel=d.root_com_ang_vel_w.torch,
+        )
+
+    def vessel_boxes(self):
+        """(VesselBoxes of every hull, the ego's own slot [N]) for the lidar."""
+        ego, tanker = self.boat_state(), self.tanker_state()
+        boxes, slot = VesselBoxes.build(self.num_envs, self._box_world, torch.cat([ego.pos, tanker.pos]),
+                                        torch.cat([ego.quat, tanker.quat]), self._box_half_length,
+                                        self._box_half_beam, self._box_deck)
+        return boxes, slot[: self.num_envs]
+
+    def tanker_gap(self) -> torch.Tensor:
+        """[N] smallest gap between the ego's footprint and the tanker's hull box [m]; below 0 they touch."""
+        t = self.tanker_state()
+        half = torch.tensor([self.cfg.tanker.hull.length / 2, self.cfg.tanker.hull.beam / 2], device=self.device)
+        self._tanker_obstacle.set_boxes(0, t.pos[:, :2], half.expand(self.num_envs, 2), yaw_of(t.quat),
+                                        self.cfg.tanker.hull.freeboard)
+        ego = self.boat_state()
+        return self._tanker_obstacle.clearance(ego.pos, ego.quat, self._ego_outline)[0]
+
     def update_lidar(self) -> None:
         """Scan when the lidar is due, before any treadmill move so position and offset agree."""
         if self.lidar is None or self.sim_time < self._next_lidar_time:
             return
-        scan = self.lidar.scan(self.boat_state(), self.sea, self.sim_time)
+        if self.tanker is None:
+            scan = self.lidar.scan(self.boat_state(), self.sea, self.sim_time)
+        else:
+            boxes, own = self.vessel_boxes()
+            scan = self.lidar.scan(self.boat_state(), self.sea, self.sim_time, vessels=boxes,
+                                   rows=torch.arange(self.num_envs, device=self.device), self_slot=own)
         self.lidar_ranges, self.lidar_hits = scan.ranges, scan.hits
         self._next_lidar_time = self.sim_time + self.cfg.lidar.update_period
 
@@ -142,12 +215,38 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         if not bool(far.any()):
             return
         ids = far.nonzero(as_tuple=False).squeeze(-1)
-        shift = torch.zeros_like(plot[ids])
-        shift[:, :2] = plot[ids, :2]                        # horizontal only; height and attitude untouched
-        self.sea_offset[ids] += shift
-        pose = self.boat.data.root_link_pose_w.torch[ids].clone()   # (x, y, z, qx, qy, qz, qw)
-        pose[:, :3] -= shift
-        self.boat.write_root_pose_to_sim_index(root_pose=pose, env_ids=ids)   # velocities are not touched
+        shift = torch.zeros_like(plot)
+        shift[ids, :2] = plot[ids, :2]                      # horizontal only; height and attitude untouched
+        self.fleet.apply_shift(shift)                       # one offset per world: every vessel in it moves together
+        for body in (self.boat, self.tanker):
+            if body is None:
+                continue
+            pose = body.data.root_link_pose_w.torch[ids].clone()   # (x, y, z, qx, qy, qz, qw)
+            pose[:, :3] -= shift[ids]
+            body.write_root_pose_to_sim_index(root_pose=pose, env_ids=ids)   # velocities are not touched
+
+    def place_tanker(self, env_ids: torch.Tensor, ego_yaw: torch.Tensor) -> None:
+        """Reset: the tanker at `offset` in the ego's frame, same heading, already at cruise speed, on the waves."""
+        c, n = self.cfg.tanker, env_ids.numel()
+        cos, sin = torch.cos(ego_yaw), torch.sin(ego_yaw)
+        ox, oy = c.offset
+        xy = torch.stack([cos * ox - sin * oy, sin * ox + cos * oy], -1)            # plot frame (ego at the centre)
+        probe = torch.zeros(self.num_envs, 1, 2, device=self.device)
+        probe[env_ids, 0] = xy + self.sea_offset[env_ids, :2]
+        eta = self.sea.height(probe, self.sim_time)[env_ids, 0]
+        pose = self.tanker.data.default_root_pose.torch[env_ids].clone()
+        pose[:, :2] = self.scene.env_origins[env_ids, :2] + xy
+        pose[:, 2] = self.scene.env_origins[env_ids, 2] + c.hull.com[2] + eta
+        pose[:, 3:7] = torch.stack([torch.zeros_like(ego_yaw), torch.zeros_like(ego_yaw), torch.sin(ego_yaw / 2),
+                                    torch.cos(ego_yaw / 2)], -1)
+        vel = torch.zeros(n, 6, device=self.device)
+        vel[:, 0], vel[:, 1] = c.speed * cos, c.speed * sin
+        self.tanker.write_root_pose_to_sim_index(root_pose=pose, env_ids=env_ids)
+        self.tanker.write_root_velocity_to_sim_index(root_velocity=vel, env_ids=env_ids)
+        self.tanker_autopilot.set(env_ids, c.speed, ego_yaw, self.tanker_cruise)
+        self.tanker_actuators.reset(env_ids)
+        self.tanker_actuators.state[env_ids, 0] = self.tanker_cruise       # screws already turning at cruise
+        self.fleet["tanker"].reset(env_ids)
 
     def reset(self, *args, **kwargs):
         """With cfg.random_episode_start, the first reset also spreads the boats over their episode (as rsl_rl's

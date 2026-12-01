@@ -39,6 +39,14 @@ HULL = HullCfg(
 HULL_MASS = HullGeometry(HULL).mass
 DECK_Z = (HULL.draft + HULL.freeboard) / 2          # deck height above the CoM (box centre)
 
+# A 60 m tanker: the vessel to refuel alongside. Wigley like the ego; 16 columns along so ~40 m waves are resolved.
+TANKER = HullCfg(
+    shape="wigley", length=60.0, beam=10.0, draft=4.0, freeboard=3.0,
+    columns=(16, 4), com=(0.0, 0.0, (3.0 - 4.0) / 2),
+)
+TANKER_MASS = HullGeometry(TANKER).mass               # ~1,093 t
+TANKER_DECK_Z = (TANKER.draft + TANKER.freeboard) / 2
+
 CAMERA_PITCH_DOWN = math.radians(10.0)
 
 
@@ -63,6 +71,8 @@ class UsvSceneCfg(InteractiveSceneCfg):
         ),
         init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, HULL.com[2])),
     )
+    # Optional second vessel (tasks with a tanker set this to TANKER_BODY); None: no tanker in the scene.
+    tanker: RigidObjectCfg | None = None
     # Distant backdrop, shared by every camera. Each boat's own sea is drawn by water_visual.py
     # (when draw_water_envs > 0); this sits 3 m down so it never shows through wave troughs.
     backdrop = AssetBaseCfg(
@@ -99,3 +109,18 @@ class UsvSceneCfg(InteractiveSceneCfg):
         spawn=sim_utils.DistantLightCfg(intensity=3000.0),
         init_state=AssetBaseCfg.InitialStateCfg(rot=(0.0, math.sin(math.radians(30)), 0.0, math.cos(math.radians(30)))),
     )
+
+
+TANKER_BODY = RigidObjectCfg(
+    prim_path="{ENV_REGEX_NS}/Tanker",
+    spawn=sim_utils.CuboidCfg(
+        size=(TANKER.length, TANKER.beam, TANKER.draft + TANKER.freeboard),
+        rigid_props=[
+            sim_utils.UsdPhysicsRigidBodyCfg(rigid_body_enabled=True),
+            PhysxRigidBodyCfg(linear_damping=0.0, angular_damping=0.0, sleep_threshold=0.0),
+        ],
+        mass_props=sim_utils.MassPropertiesCfg(mass=TANKER_MASS),
+        visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.45, 0.47, 0.5)),
+    ),
+    init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 25.0, TANKER.com[2])),
+)

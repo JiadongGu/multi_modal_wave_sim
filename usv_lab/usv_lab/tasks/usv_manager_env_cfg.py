@@ -18,10 +18,23 @@ from isaaclab.utils import configclass
 from isaaclab.visualizers import VisualizerCfg
 from isaaclab_physx.physics import PhysxCfg
 
-from usv_core import ActuatorCfg, DampingCfg, HullCfg, LidarCfg, RomCfg, SeaCfg, ThrusterCfg
+from usv_core import ActuatorCfg, AutopilotCfg, DampingCfg, HullCfg, LidarCfg, RomCfg, SeaCfg, ThrusterCfg
 
 from usv_lab import mdp
-from .usv_env_cfg import DECK_Z, HULL, UsvSceneCfg
+from .usv_env_cfg import DECK_Z, HULL, TANKER, UsvSceneCfg
+
+
+@configclass
+class TankerCfg:
+    """A physics-driven second vessel steered by an autopilot (not learning). Its body is scene.tanker."""
+
+    hull: HullCfg = TANKER
+    damping: DampingCfg = DampingCfg()
+    thruster: ThrusterCfg = ThrusterCfg(max_thrust=25_000.0)   # per screw: 50 kN gives ~5 m/s top speed
+    actuators: ActuatorCfg = ActuatorCfg()
+    autopilot: AutopilotCfg = AutopilotCfg()
+    offset: tuple[float, float] = (0.0, 25.0)   # start position in the ego's frame at reset [m]: 25 m to port
+    speed: float = 3.0                          # cruise speed [m/s], held from the start; heading = the ego's
 
 
 @configclass
@@ -86,6 +99,8 @@ class UsvFloatManagerEnvCfg(ManagerBasedRLEnvCfg):
     sea_seed: int = 0
     # a trained reduced-order model (usv_core/rom.py), or None. mode: add | replace | cost_only
     rom: RomCfg | None = None
+    # a second vessel (tasks set this together with scene.tanker), or None
+    tanker: TankerCfg | None = None
 
     capsize_up_z = 0.2                   # reset when the hull's up axis has z below this (> ~78 degrees of tilt)
     recenter_radius = 10.0               # treadmill: move a boat back to its plot centre beyond this [m]

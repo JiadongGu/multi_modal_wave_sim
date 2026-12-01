@@ -55,6 +55,8 @@ def reset_boats(env: "UsvManagerEnv", env_ids) -> None:
         env.actuators.reset(env_ids)
         env.model.reset(env_ids)
         env.requested[env_ids] = 0.0
+        if env.tanker is not None:
+            env.place_tanker(env_ids, yaw)
 
 
 def sample_course(env: "UsvManagerEnv", env_ids, speed=(0.5, 3.0), heading=(-math.pi, math.pi)) -> None:
