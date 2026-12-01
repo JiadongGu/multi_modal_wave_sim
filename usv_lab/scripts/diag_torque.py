@@ -97,4 +97,29 @@ with launch_simulation(cfg, args):
             exp = torch.tensor(tq, device=dev) / inertia * u.physics_dt
             print(f"TORQUE replay {label:18s}: d(omega) {[f'{v:+.2e}' for v in dw.tolist()]} rad/s, "
                   f"expected {[f'{v:+.2e}' for v in exp.tolist()]}", flush=True)
+        # the env's own step right after a reset: real model, then a model that returns the constant first wrench
+        from usv_core import Wrench
+
+        class Const:
+            def __init__(self, inner):
+                self.inner = inner
+
+            def __getattr__(self, k):
+                return getattr(self.inner, k)
+
+            def __call__(self, state, ctx):
+                nn = state.pos.shape[0]
+                f = torch.tensor((-143.3e3, -97.4e3, 12746.9e3), device=dev).expand(nn, 3)
+                tq = torch.tensor((286.6e3, -16097.6e3, -5571.9e3), device=dev).expand(nn, 3)
+                return Wrench(f.clone(), tq.clone())
+
+        for label in ("env.step, real model", "env.step, constant wrench"):
+            env.reset()
+            if label.endswith("constant wrench"):
+                u.fleet["tanker"].model = Const(u.fleet["tanker"].model)
+            w0 = T(t.data.root_com_ang_vel_w).clone()
+            env.step(zero)
+            dw = (T(t.data.root_com_ang_vel_w) - w0)[0]
+            print(f"TORQUE {label:26s}: after one policy step (4 substeps) d(omega) "
+                  f"{[f'{v:+.2e}' for v in dw.tolist()]} rad/s", flush=True)
     env.close()
