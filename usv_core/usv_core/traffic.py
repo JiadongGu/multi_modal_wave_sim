@@ -101,6 +101,21 @@ class Traffic:
         self.mode[world, slot] = WAYPOINTS
         self._common(world, slot, length, beam, deck, ride, asset)
 
+    def set_steady_rows(self, world_ids, slot: int, pos, heading, speed, length=20.0, beam=5.0, deck=2.0,
+                        ride=False, active=True) -> None:
+        """set_steady for many worlds at once (one slot): pos [n, 2], heading [n], speed [n]; sizes and `active` are
+        numbers or [n]. For resets of thousands of worlds, where a Python loop over set_steady is too slow. Visual
+        model names (`asset`) are left as they are."""
+        w = torch.as_tensor(world_ids, dtype=torch.long, device=self.pos.device)
+        kw = {"device": self.pos.device, "dtype": self.pos.dtype}
+        val = lambda x: torch.as_tensor(x, **kw).expand(w.numel())
+        self.pos[w, slot] = torch.as_tensor(pos, **kw)
+        self.heading[w, slot], self.speed[w, slot] = val(heading), val(speed)
+        self.mode[w, slot] = STEADY
+        self.half_length[w, slot], self.half_beam[w, slot], self.deck[w, slot] = 0.5 * val(length), 0.5 * val(beam), val(deck)
+        self.ride[w, slot] = torch.as_tensor(ride, dtype=torch.bool, device=self.pos.device).expand(w.numel())
+        self.active[w, slot] = torch.as_tensor(active, dtype=torch.bool, device=self.pos.device).expand(w.numel())
+
     def clear(self, world_ids) -> None:
         world_ids = torch.as_tensor(world_ids, dtype=torch.long, device=self.active.device)
         self.active[world_ids] = False

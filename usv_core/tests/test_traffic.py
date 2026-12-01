@@ -147,3 +147,33 @@ def test_speed_4096_worlds_8_vessels():
     dt = time.perf_counter() - t0
     assert torch.isfinite(pos).all() and torch.isfinite(dcpa).all()
     print(f"traffic step + wave riding + CPA, 4,096 worlds x 8 vessels: {dt * 1e3:.1f} ms on CPU")
+
+
+def test_set_steady_rows_matches_set_steady_and_meets_encounters():
+    """The vectorised reset path: many worlds in one call give the same table as the per-world loop, and encounters
+    built with it pass the ego at the requested distance and time."""
+    from usv_core import VesselBoxes
+    n = 6
+    a, b = Traffic(n, 3), Traffic(n, 3)
+    pos = torch.randn(n, 2) * 30
+    hd, sp = torch.rand(n) * 6 - 3, torch.rand(n) * 3 + 1
+    for w in range(n):
+        a.set_steady(w, 1, float(pos[w, 0]), float(pos[w, 1]), float(hd[w]), float(sp[w]), length=12.0, beam=4.0,
+                     deck=1.5, ride=True)
+    b.set_steady_rows(torch.arange(n), 1, pos, hd, sp, length=12.0, beam=4.0, deck=1.5, ride=True)
+    for f in ("pos", "heading", "speed", "half_length", "half_beam", "deck", "ride", "active", "mode"):
+        assert torch.allclose(getattr(a, f).float(), getattr(b, f).float()), f
+
+    ego_pos, ego_hd, ego_sp = torch.zeros(n, 2), torch.rand(n) * 6 - 3, torch.full((n,), 1.5)
+    t_meet, cpa = torch.full((n,), 20.0), torch.linspace(0.0, 10.0, n)
+    start, heading = encounter("crossing_starboard", ego_pos, ego_hd, ego_sp, t_meet, cpa, torch.full((n,), 4.0))
+    tr = Traffic(n, 2)
+    tr.set_steady_rows(torch.arange(n), 0, start, heading, 4.0)
+    ego_vel = ego_sp[:, None] * torch.stack([torch.cos(ego_hd), torch.sin(ego_hd)], -1)
+    d, t = tr.cpa(ego_pos, ego_vel)
+    assert torch.allclose(d[:, 0], cpa, atol=1e-3) and torch.allclose(t[:, 0], t_meet, atol=1e-3)
+    assert not bool(tr.active[:, 1].any())                              # the other slot untouched
+
+    joined = VesselBoxes.cat(tr.boxes(), b.boxes())                     # [n, 2] + [n, 3]
+    assert joined.active.shape == (n, 5)
+    assert torch.equal(joined.centre[:, :2], tr.boxes().centre) and torch.equal(joined.centre[:, 2:], b.boxes().centre)

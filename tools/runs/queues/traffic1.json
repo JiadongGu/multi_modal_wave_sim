@@ -1,0 +1,117 @@
+[
+ {
+  "name": "smoke Usv-Float-Traffic-v0",
+  "kind": "smoke",
+  "task": "Usv-Float-Traffic-v0",
+  "script": "usv_lab/scripts/smoke.py",
+  "args": [
+   "--task",
+   "Usv-Float-Traffic-v0",
+   "--steps",
+   "120",
+   "--num_envs",
+   "16"
+  ],
+  "timeout_s": 600
+ },
+ {
+  "name": "traffic checks, waves",
+  "kind": "check",
+  "task": "Usv-Float-Traffic-v0",
+  "script": "usv_lab/scripts/check_traffic.py",
+  "args": [
+   "--sea",
+   "waves"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "traffic checks, flat",
+  "kind": "check",
+  "task": "Usv-Float-Traffic-v0",
+  "script": "usv_lab/scripts/check_traffic.py",
+  "args": [
+   "--sea",
+   "flat",
+   "--out",
+   "~/runs_media/traffic_flat"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "bench Usv-Float-v0 none 1024",
+  "kind": "bench",
+  "task": "Usv-Float-v0",
+  "script": "usv_lab/scripts/bench.py",
+  "args": [
+   "--task",
+   "Usv-Float-v0",
+   "--num_envs",
+   "1024",
+   "--sensors",
+   "none",
+   "--tag",
+   "Usv-Float-v0_none_1024_traffic1",
+   "--out",
+   "~/bench/traffic1"
+  ],
+  "timeout_s": 1200
+ },
+ {
+  "name": "bench Usv-Float-v0 lidar 1024",
+  "kind": "bench",
+  "task": "Usv-Float-v0",
+  "script": "usv_lab/scripts/bench.py",
+  "args": [
+   "--task",
+   "Usv-Float-v0",
+   "--num_envs",
+   "1024",
+   "--sensors",
+   "lidar",
+   "--tag",
+   "Usv-Float-v0_lidar_1024_traffic1",
+   "--out",
+   "~/bench/traffic1"
+  ],
+  "timeout_s": 1200
+ },
+ {
+  "name": "bench Usv-Float-Traffic-v0 none 1024",
+  "kind": "bench",
+  "task": "Usv-Float-Traffic-v0",
+  "script": "usv_lab/scripts/bench.py",
+  "args": [
+   "--task",
+   "Usv-Float-Traffic-v0",
+   "--num_envs",
+   "1024",
+   "--sensors",
+   "none",
+   "--tag",
+   "Usv-Float-Traffic-v0_none_1024_traffic1",
+   "--out",
+   "~/bench/traffic1"
+  ],
+  "timeout_s": 1200
+ },
+ {
+  "name": "bench Usv-Float-Traffic-v0 lidar 1024",
+  "kind": "bench",
+  "task": "Usv-Float-Traffic-v0",
+  "script": "usv_lab/scripts/bench.py",
+  "args": [
+   "--task",
+   "Usv-Float-Traffic-v0",
+   "--num_envs",
+   "1024",
+   "--sensors",
+   "lidar",
+   "--tag",
+   "Usv-Float-Traffic-v0_lidar_1024_traffic1",
+   "--out",
+   "~/bench/traffic1"
+  ],
+  "timeout_s": 1200
+ }
+]

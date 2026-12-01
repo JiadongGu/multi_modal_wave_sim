@@ -63,3 +63,10 @@ def hit_obstacle(env: "UsvManagerEnv") -> torch.Tensor:
     if getattr(env, "objects", None) is None:
         return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
     return env.obstacle_gap() < 0.0
+
+
+def hit_traffic(env: "UsvManagerEnv") -> torch.Tensor:
+    """The ego's footprint reaches a traffic boat's hull box (distance check on usv_core.Traffic; no contact physics)."""
+    if getattr(env, "traffic", None) is None:
+        return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+    return env.traffic_gap() < 0.0

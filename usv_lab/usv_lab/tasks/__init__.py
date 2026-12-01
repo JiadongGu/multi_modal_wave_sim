@@ -42,3 +42,10 @@ gym.register(
     disable_env_checker=True,
     kwargs={"env_cfg_entry_point": f"{__name__}.obstacles_cfg:FloatObstaclesEnvCfg"},
 )
+
+gym.register(
+    id="Usv-Float-Traffic-v0",
+    entry_point=f"{__name__}.usv_manager_env:UsvManagerEnv",
+    disable_env_checker=True,
+    kwargs={"env_cfg_entry_point": f"{__name__}.traffic_cfg:FloatTrafficEnvCfg"},
+)

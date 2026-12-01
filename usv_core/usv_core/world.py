@@ -373,3 +373,9 @@ class VesselBoxes:
         boxes.top[world, slot] = pos[:, 2] + full(deck_above_com)
         boxes.active[world, slot] = True
         return boxes, slot
+
+    @classmethod
+    def cat(cls, *parts: "VesselBoxes") -> "VesselBoxes":
+        """Join the slots of several tables of the same worlds: [W, V1] + [W, V2] -> [W, V1 + V2]. Slots keep their
+        order, so a `slot` from the first table's build() still points at the same vessel."""
+        return cls(*(torch.cat([getattr(p, f) for p in parts], 1) for f in ("centre", "half", "yaw", "top", "active")))

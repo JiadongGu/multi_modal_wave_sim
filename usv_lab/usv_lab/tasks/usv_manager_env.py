@@ -31,8 +31,8 @@ import torch
 from isaaclab.envs import ManagerBasedRLEnv
 
 from usv_core import (Actuators, Autopilot, BodyState, ColumnBuoyancy, Composite, FlatWater, Fleet, HullGeometry,
-                      HydroDamping, SeaLidar, SineWaveField, TorchModel, TwinThruster, VesselBoxes, VesselGroup,
-                      WorldObjects, cruise_command, footprint_outline, quat_from_euler, yaw_of)
+                      HydroDamping, SeaLidar, SineWaveField, TorchModel, Traffic, TwinThruster, VesselBoxes,
+                      VesselGroup, WorldObjects, cruise_command, encounter, footprint_outline, quat_from_euler, yaw_of)
 
 from usv_lab.mdp import create_water
 
@@ -145,6 +145,11 @@ class UsvManagerEnv(ManagerBasedRLEnv):
             self.obstacle_slots = SLOTS
             self.objects = WorldObjects(self.num_envs, len(SLOTS), device=dev)
             self.obstacle_bodies = [self.scene[f"obstacle_{k}"] for k in range(len(SLOTS))]
+        self.traffic, self.traffic_bodies = None, []
+        if getattr(cfg, "traffic", None) is not None:
+            self.traffic = Traffic(self.num_envs, cfg.traffic.slots, device=dev)
+            self.traffic_bodies = [self.scene[f"traffic_{k}"] for k in range(cfg.traffic.slots)]
+            self._traffic_com_z = float(cfg.traffic.hull.com[2])
         groups = [VesselGroup.per_world("ego", self.num_envs, 1, self.model, device=dev)]
         self.tanker = None
         if cfg.tanker is not None:
@@ -215,12 +220,66 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         )
 
     def vessel_boxes(self):
-        """(VesselBoxes of every hull, the ego's own slot [N]) for the lidar."""
-        ego, tanker = self.boat_state(), self.tanker_state()
-        boxes, slot = VesselBoxes.build(self.num_envs, self._box_world, torch.cat([ego.pos, tanker.pos]),
-                                        torch.cat([ego.quat, tanker.quat]), self._box_half_length,
-                                        self._box_half_beam, self._box_deck)
-        return boxes, slot[: self.num_envs]
+        """(VesselBoxes of every hull, the ego's own slot [N]) for the lidar: ego, tanker, then traffic."""
+        ego, n, h = self.boat_state(), self.num_envs, self.cfg.hull
+        if self.tanker is not None:
+            tanker = self.tanker_state()
+            boxes, slot = VesselBoxes.build(n, self._box_world, torch.cat([ego.pos, tanker.pos]),
+                                            torch.cat([ego.quat, tanker.quat]), self._box_half_length,
+                                            self._box_half_beam, self._box_deck)
+        else:
+            boxes, slot = VesselBoxes.build(n, torch.arange(n, device=self.device), ego.pos, ego.quat, h.length / 2,
+                                            h.beam / 2, (h.draft + h.freeboard) / 2)
+        if self.traffic is not None:
+            boxes = VesselBoxes.cat(boxes, self.traffic.boxes(self.sea, self.sim_time))
+        return boxes, slot[:n]
+
+    def traffic_gap(self) -> torch.Tensor:
+        """[N] smallest gap between the ego's footprint and any traffic hull [m]; below 0 they touch."""
+        ego = self.boat_state()
+        return self.traffic.objects().clearance(ego.pos, ego.quat, self._ego_outline)[0]
+
+    def place_traffic(self, env_ids: torch.Tensor, ego_yaw: torch.Tensor) -> None:
+        """Reset: the first `count` slots (drawn per world) each on an encounter with the ego, which starts at its
+        plot centre heading ego_yaw. Kind, meeting time, passing distance and side, and speed drawn per boat."""
+        c, tr, dev, n = self.cfg.traffic, self.traffic, self.device, env_ids.numel()
+        u = lambda lo_hi: lo_hi[0] + (lo_hi[1] - lo_hi[0]) * torch.rand(n, device=dev)
+        start = self.sea_offset[env_ids, :2]                       # the ego's voyage position at reset
+        ego_speed = torch.full((n,), c.ego_speed, device=dev)
+        used = torch.randint(c.count[0], c.count[1] + 1, (n,), device=dev)
+        for k in range(c.slots):
+            kind = torch.randint(len(c.kinds), (n,), device=dev)
+            t_meet, speed = u(c.t_meet), u(c.speed)
+            cpa = u(c.cpa) * torch.where(torch.rand(n, device=dev) < 0.5, -1.0, 1.0)   # sign = side
+            pos, heading = torch.zeros(n, 2, device=dev), torch.zeros(n, device=dev)
+            for i, name in enumerate(c.kinds):
+                m = kind == i
+                if bool(m.any()):
+                    pos[m], heading[m] = encounter(name, start[m], ego_yaw[m], ego_speed[m], t_meet[m], cpa[m], speed[m])
+            tr.set_steady_rows(env_ids, k, pos, heading, speed, length=c.hull.length, beam=c.hull.beam,
+                               deck=c.hull.freeboard, ride=c.ride, active=k < used)
+        self.draw_traffic(env_ids, self.sim_time)
+
+    def update_traffic(self) -> None:
+        """Once per policy step, after the treadmill: move the traffic to the end of this step and draw it there."""
+        self.traffic.step(self.step_dt)
+        self.draw_traffic(None, self.sim_time + self.step_dt)
+
+    def draw_traffic(self, env_ids, t: float) -> None:
+        """Put each slot's body where usv_core.Traffic says (voyage frame -> this world's plot), riding the waves;
+        unused slots parked far below the sea."""
+        tr = self.traffic
+        ids = torch.arange(self.num_envs, device=self.device) if env_ids is None else env_ids
+        pos3, quat = tr.pose(self.sea, t)                           # [W, M, 3] (z = waterline height), [W, M, 4]
+        origins, offset = self.scene.env_origins[ids], self.sea_offset[ids, :2]
+        for k, body in enumerate(self.traffic_bodies):
+            on = tr.active[ids, k]
+            pose = torch.empty(ids.numel(), 7, device=self.device)
+            pose[:, :2] = origins[:, :2] + pos3[ids, k, :2] - offset
+            pose[:, 2] = origins[:, 2] + torch.where(on, pos3[ids, k, 2] + self._traffic_com_z,
+                                                     torch.full_like(pose[:, 2], -100.0))
+            pose[:, 3:7] = quat[ids, k]
+            body.write_root_pose_to_sim_index(root_pose=pose, env_ids=ids)
 
     def tanker_gap(self) -> torch.Tensor:
         """[N] smallest gap between the ego's footprint and the tanker's hull box [m]; below 0 they touch."""
@@ -255,7 +314,7 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         """Scan when the lidar is due, before any treadmill move so position and offset agree."""
         if self.lidar is None or self.sim_time < self._next_lidar_time:
             return
-        if self.tanker is None:
+        if self.tanker is None and self.traffic is None:
             scan = self.lidar.scan(self.boat_state(), self.sea, self.sim_time, objects=self.objects)
         else:
             boxes, own = self.vessel_boxes()

@@ -49,6 +49,9 @@ class UsvThrustAction(ActionTerm):
             env.update_lidar()
         with env.timer("treadmill"):
             env.recenter()
+        if env.traffic is not None:
+            with env.timer("traffic"):
+                env.update_traffic()                 # after the treadmill: drawn with this step's offset
         if env.water is not None:
             with env.timer("water"):
                 env.water.update(env.sea, env.sim_time + env.step_dt, env.plot_position()[:, :2], env.sea_offset)

@@ -21,7 +21,7 @@ from isaaclab_physx.physics import PhysxCfg
 from usv_core import ActuatorCfg, AutopilotCfg, DampingCfg, HullCfg, LidarCfg, RomCfg, SeaCfg, ThrusterCfg
 
 from usv_lab import mdp
-from .usv_env_cfg import DECK_Z, HULL, TANKER, UsvSceneCfg
+from .usv_env_cfg import DECK_Z, HULL, TANKER, TRAFFIC, UsvSceneCfg
 
 
 @configclass
@@ -36,6 +36,22 @@ class TankerCfg:
     offset: tuple[float, float] = (0.0, 25.0)   # start position in the ego's frame at reset [m]: 25 m to port
     speed: float = 3.0                          # cruise speed [m/s], held from the start; heading = the ego's
     spawn_on_waves: bool = False                # start heaved/pitched/rolled to the wave surface under the hull
+
+
+@configclass
+class TrafficCfg:
+    """Scripted traffic (usv_core.Traffic): per episode, `count` boats each set on an encounter with the ego,
+    passing it at a distance drawn from `cpa` (either side) after `t_meet` seconds, if the ego held its start
+    heading at `ego_speed`. The boats hold course and speed and ride the waves; nothing pushes them."""
+    hull: HullCfg = TRAFFIC
+    slots: int = 4                                # scene bodies per world (traffic_cfg.TrafficSceneCfg must match)
+    count: tuple[int, int] = (2, 4)               # boats used per episode
+    kinds: tuple[str, ...] = ("head_on", "crossing_starboard", "crossing_port", "overtaking")
+    t_meet: tuple[float, float] = (15.0, 35.0)    # [s]
+    cpa: tuple[float, float] = (0.0, 12.0)        # closest approach between centres [m]
+    speed: tuple[float, float] = (3.0, 5.0)       # [m/s]; above ego_speed so overtaking boats catch up
+    ego_speed: float = 1.5                        # the ego speed the encounters are planned for [m/s]
+    ride: bool = True
 
 
 @configclass
@@ -104,6 +120,7 @@ class UsvFloatManagerEnvCfg(ManagerBasedRLEnvCfg):
     tanker: TankerCfg | None = None
     # obstacle slots (obstacles_cfg.py sets this with a scene that has obstacle_0..k), or None
     obstacles: object | None = None
+    traffic: TrafficCfg | None = None
 
     capsize_up_z = 0.2                   # reset when the hull's up axis has z below this (> ~78 degrees of tilt)
     recenter_radius = 10.0               # treadmill: move a boat back to its plot centre beyond this [m]

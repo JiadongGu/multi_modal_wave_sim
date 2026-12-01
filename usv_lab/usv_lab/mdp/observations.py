@@ -117,3 +117,26 @@ def nearest_obstacles(env: "UsvManagerEnv", k: int = 3) -> torch.Tensor:
     rel_k = torch.where(far[..., None], torch.tensor([100.0, 0.0], device=env.device), rel_k)
     edge_k = torch.where(far, torch.full_like(edge_k, 100.0), edge_k)
     return torch.cat([rel_k / 20.0, edge_k[..., None] / 20.0], -1).reshape(n, 3 * k)
+
+
+def nearest_traffic(env: "UsvManagerEnv", k: int = 2) -> torch.Tensor:
+    """[N, 5k] the k nearest active traffic boats seen from the boat, nearest first: centre (ahead, to port) / 20 m,
+    velocity relative to the ego (ahead, to port) / 5 m/s, centre distance / 20 m. Unused entries read
+    (5, 0, 0, 0, 5): far ahead, keeping pace."""
+    tr = env.traffic
+    n, m = tr.pos.shape[:2]
+    s = env.boat_state()
+    psi = yaw(env)
+    c, sn = torch.cos(psi)[:, None], torch.sin(psi)[:, None]
+    rot = lambda v: torch.stack([c * v[..., 0] + sn * v[..., 1], -sn * v[..., 0] + c * v[..., 1]], -1)
+    rel = rot(tr.pos - s.pos[:, None, :2])                                             # [N, M, 2]
+    vel = rot(tr.velocity() - s.lin_vel[:, None, :2])
+    dist = torch.where(tr.active, rel.norm(dim=-1), torch.full((n, m), 1e6, device=rel.device))
+    order = dist.argsort(dim=1)[:, :k]
+    rows = torch.arange(n, device=rel.device)[:, None]
+    rel_k, vel_k, dist_k = rel[rows, order], vel[rows, order], dist[rows, order]
+    far = dist_k > 1e5
+    rel_k = torch.where(far[..., None], torch.tensor([100.0, 0.0], device=rel.device), rel_k)
+    vel_k = torch.where(far[..., None], torch.zeros_like(vel_k), vel_k)
+    dist_k = torch.where(far, torch.full_like(dist_k, 100.0), dist_k)
+    return torch.cat([rel_k / 20.0, vel_k / 5.0, dist_k[..., None] / 20.0], -1).reshape(n, 5 * k)

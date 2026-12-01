@@ -117,3 +117,17 @@ def test_path_following_driving_through_drift_beats_freezing():
     assert path_return("drive", light, drift=3.0) > path_return("wait", light, drift=3.0)    # and drifting idle costs
     assert rew.off_line(line_env([5.0, 0.5]), deadband=1.0).item() == 0.0                    # inside the dead band
     assert math.isclose(rew.off_line(line_env([5.0, 3.0]), deadband=1.0).item(), 2.0, abs_tol=1e-6)
+
+
+def test_nearest_traffic_reads_boats_in_the_body_frame_nearest_first():
+    from usv_core import Traffic
+    env = FakeEnv(1)
+    yaw = math.pi / 2                                                  # ego faces +y
+    env.quat[0] = torch.tensor([0.0, 0.0, math.sin(yaw / 2), math.cos(yaw / 2)])
+    env.traffic = Traffic(1, 3)
+    env.traffic.set_steady_rows([0], 0, torch.tensor([[0.0, 30.0]]), 0.0, 2.0)    # 30 m ahead, moving to starboard
+    env.traffic.set_steady_rows([0], 1, torch.tensor([[-10.0, 0.0]]), 0.0, 0.0)   # 10 m to port, still
+    o = obs.nearest_traffic(env, k=3).reshape(3, 5)
+    assert torch.allclose(o[0], torch.tensor([0.0, 0.5, 0.0, 0.0, 0.5]), atol=1e-6)      # nearest: port boat
+    assert torch.allclose(o[1], torch.tensor([1.5, 0.0, 0.0, -0.4, 1.5]), atol=1e-6)     # ahead, drifting starboard
+    assert torch.allclose(o[2], torch.tensor([5.0, 0.0, 0.0, 0.0, 5.0]), atol=1e-6)      # empty slot

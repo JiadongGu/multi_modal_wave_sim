@@ -48,6 +48,12 @@ TANKER = HullCfg(
 TANKER_MASS = HullGeometry(TANKER).mass               # ~1,093 t
 TANKER_DECK_Z = (TANKER.draft + TANKER.freeboard) / 2
 
+# Scripted traffic (traffic_cfg.py): a 12 m workboat, drawn only; usv_core.Traffic moves it, nothing pushes it.
+TRAFFIC = HullCfg(
+    shape="wigley", length=12.0, beam=4.0, draft=1.0, freeboard=1.5,
+    columns=(8, 4), com=(0.0, 0.0, (1.5 - 1.0) / 2),
+)
+
 CAMERA_PITCH_DOWN = math.radians(10.0)
 
 
@@ -59,12 +65,12 @@ def pitch_down(angle: float) -> tuple[float, float, float, float]:
 HULL_VISUAL = os.environ.get("USV_HULL_VISUAL", "wigley")      # "wigley" | "box"
 
 
-def hull_body(prim_path: str, hull: HullCfg, mass: float, color, pos) -> RigidObjectCfg:
+def hull_body(prim_path: str, hull: HullCfg, mass: float, color, pos, kinematic: bool = False) -> RigidObjectCfg:
     """A hull's rigid body. Drawn as its Wigley mesh (usv_lab.assets) or, with USV_HULL_VISUAL=box, as its bounding
     box. Either way it has no collision shape and its mass and inertia are set from HullGeometry by the env, so the
-    choice changes the picture only."""
+    choice changes the picture only. kinematic: moved by the env (scripted traffic), never by forces."""
     rigid = [
-        sim_utils.UsdPhysicsRigidBodyCfg(rigid_body_enabled=True),
+        sim_utils.UsdPhysicsRigidBodyCfg(rigid_body_enabled=True, kinematic_enabled=kinematic),
         # usv_core does all the damping; no hidden engine damping, no sleeping
         PhysxRigidBodyCfg(linear_damping=0.0, angular_damping=0.0, sleep_threshold=0.0),
     ]
@@ -124,3 +130,9 @@ class UsvSceneCfg(InteractiveSceneCfg):
 
 
 TANKER_BODY = hull_body("{ENV_REGEX_NS}/Tanker", TANKER, TANKER_MASS, (0.45, 0.47, 0.5), (0.0, 25.0, TANKER.com[2]))
+
+
+def traffic_body(k: int) -> RigidObjectCfg:
+    """Traffic slot k: a kinematic Wigley hull, parked far below the sea until an episode uses it."""
+    return hull_body(f"{{ENV_REGEX_NS}}/Traffic_{k}", TRAFFIC, HullGeometry(TRAFFIC).mass, (0.92, 0.92, 0.88),
+                     (0.0, 0.0, -100.0), kinematic=True)
