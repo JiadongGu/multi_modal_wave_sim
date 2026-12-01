@@ -116,7 +116,7 @@ def test_queue_runs_jobs_in_order_and_records_them(tmp_path):
             {"name": "too slow", "kind": "check", "script": "usv_lab/scripts/fake.py", "args": ["--sleep"], "timeout_s": 2}]
     q = tmp_path / "q.json"
     q.write_text(json.dumps(jobs))
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", USV_QUEUE_GAP="0")
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", USV_QUEUE_GAP="0", USV_ALLOW_NO_HEALTH="1")
     out = subprocess.run([sys.executable, str(HERE / "runq.py"), "run", str(q), "--repo", str(repo), "--isaaclab", str(lab),
                           "--root", str(tmp_path / "runs")], capture_output=True, text=True, timeout=120, env=env)
     assert out.returncode == 0, out.stderr
@@ -165,3 +165,41 @@ def test_ingest_an_old_batch_folder(tmp_path):
     assert runs["E6_bench"].meta["status"] == "crashed" and runs["E6_bench"].meta["kind"] == "bench"   # never ended
     assert runs["T_flat"].meta["started"] == "2026-11-30T23:00:11"
     assert ingest.ingest(batch, "2026-11-30", tmp_path / "runs") == []                                    # idempotent
+
+
+def test_protocol_guards(tmp_path, monkeypatch):
+    assert usv_queue.num_envs_of(["--task", "x", "--num_envs", "4096"]) == 4096 and usv_queue.num_envs_of(["--x"]) is None
+    # health logger freshness
+    h = tmp_path / "health"
+    h.mkdir()
+    assert not usv_queue.health_fresh(str(h))
+    import datetime as dt
+    now = dt.datetime.now().astimezone()
+    (h / "health-x.csv").write_text(f"time,load1\n{(now - dt.timedelta(minutes=10)).isoformat()},1\n")
+    assert not usv_queue.health_fresh(str(h))
+    (h / "health-y.csv").write_text(f"time,load1\n{now.isoformat()},1\n")
+    assert usv_queue.health_fresh(str(h))
+    # GPU cool-down: hot, then cooling
+    temps = iter([86.0, 84.0, 79.0, 74.0])
+    naps = []
+    assert usv_queue.wait_cool(read=lambda: next(temps), sleep=naps.append, every_s=30) == 90 and len(naps) == 3
+    assert usv_queue.wait_cool(read=lambda: 60.0, sleep=naps.append) == 0.0
+    assert usv_queue.wait_cool(read=lambda: None, sleep=naps.append) == 0.0
+
+
+def test_queue_skips_jobs_above_the_world_cap_and_refuses_without_health(tmp_path):
+    repo, lab = fake_lab(tmp_path)
+    jobs = [{"name": "big", "kind": "bench", "script": "usv_lab/scripts/fake.py", "args": ["--num_envs", "4096"]},
+            {"name": "small", "kind": "check", "script": "usv_lab/scripts/fake.py", "args": ["--num_envs", "1024"]}]
+    q = tmp_path / "q.json"
+    q.write_text(json.dumps(jobs))
+    base = [sys.executable, str(HERE / "runq.py"), "run", str(q), "--repo", str(repo), "--isaaclab", str(lab)]
+    env = dict(os.environ, USV_QUEUE_GAP="0", USV_ALLOW_NO_HEALTH="1", USV_MAX_ENVS="2048")
+    assert subprocess.run(base + ["--root", str(tmp_path / "a")], env=env, capture_output=True, timeout=120).returncode == 0
+    runs = {r.meta["name"]: r.meta for r in runfmt.list_runs(tmp_path / "a")}
+    assert runs["big"]["status"] == "cancelled" and "cap" in runs["big"]["note"] and runs["small"]["status"] == "passed"
+    env.pop("USV_ALLOW_NO_HEALTH")
+    env["HOME"] = str(tmp_path)                                   # no ~/health here
+    out = subprocess.run(base + ["--root", str(tmp_path / "b")], env=env, capture_output=True, text=True, timeout=120)
+    assert out.returncode == 1 and "health logger" in out.stdout
+    assert all(r.meta["status"] == "cancelled" for r in runfmt.list_runs(tmp_path / "b"))

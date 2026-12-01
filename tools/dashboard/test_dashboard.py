@@ -111,6 +111,7 @@ def test_launch_is_off_by_default_and_validated_when_on(world, monkeypatch):
     finally:
         httpd.shutdown()
     monkeypatch.setenv("USV_QUEUE_GAP", "0")
+    monkeypatch.setenv("USV_ALLOW_NO_HEALTH", "1")
     httpd, base = start(server.App(root, health, repo, lab, allow_launch=True))
     try:
         assert post(base + "/api/launch", [{"name": "x", "kind": "check", "script": "../../bin/sh"}])[0] == 400

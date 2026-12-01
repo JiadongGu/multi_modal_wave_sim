@@ -95,3 +95,23 @@ def test_postmortem_runs_where_linux_tools_are_missing(tmp_path):
                          capture_output=True, text=True, timeout=120)
     assert out.returncode == 0, out.stderr
     assert "=== 3. health log" in out.stdout and "verdict" in out.stdout
+
+
+netwatch = load("netwatch")
+
+
+def test_netwatch_escalates_then_keeps_retrying_and_never_reboots():
+    actions = {n: netwatch.decide(n) for n in range(0, 26)}
+    assert actions[0] is None and actions[1] is None and actions[2] is None
+    assert actions[3] == ["nmcli", "connection", "up", "MWireless"]
+    assert "radio wifi off" in " ".join(actions[10])
+    assert [n for n, a in actions.items() if a] == [3, 10, 15, 20, 25]
+    assert not any("reboot" in " ".join(a) or "shutdown" in " ".join(a) for a in actions.values() if a)
+
+
+def test_netwatch_writes_one_line_per_check(tmp_path):
+    out = subprocess.run([sys.executable, str(HERE / "netwatch.py"), "--once", "--out", str(tmp_path)],
+                         capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr
+    rows = list(csv.DictReader(open(next(tmp_path.glob("netwatch-*.csv")))))
+    assert len(rows) == 1 and list(rows[0]) == netwatch.COLUMNS and rows[0]["down_for"] in ("0", "1")

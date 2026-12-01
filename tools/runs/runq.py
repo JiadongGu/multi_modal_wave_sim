@@ -32,6 +32,62 @@ import runfmt  # noqa: E402
 ISAAC_SCRIPTS = {"isaaclab:train": "scripts/reinforcement_learning/train.py",
                  "isaaclab:play": "scripts/reinforcement_learning/play.py"}
 GAP_S = float(os.environ.get("USV_QUEUE_GAP", "12"))   # Isaac sometimes segfaults when started right after another run
+# Lab protocol (docs/LAB_PROTOCOL.md): every run must leave evidence, the GPU gets to cool, and until the 30 Nov hang is
+# explained no job runs more worlds than this (the hang came during a 4,096-world benchmark).
+MAX_ENVS = int(os.environ.get("USV_MAX_ENVS", "2048"))
+HOT_C, COOL_C = 83.0, 75.0
+
+
+def num_envs_of(args: list[str]) -> int | None:
+    for flag, value in zip(args, args[1:]):
+        if flag == "--num_envs":
+            try:
+                return int(value)
+            except ValueError:
+                return None
+    return None
+
+
+def health_fresh(folder: str = "~/health", max_age_s: float = 180.0) -> bool:
+    """Is tools/lab/health.py writing? (its newest line is younger than max_age_s)"""
+    import csv as _csv
+    import datetime as _dt
+    files = sorted(glob.glob(os.path.join(os.path.expanduser(folder), "health-*.csv")))
+    if not files:
+        return False
+    with open(files[-1], newline="") as f:
+        rows = list(_csv.DictReader(f))
+    if not rows:
+        return False
+    try:
+        t = _dt.datetime.fromisoformat(rows[-1]["time"])
+    except (KeyError, ValueError):
+        return False
+    return (_dt.datetime.now(t.tzinfo) - t).total_seconds() < max_age_s
+
+
+def gpu_temp() -> float | None:
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=10).stdout
+        return float(out.split()[0])
+    except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
+        return None
+
+
+def wait_cool(read=gpu_temp, sleep=time.sleep, max_wait_s: float = 1800.0, every_s: float = 30.0) -> float:
+    """If the GPU is at HOT_C or above, wait until it is below COOL_C (at most max_wait_s). Seconds waited."""
+    t = read()
+    if t is None or t < HOT_C:
+        return 0.0
+    waited = 0.0
+    while waited < max_wait_s:
+        sleep(every_s)
+        waited += every_s
+        t = read()
+        if t is None or t < COOL_C:
+            break
+    return waited
 
 
 def validate(job: dict, repo: Path, isaaclab: Path) -> list[str]:
@@ -130,11 +186,29 @@ def main() -> int:
 
     save_state()
     stop = root / "STOP"
+    if not health_fresh() and os.environ.get("USV_ALLOW_NO_HEALTH") != "1":
+        for r in runs:
+            r.meta["note"] = "not run: the health logger is not writing (start tools/lab/health.py; docs/LAB_PROTOCOL.md)"
+            r.set_status("cancelled")
+        print("refusing to run: the health logger is not writing (tools/lab/health.py)", flush=True)
+        state["current"], state["finished"] = None, runfmt.now()
+        save_state()
+        return 1
     for i, (job, run, cmd) in enumerate(zip(jobs, runs, cmds)):
         if stop.exists():
             for r in runs[i:]:
                 r.set_status("cancelled")
             break
+        n = num_envs_of(job.get("args", []))
+        if n is not None and n > MAX_ENVS:
+            run.meta["note"] = f"skipped: {n} worlds is above the protocol cap of {MAX_ENVS} (set USV_MAX_ENVS to allow)"
+            run.set_status("cancelled")
+            print(f"{runfmt.now()} skipped  {run.meta['id']} ({n} worlds > cap {MAX_ENVS})", flush=True)
+            continue
+        waited = wait_cool()
+        if waited:
+            run.meta["note"] = f"waited {waited:.0f} s for the GPU to cool below {COOL_C:.0f} C"
+            run.save()
         state["current"] = run.meta["id"]
         save_state()
         status = run_job(job, run, cmd, isaaclab)
