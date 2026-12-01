@@ -42,3 +42,17 @@ def vessel_too_far(env: "UsvManagerEnv", max_distance: float = 80.0) -> torch.Te
     if env.tanker is None:
         return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
     return (env.tanker_state().pos[:, :2] - env.boat_state().pos[:, :2]).norm(dim=-1) > max_distance
+
+
+def all_waypoints_reached(env: "UsvManagerEnv") -> torch.Tensor:
+    """Success: the last waypoint of the chain was reached."""
+    if getattr(env, "waypoint_xy", None) is None:
+        return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+    return env.waypoint_index >= env.waypoint_xy.shape[1]
+
+
+def left_station(env: "UsvManagerEnv", max_distance: float = 40.0) -> torch.Tensor:
+    """Failure: more than max_distance from the station target."""
+    if getattr(env, "station_target", None) is None:
+        return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+    return (env.station_target[:, :2] - env.boat_state().pos[:, :2]).norm(dim=-1) > max_distance

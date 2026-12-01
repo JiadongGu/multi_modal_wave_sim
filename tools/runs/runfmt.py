@@ -172,6 +172,7 @@ _EVAL = re.compile(r"^EVAL (?:policy|zero commands) .*?\|speed error\| ([\d.]+) 
                    r"within [\d.]+ m/s and \d+ deg: (\d+) %")
 _SMOKE = re.compile(r"^SMOKE step\s+(\d+)\s+t=\s*([\d.]+)s\s+heave vs design: mean ([+-][\d.]+) m.*tilt max\s+([\d.]+) deg")
 _TQDM = re.compile(r"(\d+)/(\d+) \[[^\]]*?([\d.]+)it/s\]")
+_EVALR = re.compile(r"^EVAL RESULT (\S+) (\S+)(?: sea state (\d+))?: success ([\d.]+) %")
 _DIAG = re.compile(r"^DIAG SUMMARY \S+: .*\|roll\| ([\d.]+) deg, \|pitch\| ([\d.]+) deg, \|yaw rate\| ([\d.]+) deg/s")
 
 
@@ -201,6 +202,8 @@ def parse_line(line: str) -> list[tuple]:
     if m := _EVAL.match(line):
         out += [("metric", "speed_error_m_s", float(m.group(1))), ("metric", "heading_error_deg", float(m.group(2))),
                 ("metric", "in_tolerance_pct", float(m.group(3))), ("headline", "in tolerance", float(m.group(3)), "%")]
+    if m := _EVALR.match(line):
+        out += [("metric", "success_pct", float(m.group(4))), ("headline", "success", float(m.group(4)), "%")]
     if m := _SMOKE.match(line):
         out += [("metric", "heave_mean_m", float(m.group(3))), ("metric", "tilt_max_deg", float(m.group(4)))]
     if m := _DIAG.match(line):

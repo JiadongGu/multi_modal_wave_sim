@@ -4,7 +4,10 @@ Safe to import before Isaac starts (no isaaclab.envs import anywhere in this pac
 """
 
 from .actions import UsvThrustAction, UsvThrustActionCfg
-from .events import create_water, reset_boats, sample_course
-from .observations import actuator_state, body_ang_vel, body_lin_vel, course, course_error, gravity_in_body, yaw
-from .rewards import action_rate, track_heading, track_speed, zero_reward
-from .terminations import capsized, not_finite, time_out, touched_vessel, vessel_too_far
+from .events import create_water, reset_boats, sample_course, sample_station, sample_waypoints
+from .observations import (actuator_state, body_ang_vel, body_lin_vel, course, course_error, gravity_in_body, station,
+                           station_error, to_body_xy, waypoint_targets, waypoints, yaw)
+from .rewards import (action_rate, cross_track, station_heading, track_heading, track_speed, track_station,
+                      waypoint_progress, zero_reward)
+from .terminations import (all_waypoints_reached, capsized, left_station, not_finite, time_out, touched_vessel,
+                           vessel_too_far)

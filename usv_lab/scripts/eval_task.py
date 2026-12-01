@@ -1,0 +1,147 @@
+"""Evaluate a task the USVBench way: fixed seeds, one full episode per boat, a success rate, and baselines.
+
+    ./isaaclab.sh -p <repo>/usv_lab/scripts/eval_task.py --task Usv-StationKeep-v0 [--policy trained|zero|random]
+        [--run <skrl run folder>] [--sea_state 5] [--num_envs 64] [--seed 11]
+
+Success per boat:
+  Usv-HoldCourse-v0     within 0.3 m/s and 10 deg of the target for >= 80 % of the last 10 s
+  Usv-StationKeep-v0    within 2 m of the station for >= 90 % of the last 10 s
+  Usv-Waypoints-v0      all 4 waypoints reached in order before the time-out (metric: waypoints reached)
+  Usv-PathFollow-v0     the same, plus the mean distance from the straight line between waypoints
+Prints one "EVAL RESULT <task> <policy>: success X % ..." line (the run format reads it) and writes a JSON summary.
+--sea_state N overrides the task's sea with WMO sea state N (usv_core.sea_state) for robustness sweeps.
+"""
+
+import argparse
+import glob
+import json
+import math
+import os
+import sys
+
+from isaaclab.app import add_launcher_args, launch_simulation
+
+ours = argparse.ArgumentParser(add_help=False)
+ours.add_argument("--task", default="Usv-StationKeep-v0")
+ours.add_argument("--policy", choices=["trained", "zero", "random"], default="trained")
+ours.add_argument("--run", default=None, help="skrl run folder (default: newest for the task)")
+ours.add_argument("--sea_state", type=int, default=None)
+ours.add_argument("--num_envs", type=int, default=64)
+ours.add_argument("--seed", type=int, default=11)
+ours.add_argument("--out", default=None, help="folder for the JSON summary (default: <run>/eval)")
+mine, rest = ours.parse_known_args()
+parser = argparse.ArgumentParser(parents=[ours])
+add_launcher_args(parser)
+args = parser.parse_args()
+sys.argv = [sys.argv[0], *rest]
+for k, v in vars(mine).items():
+    setattr(args, k, v)
+
+import gymnasium as gym  # noqa: E402
+import torch  # noqa: E402
+
+import usv_lab.tasks  # noqa: E402,F401
+from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
+
+EXPERIMENT = {"Usv-HoldCourse-v0": "usv_hold_course", "Usv-StationKeep-v0": "usv_station_keep",
+              "Usv-Waypoints-v0": "usv_waypoints", "Usv-PathFollow-v0": "usv_path_follow"}
+launcher_argv, sys.argv = sys.argv, sys.argv[:1]
+cfg, agent_cfg = resolve_task_config(args.task, "skrl_cfg_entry_point")
+sys.argv = launcher_argv
+cfg.scene.num_envs = args.num_envs
+cfg.draw_water_envs = 0
+cfg.seed = args.seed
+cfg.sea_seed = args.seed
+cfg.random_episode_start = False
+for name in ("done", "left_station"):                      # keep every boat in its one episode to the end
+    if hasattr(cfg.terminations, name):
+        setattr(cfg.terminations, name, None)
+if args.sea_state is not None:
+    from usv_core import sea_state
+    cfg.sea = sea_state(args.sea_state)
+
+run = None
+if args.policy == "trained":
+    runs = sorted(glob.glob(os.path.expanduser(f"~/IsaacLab/logs/skrl/{EXPERIMENT[args.task]}/*/")))
+    run = (args.run or (runs[-1] if runs else "")).rstrip("/")
+    if not run:
+        sys.exit(f"no trained run for {args.task}")
+
+with launch_simulation(cfg, args):
+    from usv_lab import mdp
+
+    env = gym.make(args.task, cfg=cfg)
+    u = env.unwrapped
+    n, dev = u.num_envs, u.device
+    if run:
+        from isaaclab_rl.skrl import SkrlVecEnvWrapper
+        from skrl.utils.runner.torch import Runner
+
+        wrapped = SkrlVecEnvWrapper(env, ml_framework="torch")
+        agent_cfg["trainer"]["close_environment_at_exit"] = False
+        agent_cfg["agent"]["experiment"].update(write_interval=0, checkpoint_interval=0, directory=os.path.join(run, "eval"))
+        runner = Runner(wrapped, agent_cfg)
+        ckpts = glob.glob(os.path.join(run, "checkpoints", "agent_*.pt"))
+        ckpt = max(ckpts, key=lambda p: int(os.path.basename(p)[6:-3]))
+        runner.agent.load(ckpt)
+        runner.agent.enable_training_mode(False, apply_to_models=True)
+        obs, _ = wrapped.reset()
+        states = wrapped.state()
+    else:
+        env.reset()
+        gen = torch.Generator(device=dev).manual_seed(args.seed)
+    steps = int(cfg.episode_length_s / u.step_dt) - 2
+    last = int(10.0 / u.step_dt)
+    good = torch.zeros(n, device=dev)                         # steps in tolerance during the last 10 s
+    xtrack, reached_max = torch.zeros(n, device=dev), torch.zeros(n, device=dev)
+    for k in range(steps):
+        with torch.inference_mode():
+            if run:
+                out = runner.agent.act(obs, states, timestep=0, timesteps=0)
+                actions = out[-1].get("mean_actions", out[0])
+                obs, _, _, _, _ = wrapped.step(actions)
+                states = wrapped.state()
+            else:
+                actions = (torch.zeros(n, 2, device=dev) if args.policy == "zero"
+                           else torch.rand(n, 2, device=dev, generator=gen) * 2 - 1)
+                env.step(actions)
+            s = u.boat_state()
+            if args.task == "Usv-HoldCourse-v0":
+                t = mdp.course(u)
+                e = torch.atan2(torch.sin(t[:, 1] - mdp.yaw(u)), torch.cos(t[:, 1] - mdp.yaw(u)))
+                ok = ((s.lin_vel_body[:, 0] - t[:, 0]).abs() < 0.3) & (e.abs() < math.radians(10))
+            elif args.task == "Usv-StationKeep-v0":
+                ok = (mdp.station(u)[:, :2] - s.pos[:, :2]).norm(dim=-1) < 2.0
+            else:
+                ok = torch.zeros(n, dtype=torch.bool, device=dev)
+                reached_max = torch.maximum(reached_max, u.waypoints_reached)
+                if args.task == "Usv-PathFollow-v0":
+                    xtrack += -torch.log(mdp.cross_track(u, sigma=1.0).clamp_min(1e-12)).sqrt()   # distance to the line [m]
+            if k >= steps - last:
+                good += ok.float()
+    frac = good / last
+    result = {"task": args.task, "policy": args.policy, "run": run, "sea_state": args.sea_state, "boats": n, "seed": args.seed}
+    if args.task in ("Usv-Waypoints-v0", "Usv-PathFollow-v0"):
+        k_total = u.waypoint_xy.shape[1]
+        success = (reached_max >= k_total).float().mean().item() * 100
+        result.update(success_pct=success, waypoints_reached_mean=reached_max.mean().item(), waypoints_total=k_total)
+        extra = f"waypoints reached {reached_max.mean():.2f} of {k_total}"
+        if args.task == "Usv-PathFollow-v0":
+            result["cross_track_mean_m"] = (xtrack / steps).mean().item()
+            extra += f", mean distance from the line {result['cross_track_mean_m']:.2f} m"
+    else:
+        need = 0.8 if args.task == "Usv-HoldCourse-v0" else 0.9
+        success = (frac >= need).float().mean().item() * 100
+        result.update(success_pct=success, in_tolerance_pct=frac.mean().item() * 100)
+        extra = f"time in tolerance (last 10 s) {frac.mean() * 100:.0f} %"
+        if args.task == "Usv-StationKeep-v0":
+            result["final_distance_m"] = (mdp.station(u)[:, :2] - u.boat_state().pos[:, :2]).norm(dim=-1).mean().item()
+            extra += f", final distance {result['final_distance_m']:.2f} m"
+    sea = f" sea state {args.sea_state}" if args.sea_state is not None else ""
+    print(f"EVAL RESULT {args.task} {args.policy}{sea}: success {success:.1f} % of {n} boats; {extra}", flush=True)
+    outdir = args.out or (os.path.join(run, "eval") if run else os.path.expanduser(f"~/eval/{args.task}"))
+    os.makedirs(outdir, exist_ok=True)
+    name = f"result_{args.policy}{'_ss' + str(args.sea_state) if args.sea_state is not None else ''}.json"
+    with open(os.path.join(outdir, name), "w") as f:
+        json.dump(result, f, indent=1)
+    env.close()

@@ -68,3 +68,48 @@ def sample_course(env: "UsvManagerEnv", env_ids, speed=(0.5, 3.0), heading=(-mat
     target = course(env)
     target[env_ids, 0] = sample_uniform(*speed, (env_ids.numel(),), env.device)
     target[env_ids, 1] = sample_uniform(*heading, (env_ids.numel(),), env.device)
+
+
+def sample_station(env: "UsvManagerEnv", env_ids, radius=(2.0, 10.0)) -> None:
+    """Reset: a station target 2-10 m from the boat's start in a random direction, with a random heading."""
+    from .observations import station
+    env_ids = _ids(env, env_ids)
+    n = env_ids.numel()
+    start = env.sea_offset[env_ids, :2]                 # the boat starts at its plot centre: voyage = the world offset
+    r = sample_uniform(*radius, (n,), env.device)
+    a = sample_uniform(-math.pi, math.pi, (n,), env.device)
+    t = station(env)
+    t[env_ids, 0] = start[:, 0] + r * torch.cos(a)
+    t[env_ids, 1] = start[:, 1] + r * torch.sin(a)
+    t[env_ids, 2] = sample_uniform(-math.pi, math.pi, (n,), env.device)
+
+
+def sample_waypoints(env: "UsvManagerEnv", env_ids, count: int = 4, spacing=(15.0, 25.0), turn: float = 1.0) -> None:
+    """Reset: `count` waypoints in a chain from the boat's start: each leg spacing m long, turning up to +-turn rad."""
+    from .observations import waypoints
+    env_ids = _ids(env, env_ids)
+    n = env_ids.numel()
+    pts, _ = waypoints(env)
+    if pts.shape[1] != count:
+        env.waypoint_xy = torch.zeros(env.num_envs, count, 2, device=env.device)
+        env.waypoint_index = torch.zeros(env.num_envs, dtype=torch.long, device=env.device)
+    p = env.sea_offset[env_ids, :2].clone()             # start: the plot centre (voyage = the world offset)
+    env.waypoint_start = getattr(env, "waypoint_start", torch.zeros(env.num_envs, 2, device=env.device))
+    env.waypoint_start[env_ids] = p
+    heading = sample_uniform(-math.pi, math.pi, (n,), env.device)
+    for k in range(count):
+        heading = heading + sample_uniform(-turn, turn, (n,), env.device)
+        leg = sample_uniform(*spacing, (n,), env.device)
+        p = p + torch.stack([leg * torch.cos(heading), leg * torch.sin(heading)], -1)
+        env.waypoint_xy[env_ids, k] = p
+    env.waypoint_index[env_ids] = 0
+    env.waypoint_prev_dist = getattr(env, "waypoint_prev_dist", torch.zeros(env.num_envs, device=env.device))
+    env.waypoint_prev_dist[env_ids] = (env.waypoint_xy[env_ids, 0] - env.waypoint_start[env_ids]).norm(dim=-1)
+    env.waypoints_reached = getattr(env, "waypoints_reached", torch.zeros(env.num_envs, device=env.device))
+    env.waypoints_reached[env_ids] = 0.0
+
+
+def _ids(env, env_ids) -> torch.Tensor:
+    if env_ids is None or isinstance(env_ids, slice):
+        env_ids = env.boat._ALL_INDICES
+    return torch.as_tensor(env_ids, device=env.device, dtype=torch.long)

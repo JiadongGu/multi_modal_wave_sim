@@ -272,6 +272,7 @@ function renderMachine() {
 }
 
 // ------------------------------------------------------------------ launch wizard
+const TRAINABLE = ["Usv-HoldCourse-v0", "Usv-StationKeep-v0", "Usv-Waypoints-v0", "Usv-PathFollow-v0"];
 const JOBS = {
   smoke: { label: "Smoke test", about: "Boats float, nothing goes NaN (30 s)", kind: "smoke", script: "usv_lab/scripts/smoke.py",
     args: (c) => ["--task", c.task, "--sea", c.sea, "--steps", 300, "--num_envs", c.envs] },
@@ -282,13 +283,13 @@ const JOBS = {
   bench: { label: "Benchmark", about: "Throughput with a sensor set", kind: "bench", script: "usv_lab/scripts/bench.py",
     args: (c) => ["--task", c.task, "--num_envs", c.envs, "--sensors", c.sensors, "--sea", c.sea] },
   train: { label: "Train (skrl PPO)", about: "Isaac Lab's trainer; TensorBoard logs", kind: "train", script: "isaaclab:train",
-    only: (t) => t === "Usv-HoldCourse-v0" || t.startsWith("Usv-Station") || t.startsWith("Usv-Waypoint"),
+    only: (t) => TRAINABLE.includes(t),
     args: (c) => ["--rl_library", "skrl", "--task", c.task, "--num_envs", c.envs, "--max_iterations", c.iters, ...(c.video ? ["--video", "--video_length", 300] : [])] },
-  eval: { label: "Evaluate policy", about: "Replay the last checkpoint, draw paths", kind: "eval", script: "usv_lab/scripts/eval_course.py",
-    only: (t) => t === "Usv-HoldCourse-v0", args: (c) => ["--task", c.task] },
+  eval: { label: "Evaluate policy", about: "Fixed seeds, success rate, vs zero and random", kind: "eval", script: "usv_lab/scripts/eval_task.py",
+    only: (t) => TRAINABLE.includes(t), args: (c) => ["--task", c.task, "--policy", c.policy] },
 };
 const Wizard = {
-  step: 0, info: null, cfg: { task: "", job: "smoke", envs: 1024, sea: "waves", sensors: "none", iters: 300, video: false },
+  step: 0, info: null, cfg: { task: "", job: "smoke", envs: 1024, sea: "waves", sensors: "none", iters: 300, video: false, policy: "trained" },
   async open() {
     if (!this.info) {
       $("wizard").innerHTML = `<div class="panel"><p class="lead">Checking this machine…</p></div>`;
@@ -319,7 +320,10 @@ const Wizard = {
     } else if (this.step === 1) {
       const about = { "Usv-Float-v0": "One boat per world floating in waves; no task. Physics and sensor checks.",
         "Usv-HoldCourse-v0": "Practice task: hold a target speed and heading in waves. Trains in minutes.",
-        "Usv-Float-Tanker-v0": "Ego boat plus a 60 m tanker per world on a steady course. Base for refuelling." };
+        "Usv-Float-Tanker-v0": "Ego boat plus a 60 m tanker per world on a steady course. Base for refuelling.",
+        "Usv-StationKeep-v0": "Reach a point 2-10 m away and hold it and a heading in waves.",
+        "Usv-Waypoints-v0": "Reach a chain of 4 waypoints in order. Metric: waypoints per episode.",
+        "Usv-PathFollow-v0": "The waypoint chain, staying on the straight line between them." };
       body = `<div class="panel"><h2>Which task?</h2><p class="lead">Every registered task (usv_lab/tasks/__init__.py).</p><div class="grid-cards">
         ${info.tasks.map((t) => `<button class="choice ${t === this.cfg.task ? "sel" : ""}" data-task="${esc(t)}"><b>${esc(t)}</b><span>${esc(about[t] || "Registered task")}</span></button>`).join("")}</div>
         <div class="actions"><button class="btn" data-act="back">Back</button><button class="btn primary" data-act="next">Next</button></div></div>`;
@@ -334,6 +338,7 @@ const Wizard = {
             <div class="hint">Cameras top out near 2,048 worlds on the 24 GB card; physics alone runs 4,096.</div>` : ""}
           ${needs("--sea") ? `<label for="w-sea">Sea</label><select id="w-sea"><option value="waves" ${c.sea === "waves" ? "selected" : ""}>Waves (task default)</option><option value="flat" ${c.sea === "flat" ? "selected" : ""}>Flat water</option></select>` : ""}
           ${needs("--sensors") ? `<label for="w-sensors">Sensors</label><select id="w-sensors">${["none", "imu", "camera", "lidar", "all"].map((s) => `<option ${s === c.sensors ? "selected" : ""}>${s}</option>`).join("")}</select>` : ""}
+          ${needs("--policy") ? `<label for="w-policy">Policy</label><select id="w-policy">${[["trained", "Last trained checkpoint"], ["zero", "Zero commands (baseline)"], ["random", "Random commands (baseline)"]].map(([v, l]) => `<option value="${v}" ${v === c.policy ? "selected" : ""}>${l}</option>`).join("")}</select>` : ""}
           ${needs("--max_iterations") ? `<label for="w-iters">PPO iterations</label><input id="w-iters" type="number" min="1" max="20000" value="${c.iters}"><div class="hint">300 iterations at 1,024 worlds take about 5 minutes.</div>
             <label for="w-video">Record video</label><input id="w-video" type="checkbox" ${c.video ? "checked" : ""}>` : ""}
         </div><div id="w-err"></div>
@@ -355,6 +360,7 @@ const Wizard = {
     if (v("w-envs")) this.cfg.envs = Number(v("w-envs"));
     if (v("w-sea")) this.cfg.sea = v("w-sea");
     if (v("w-sensors")) this.cfg.sensors = v("w-sensors");
+    if (v("w-policy")) this.cfg.policy = v("w-policy");
     if ($("w-video")) this.cfg.video = $("w-video").checked;
     if (v("w-iters") !== null) {
       const n = Number(v("w-iters"));

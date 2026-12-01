@@ -35,6 +35,7 @@ LINES = {
     "smoke": "SMOKE step  299  t= 10.00s  heave vs design: mean +0.039 m [-0.450, +0.545]  surge +3.64 m/s  tilt max  10.3 deg  resets so far 0  finite=True",
     "tqdm": " 39%|███▉      | 3736/9600 [02:50<02:33, 38.29it/s]",
     "diag": "DIAG SUMMARY level: worst over 2 s, 4 worlds: |roll| 33.8 deg, |pitch| 36.0 deg, |yaw rate| 232.0 deg/s",
+    "evalr": "EVAL RESULT Usv-StationKeep-v0 trained sea state 5: success 87.5 % of 64 boats; final distance 1.10 m",
     "noise": "2026-11-30T14:37:47Z [1,327ms] [Warning] [carb] Failed to startup plugin carb.windowing-glfw.plugin",
 }
 
@@ -58,6 +59,7 @@ def test_metrics_and_headlines():
     tq = dict((n, v) for _, n, v in runfmt.parse_line(LINES["tqdm"]))
     assert abs(tq["progress_pct"] - 38.9167) < 1e-3 and tq["it_per_s"] == 38.29
     assert ("metric", "yaw_rate_max_deg_s", 232.0) in runfmt.parse_line(LINES["diag"])
+    assert ("headline", "success", 87.5, "%") in runfmt.parse_line(LINES["evalr"])
     assert runfmt.parse_line(LINES["noise"]) == []
 
 
@@ -143,6 +145,8 @@ def test_queue_refuses_anything_that_is_not_ours(tmp_path):
     (lab / "scripts" / "reinforcement_learning" / "train.py").write_text("")
     cmd = usv_queue.validate({"name": "t", "kind": "train", "script": "isaaclab:train", "args": ["--num_envs", 64]}, repo, lab)
     assert cmd[1:] == ["-p", str(lab / "scripts/reinforcement_learning/train.py"), "--num_envs", "64"]
+    cmd = usv_queue.validate({"name": "t", "kind": "check", "script": "usv_lab/scripts/fake.py", "args": ["--out", "~/x"]}, repo, lab)
+    assert cmd[-1] == os.path.expanduser("~/x")                              # no shell: the runner expands ~ itself
 
 
 def test_ingest_an_old_batch_folder(tmp_path):

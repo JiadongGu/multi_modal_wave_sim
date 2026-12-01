@@ -37,3 +37,56 @@ def track_heading(env: "UsvManagerEnv", sigma: float = 0.3) -> torch.Tensor:
 def action_rate(env: "UsvManagerEnv") -> torch.Tensor:
     """Squared change of the command since the last step (smooth throttle and helm)."""
     return (env.action_manager.action - env.action_manager.prev_action).pow(2).sum(-1)
+
+
+def track_station(env: "UsvManagerEnv", sigma: float = 2.0) -> torch.Tensor:
+    """1 on the station target, falling off over ~sigma m."""
+    from .observations import station
+    d = (station(env)[:, :2] - env.boat_state().pos[:, :2]).norm(dim=-1)
+    return torch.exp(-(d / sigma) ** 2)
+
+
+def station_heading(env: "UsvManagerEnv", sigma: float = 0.5) -> torch.Tensor:
+    """1 on the station heading; only counts near the target (within ~3 sigma_pos) so it does not fight the approach."""
+    from .observations import station
+    t = station(env)
+    near = torch.exp(-(((t[:, :2] - env.boat_state().pos[:, :2]).norm(dim=-1)) / 4.0) ** 2)
+    e = t[:, 2] - yaw(env)
+    e = torch.atan2(torch.sin(e), torch.cos(e))
+    return near * torch.exp(-(e / sigma) ** 2)
+
+
+def waypoint_progress(env: "UsvManagerEnv", reach_radius: float = 4.0, bonus: float = 10.0) -> torch.Tensor:
+    """Metres closer to the current waypoint since the last step, plus `bonus` on reaching it (then the next one).
+    Stateful: the reward manager calls it once per policy step; events.sample_waypoints resets its memory."""
+    from .observations import waypoints
+    pts, idx = waypoints(env)
+    k = pts.shape[1]
+    rows = torch.arange(env.num_envs, device=env.device)
+    pos = env.boat_state().pos[:, :2]
+    d = (pts[rows, idx.clamp(max=k - 1)] - pos).norm(dim=-1)
+    prev = getattr(env, "waypoint_prev_dist", d.clone())
+    active = idx < k
+    r = torch.where(active, prev - d, torch.zeros_like(d))
+    reached = active & (d < reach_radius)
+    r = r + bonus * reached.float()
+    env.waypoints_reached = getattr(env, "waypoints_reached", torch.zeros_like(d)) + reached.float()
+    env.waypoint_index = idx + reached.long()
+    new_d = (pts[rows, env.waypoint_index.clamp(max=k - 1)] - pos).norm(dim=-1)
+    env.waypoint_prev_dist = torch.where(reached, new_d, d)
+    return r
+
+
+def cross_track(env: "UsvManagerEnv", sigma: float = 1.5) -> torch.Tensor:
+    """1 on the straight line from the previous waypoint (or the start) to the current one, falling off over ~sigma m."""
+    from .observations import waypoints
+    pts, idx = waypoints(env)
+    k = pts.shape[1]
+    rows = torch.arange(env.num_envs, device=env.device)
+    b = pts[rows, idx.clamp(max=k - 1)]
+    a = torch.where((idx > 0)[:, None], pts[rows, (idx - 1).clamp(min=0)], getattr(env, "waypoint_start", b))
+    pos = env.boat_state().pos[:, :2]
+    ab = b - a
+    t = ((pos - a) * ab).sum(-1) / (ab * ab).sum(-1).clamp_min(1e-6)
+    closest = a + t.clamp(0, 1)[:, None] * ab
+    return torch.exp(-((pos - closest).norm(dim=-1) / sigma) ** 2)

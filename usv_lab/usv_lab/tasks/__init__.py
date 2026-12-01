@@ -25,3 +25,13 @@ gym.register(
     disable_env_checker=True,
     kwargs={"env_cfg_entry_point": f"{__name__}.float_tanker_cfg:FloatTankerEnvCfg"},
 )
+
+for _id, _cfg, _agent in (("Usv-StationKeep-v0", "station_keep_cfg:StationKeepEnvCfg", "skrl_station_keep_ppo.yaml"),
+                          ("Usv-Waypoints-v0", "waypoints_cfg:WaypointsEnvCfg", "skrl_waypoints_ppo.yaml"),
+                          ("Usv-PathFollow-v0", "waypoints_cfg:PathFollowEnvCfg", "skrl_path_follow_ppo.yaml")):
+    gym.register(
+        id=_id,
+        entry_point=f"{__name__}.usv_manager_env:UsvManagerEnv",
+        disable_env_checker=True,
+        kwargs={"env_cfg_entry_point": f"{__name__}.{_cfg}", "skrl_cfg_entry_point": f"{__name__}.agents:{_agent}"},
+    )

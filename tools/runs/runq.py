@@ -57,7 +57,8 @@ def validate(job: dict, repo: Path, isaaclab: Path) -> list[str]:
     for k in job.get("env", {}):
         if not k.startswith("USV_"):
             raise ValueError(f"only USV_* environment variables may be set by a job, not {k!r}")
-    return [str(isaaclab / "isaaclab.sh"), "-p", str(path), *map(str, args)]
+    args = [os.path.expanduser(a) if isinstance(a, str) and a.startswith("~/") else str(a) for a in args]
+    return [str(isaaclab / "isaaclab.sh"), "-p", str(path), *args]
 
 
 def run_job(job: dict, run: runfmt.Run, cmd: list[str], cwd: Path) -> str:
