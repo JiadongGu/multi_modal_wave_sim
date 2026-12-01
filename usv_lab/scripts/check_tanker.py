@@ -66,6 +66,10 @@ with launch_simulation(cfg, args):
     zero = torch.zeros(n, 2, device=dev)
     still = torch.zeros(n, 6, device=dev)
     tc = cfg.tanker.hull
+    for name, body, geo in (("ego", u.boat, u.geo), ("tanker", u.tanker, u.tanker_geo)):
+        print(f"CHECK info {name}: engine mass {T(body.data.body_mass)[0].tolist()} inertia diag "
+              f"{T(body.data.body_inertia)[0, 0, [0, 4, 8]].tolist()} (hull says {geo.mass:,.0f} kg, "
+              f"{[round(v) for v in geo.inertia()]})", flush=True)
 
     def run(steps, action=zero):
         for _ in range(steps):
