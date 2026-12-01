@@ -13,6 +13,7 @@ import sys
 from isaaclab.app import add_launcher_args, launch_simulation
 
 parser = argparse.ArgumentParser()
+parser.add_argument("--waves", action="store_true")
 add_launcher_args(parser)
 args = parser.parse_args()
 
@@ -27,7 +28,8 @@ launcher_argv, sys.argv = sys.argv, sys.argv[:1]
 cfg, _ = resolve_task_config(TASK, "")
 sys.argv = launcher_argv
 cfg.scene.num_envs = 2
-cfg.sea.hs = (1e-6, 1e-6)
+if not args.waves:
+    cfg.sea.hs = (1e-6, 1e-6)
 cfg.tanker.speed = 0.0
 cfg.reset_yaw = (0.0, 0.0)
 cfg.terminations.lost_tanker.params["max_distance"] = 1e6
@@ -60,14 +62,14 @@ with launch_simulation(cfg, args):
                 u.scene.update(u.physics_dt)
                 dw = (T(body.data.root_com_ang_vel_w) - w0)[0, axis].item()
                 expected = tau / inertia[axis].item() * u.physics_dt
-                print(f"TORQUE {label:12s} {name:6s} axis {'xyz'[axis]}: torque {tau:,.0f} N m -> d(omega) {dw:+.3e} rad/s, "
+                print(f"TORQUE {'waves' if args.waves else 'flat'} {label:12s} {name:6s} axis {'xyz'[axis]}: torque {tau:,.0f} N m -> d(omega) {dw:+.3e} rad/s, "
                       f"expected {expected:+.3e} (ratio {dw / expected if expected else float('nan'):.2f})", flush=True)
                 body.write_root_velocity_to_sim_index(root_velocity=torch.zeros(n, 6, device=dev))
 
-    for _ in range(60):
-        with torch.inference_mode():
+    with torch.inference_mode():
+        for _ in range(60):
             env.step(zero)
-    probe("steady")
-    env.reset()
-    probe("after reset")
+        probe("steady")
+        env.reset()
+        probe("after reset")
     env.close()
