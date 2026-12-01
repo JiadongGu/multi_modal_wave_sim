@@ -150,6 +150,9 @@ class UsvManagerEnv(ManagerBasedRLEnv):
             self.traffic = Traffic(self.num_envs, cfg.traffic.slots, device=dev)
             self.traffic_bodies = [self.scene[f"traffic_{k}"] for k in range(cfg.traffic.slots)]
             self._traffic_com_z = float(cfg.traffic.hull.com[2])
+            # Drawing only matters to cameras and viewers: headless training without cameras skips the pose writes
+            # (~0.8 ms per boat per step at 1,024 worlds); the lidar and collisions read usv_core's table anyway.
+            self._draw_traffic = bool(self.sim.is_rendering)
         groups = [VesselGroup.per_world("ego", self.num_envs, 1, self.model, device=dev)]
         self.tanker = None
         if cfg.tanker is not None:
@@ -234,6 +237,21 @@ class UsvManagerEnv(ManagerBasedRLEnv):
             boxes = VesselBoxes.cat(boxes, self.traffic.boxes(self.sea, self.sim_time))
         return boxes, slot[:n]
 
+    def resample_sea(self, env_ids: torch.Tensor) -> None:
+        """New seas for env_ids. With a sea-state curriculum (mdp.sea_state_levels sets env.sea_level [N] and
+        env.sea_level_cfgs {level: SeaCfg}), each world's new sea is drawn from its own level."""
+        level = getattr(self, "sea_level", None)
+        if level is None or not hasattr(self.sea, "cfg"):
+            self.sea.resample(env_ids)
+            return
+        base = self.sea.cfg
+        try:
+            for lv in level[env_ids].unique().tolist():
+                self.sea.cfg = self.sea_level_cfgs[int(lv)]
+                self.sea.resample(env_ids[level[env_ids] == lv])
+        finally:
+            self.sea.cfg = base
+
     def traffic_gap(self) -> torch.Tensor:
         """[N] smallest gap between the ego's footprint and any traffic hull [m]; below 0 they touch."""
         ego = self.boat_state()
@@ -268,6 +286,8 @@ class UsvManagerEnv(ManagerBasedRLEnv):
     def draw_traffic(self, env_ids, t: float) -> None:
         """Put each slot's body where usv_core.Traffic says (voyage frame -> this world's plot), riding the waves;
         unused slots parked far below the sea."""
+        if not self._draw_traffic:
+            return
         tr = self.traffic
         ids = torch.arange(self.num_envs, device=self.device) if env_ids is None else env_ids
         pos3, quat = tr.pose(self.sea, t)                           # [W, M, 3] (z = waterline height), [W, M, 4]
@@ -344,7 +364,9 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         """Reset: the tanker at `offset` in the ego's frame, same heading, already at cruise speed, on the waves."""
         c, n = self.cfg.tanker, env_ids.numel()
         cos, sin = torch.cos(ego_yaw), torch.sin(ego_yaw)
-        ox, oy = c.offset
+        jx, jy = c.offset_jitter
+        ox = c.offset[0] + jx * (2 * torch.rand(n, device=self.device) - 1)
+        oy = c.offset[1] + jy * (2 * torch.rand(n, device=self.device) - 1)
         xy = torch.stack([cos * ox - sin * oy, sin * ox + cos * oy], -1)            # plot frame (ego at the centre)
         roll = pitch = torch.zeros_like(ego_yaw)
         if c.spawn_on_waves:

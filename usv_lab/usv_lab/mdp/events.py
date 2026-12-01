@@ -42,7 +42,7 @@ def reset_boats(env: "UsvManagerEnv", env_ids) -> None:
         env_ids = torch.as_tensor(env_ids, device=env.device, dtype=torch.long)
         n = env_ids.numel()
         env.reset_count += n
-        env.sea.resample(env_ids)
+        env.resample_sea(env_ids)
         env.sea_offset[env_ids] = 0.0
         eta = env.sea.height(torch.zeros(env.num_envs, 1, 2, device=env.device), env.sim_time)[env_ids, 0]
         pose = env.boat.data.default_root_pose.torch[env_ids].clone()

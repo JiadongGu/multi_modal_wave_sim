@@ -13,3 +13,5 @@ from .rewards import (action_rate, cross_track, line_distance, off_line, station
                       track_speed, track_station, waypoint_progress, zero_reward)
 from .terminations import (all_waypoints_reached, capsized, hit_obstacle, hit_traffic, left_station, not_finite, time_out, touched_vessel,
                            vessel_too_far)
+from .alongside import (alongside_error, ended_badly, ended_by, in_slot, reset_alongside, sea_state_levels, slot, slot_errors,
+                        slot_heading, slot_hold, slot_position, slot_progress, slot_speed)

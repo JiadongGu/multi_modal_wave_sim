@@ -8,6 +8,11 @@ Success per boat:
   Usv-StationKeep-v0    within 2 m of the station for >= 90 % of the last 10 s
   Usv-Waypoints-v0      all 4 waypoints reached in order before the time-out (metric: waypoints reached)
   Usv-PathFollow-v0     the same, plus the mean distance from the straight line between waypoints
+  Usv-Refuel-v0         within 2 m of the slot and 10 deg of the tanker's heading for >= 90 % of the last 60 s,
+                        and the episode not ended early (touched or lost the tanker, capsized); also RMS slot error
+--policy autopilot (Usv-Refuel-v0 only): a plain controller baseline, usv_core.Autopilot steering for the slot:
+  speed = tanker speed + 0.3 x (slot ahead error), heading = tanker heading + atan(0.15 x slot port error).
+The sea-state curriculum is switched off; the sea is the task's (Usv-Refuel-v0: state 3) or --sea_state.
 Prints one "EVAL RESULT <task> <policy>: success X % ..." line (the run format reads it) and writes a JSON summary.
 --sea_state N overrides the task's sea with WMO sea state N (usv_core.sea_state) for robustness sweeps.
 """
@@ -23,7 +28,7 @@ from isaaclab.app import add_launcher_args, launch_simulation
 
 ours = argparse.ArgumentParser(add_help=False)
 ours.add_argument("--task", default="Usv-StationKeep-v0")
-ours.add_argument("--policy", choices=["trained", "zero", "random"], default="trained")
+ours.add_argument("--policy", choices=["trained", "zero", "random", "autopilot"], default="trained")
 ours.add_argument("--run", default=None, help="skrl run folder (default: newest for the task)")
 ours.add_argument("--sea_state", type=int, default=None)
 ours.add_argument("--num_envs", type=int, default=64)
@@ -44,7 +49,7 @@ import usv_lab.tasks  # noqa: E402,F401
 from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
 
 EXPERIMENT = {"Usv-HoldCourse-v0": "usv_hold_course", "Usv-StationKeep-v0": "usv_station_keep",
-              "Usv-Waypoints-v0": "usv_waypoints", "Usv-PathFollow-v0": "usv_path_follow"}
+              "Usv-Waypoints-v0": "usv_waypoints", "Usv-PathFollow-v0": "usv_path_follow", "Usv-Refuel-v0": "usv_refuel"}
 launcher_argv, sys.argv = sys.argv, sys.argv[:1]
 cfg, agent_cfg = resolve_task_config(args.task, "skrl_cfg_entry_point")
 sys.argv = launcher_argv
@@ -53,6 +58,8 @@ cfg.draw_water_envs = 0
 cfg.seed = args.seed
 cfg.sea_seed = args.seed
 cfg.random_episode_start = False
+if getattr(cfg, "curriculum", None) is not None:
+    cfg.curriculum = None                                  # a fixed sea for every boat
 for name in ("done", "left_station"):                      # keep every boat in its one episode to the end
     if hasattr(cfg.terminations, name):
         setattr(cfg.terminations, name, None)
@@ -90,8 +97,17 @@ with launch_simulation(cfg, args):
     else:
         env.reset()
         gen = torch.Generator(device=dev).manual_seed(args.seed)
+    refuel = args.task == "Usv-Refuel-v0"
+    if args.policy == "autopilot":
+        if not refuel:
+            sys.exit("--policy autopilot is for Usv-Refuel-v0")
+        from usv_core import Autopilot, AutopilotCfg, cruise_command
+        pilot = Autopilot(n, AutopilotCfg(speed_gain=0.5, speed_integral=0.05, heading_gain=1.5, yaw_rate_gain=1.0),
+                          device=dev)
     steps = int(cfg.episode_length_s / u.step_dt) - 2
-    last = int(10.0 / u.step_dt)
+    last = int((cfg.alongside.hold_s if refuel else 10.0) / u.step_dt)
+    failed = torch.zeros(n, dtype=torch.bool, device=dev)     # episode ended early (refuel)
+    sq_err = torch.zeros(n, device=dev)
     good = torch.zeros(n, device=dev)                         # steps in tolerance during the last 10 s
     xtrack, reached_max = torch.zeros(n, device=dev), torch.zeros(n, device=dev)
     for k in range(steps):
@@ -99,17 +115,34 @@ with launch_simulation(cfg, args):
             if run:
                 out = runner.agent.act(obs, states, timestep=0, timesteps=0)
                 actions = out[-1].get("mean_actions", out[0])
-                obs, _, _, _, _ = wrapped.step(actions)
+                obs, _, term, _, _ = wrapped.step(actions)
+                failed |= term.reshape(-1).bool()
                 states = wrapped.state()
+            elif args.policy == "autopilot":
+                s0, tk, sl = u.boat_state(), u.tanker_state(), mdp.slot(u)
+                psi_t = sl[:, 2]
+                d = sl[:, :2] - s0.pos[:, :2]
+                ahead = torch.cos(psi_t) * d[:, 0] + torch.sin(psi_t) * d[:, 1]
+                port = -torch.sin(psi_t) * d[:, 0] + torch.cos(psi_t) * d[:, 1]
+                pilot.speed = (tk.lin_vel_body[:, 0] + 0.3 * ahead).clamp(0.0, 5.0)
+                pilot.heading = psi_t + torch.atan(0.15 * port).clamp(-0.5, 0.5)
+                pilot.feedforward = cruise_command(u.geo, cfg.damping, cfg.thruster, pilot.speed).to(pilot.speed.dtype)
+                _, _, term, _, _ = env.step(pilot(s0, u.step_dt))
+                failed |= term
             else:
                 actions = (torch.zeros(n, 2, device=dev) if args.policy == "zero"
                            else torch.rand(n, 2, device=dev, generator=gen) * 2 - 1)
-                env.step(actions)
+                _, _, term, _, _ = env.step(actions)
+                failed |= term
             s = u.boat_state()
             if args.task == "Usv-HoldCourse-v0":
                 t = mdp.course(u)
                 e = torch.atan2(torch.sin(t[:, 1] - mdp.yaw(u)), torch.cos(t[:, 1] - mdp.yaw(u)))
                 ok = ((s.lin_vel_body[:, 0] - t[:, 0]).abs() < 0.3) & (e.abs() < math.radians(10))
+            elif refuel:
+                ok = mdp.in_slot(u)
+                if k >= steps - last:
+                    sq_err += mdp.slot_errors(u)[0] ** 2
             elif args.task == "Usv-StationKeep-v0":
                 ok = (mdp.station(u)[:, :2] - s.pos[:, :2]).norm(dim=-1) < 2.0
             else:
@@ -129,6 +162,14 @@ with launch_simulation(cfg, args):
         if args.task == "Usv-PathFollow-v0":
             result["cross_track_mean_m"] = (xtrack / steps).mean().item()
             extra += f", mean distance from the line {result['cross_track_mean_m']:.2f} m"
+    elif refuel:
+        ok_boat = (frac >= 0.9) & ~failed
+        success = ok_boat.float().mean().item() * 100
+        rms = (sq_err / last).sqrt()
+        result.update(success_pct=success, in_tolerance_pct=frac.mean().item() * 100, ended_early_pct=failed.float().mean().item() * 100,
+                      rms_slot_error_m=rms.mean().item())
+        extra = (f"time in tolerance (last {cfg.alongside.hold_s:.0f} s) {frac.mean() * 100:.0f} %, RMS slot error "
+                 f"{rms.mean():.2f} m, ended early {failed.float().mean() * 100:.0f} %")
     else:
         need = 0.8 if args.task == "Usv-HoldCourse-v0" else 0.9
         success = (frac >= need).float().mean().item() * 100

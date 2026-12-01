@@ -49,3 +49,11 @@ gym.register(
     disable_env_checker=True,
     kwargs={"env_cfg_entry_point": f"{__name__}.traffic_cfg:FloatTrafficEnvCfg"},
 )
+
+gym.register(
+    id="Usv-Refuel-v0",
+    entry_point=f"{__name__}.usv_manager_env:UsvManagerEnv",
+    disable_env_checker=True,
+    kwargs={"env_cfg_entry_point": f"{__name__}.refuel_cfg:RefuelEnvCfg",
+            "skrl_cfg_entry_point": f"{__name__}.agents:skrl_refuel_ppo.yaml"},
+)

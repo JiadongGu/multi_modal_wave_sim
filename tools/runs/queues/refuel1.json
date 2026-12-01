@@ -1,0 +1,178 @@
+[
+ {
+  "name": "smoke Usv-Refuel-v0",
+  "kind": "smoke",
+  "task": "Usv-Refuel-v0",
+  "script": "usv_lab/scripts/smoke.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-v0",
+   "--steps",
+   "120",
+   "--num_envs",
+   "16"
+  ],
+  "timeout_s": 600
+ },
+ {
+  "name": "eval Usv-Refuel-v0 zero",
+  "kind": "eval",
+  "task": "Usv-Refuel-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-v0",
+   "--policy",
+   "zero"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Refuel-v0 random",
+  "kind": "eval",
+  "task": "Usv-Refuel-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-v0",
+   "--policy",
+   "random"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Refuel-v0 autopilot",
+  "kind": "eval",
+  "task": "Usv-Refuel-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-v0",
+   "--policy",
+   "autopilot"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "train Usv-Refuel-v0 (1200 it, sea state curriculum 3-6)",
+  "kind": "train",
+  "task": "Usv-Refuel-v0",
+  "script": "isaaclab:train",
+  "args": [
+   "--rl_library",
+   "skrl",
+   "--task",
+   "Usv-Refuel-v0",
+   "--num_envs",
+   "1024",
+   "--max_iterations",
+   "1200"
+  ],
+  "timeout_s": 5400
+ },
+ {
+  "name": "eval Usv-Refuel-v0 trained sea state 3",
+  "kind": "eval",
+  "task": "Usv-Refuel-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-v0",
+   "--policy",
+   "trained",
+   "--sea_state",
+   "3"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Refuel-v0 trained sea state 4",
+  "kind": "eval",
+  "task": "Usv-Refuel-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-v0",
+   "--policy",
+   "trained",
+   "--sea_state",
+   "4"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Refuel-v0 trained sea state 5",
+  "kind": "eval",
+  "task": "Usv-Refuel-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-v0",
+   "--policy",
+   "trained",
+   "--sea_state",
+   "5"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Refuel-v0 trained sea state 6",
+  "kind": "eval",
+  "task": "Usv-Refuel-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-v0",
+   "--policy",
+   "trained",
+   "--sea_state",
+   "6"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Refuel-v0 autopilot sea state 4",
+  "kind": "eval",
+  "task": "Usv-Refuel-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-v0",
+   "--policy",
+   "autopilot",
+   "--sea_state",
+   "4"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Refuel-v0 autopilot sea state 5",
+  "kind": "eval",
+  "task": "Usv-Refuel-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-v0",
+   "--policy",
+   "autopilot",
+   "--sea_state",
+   "5"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Refuel-v0 autopilot sea state 6",
+  "kind": "eval",
+  "task": "Usv-Refuel-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-v0",
+   "--policy",
+   "autopilot",
+   "--sea_state",
+   "6"
+  ],
+  "timeout_s": 900
+ }
+]

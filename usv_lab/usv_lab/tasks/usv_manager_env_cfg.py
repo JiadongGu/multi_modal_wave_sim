@@ -34,6 +34,7 @@ class TankerCfg:
     actuators: ActuatorCfg = ActuatorCfg()
     autopilot: AutopilotCfg = AutopilotCfg()
     offset: tuple[float, float] = (0.0, 25.0)   # start position in the ego's frame at reset [m]: 25 m to port
+    offset_jitter: tuple[float, float] = (0.0, 0.0)   # +- uniform added to offset per reset (ahead, port) [m]
     speed: float = 3.0                          # cruise speed [m/s], held from the start; heading = the ego's
     spawn_on_waves: bool = False                # start heaved/pitched/rolled to the wave surface under the hull
 
