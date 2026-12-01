@@ -107,16 +107,25 @@ with launch_simulation(cfg, args):
             def __getattr__(self, k):
                 return getattr(self.inner, k)
 
+            weight_only = False
+
             def __call__(self, state, ctx):
                 nn = state.pos.shape[0]
+                if self.weight_only:
+                    f = torch.tensor((0.0, 0.0, u.tanker_geo.mass * 9.81), device=dev).expand(nn, 3)
+                    return Wrench(f.clone(), torch.zeros(nn, 3, device=dev))
                 f = torch.tensor((-143.3e3, -97.4e3, 12746.9e3), device=dev).expand(nn, 3)
                 tq = torch.tensor((286.6e3, -16097.6e3, -5571.9e3), device=dev).expand(nn, 3)
                 return Wrench(f.clone(), tq.clone())
 
-        for label in ("env.step, real model", "env.step, constant wrench"):
+        real_model = u.fleet["tanker"].model
+        for label in ("env.step, real model", "env.step, constant wrench", "env.step, weight only"):
             env.reset()
-            if label.endswith("constant wrench"):
-                u.fleet["tanker"].model = Const(u.fleet["tanker"].model)
+            u.fleet["tanker"].model = real_model
+            if label != "env.step, real model":
+                c = Const(real_model)
+                c.weight_only = label.endswith("weight only")
+                u.fleet["tanker"].model = c
             w0 = T(t.data.root_com_ang_vel_w).clone()
             env.step(zero)
             dw = (T(t.data.root_com_ang_vel_w) - w0)[0]
