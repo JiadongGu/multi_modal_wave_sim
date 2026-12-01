@@ -1,0 +1,73 @@
+[
+ {
+  "name": "diag refuel early endings, trained, sea state 3",
+  "kind": "diag",
+  "task": "Usv-Refuel-v0",
+  "script": "usv_lab/scripts/diag_refuel.py",
+  "args": [
+   "--sea_state",
+   "3"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Refuel-v0 slotkeeper sea state 3",
+  "kind": "eval",
+  "task": "Usv-Refuel-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-v0",
+   "--policy",
+   "autopilot",
+   "--sea_state",
+   "3"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Refuel-v0 slotkeeper sea state 4",
+  "kind": "eval",
+  "task": "Usv-Refuel-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-v0",
+   "--policy",
+   "autopilot",
+   "--sea_state",
+   "4"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Refuel-v0 slotkeeper sea state 5",
+  "kind": "eval",
+  "task": "Usv-Refuel-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-v0",
+   "--policy",
+   "autopilot",
+   "--sea_state",
+   "5"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Refuel-v0 slotkeeper sea state 6",
+  "kind": "eval",
+  "task": "Usv-Refuel-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-v0",
+   "--policy",
+   "autopilot",
+   "--sea_state",
+   "6"
+  ],
+  "timeout_s": 900
+ }
+]
