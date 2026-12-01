@@ -71,18 +71,19 @@ with launch_simulation(cfg, args):
     steps = int(cfg.episode_length_s / u.step_dt) - 2              # one episode, stop before the time-out reset
     pos, yaw, speed = [], [], []
     target = mdp.course(u).clone()
-    for _ in range(steps):
+    for k in range(steps):
         with torch.inference_mode():
             if args.zero:
                 actions = torch.zeros(u.num_envs, 2, device=u.device)
             else:
                 out = runner.agent.act(obs, states, timestep=0, timesteps=0)
                 actions = out[0] if args.sample else out[-1].get("mean_actions", out[0])
-        if _ % 150 == 0:
-            o = obs if isinstance(obs, torch.Tensor) else obs.get("policy", obs)
-            print(f"EVAL t={_ * u.step_dt:5.1f}s boat0 command {actions[0].tolist()} speed err obs {o[0, 11].item():+.2f} "
-                  f"(true {u.boat_state().lin_vel_body[0, 0].item() - mdp.course(u)[0, 0].item():+.2f})  "
-                  f"mean surge cmd {actions[:, 0].mean().item():+.2f}", flush=True)
+            if k % 150 == 0:
+                o = obs if isinstance(obs, torch.Tensor) else obs.get("policy", obs)
+                print(f"EVAL t={k * u.step_dt:5.1f}s boat0 command {[round(v, 2) for v in actions[0].tolist()]} "
+                      f"speed err obs {o[0, 11].item():+.2f} (true "
+                      f"{u.boat_state().lin_vel_body[0, 0].item() - mdp.course(u)[0, 0].item():+.2f})  "
+                      f"mean surge cmd {actions[:, 0].mean().item():+.2f}", flush=True)
             obs, _, term, trunc, _ = wrapped.step(actions)
             states = wrapped.state()
         s = u.boat_state()
