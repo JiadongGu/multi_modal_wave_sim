@@ -15,6 +15,8 @@
 #   6 GPU limits              persistence mode, 350 W power cap (stock 450 W): less heat under 24/7 benchmarks
 #   7 no automatic reboots    unattended upgrades never reboot by themselves
 #   8 tailscale on at boot
+#   9 (only with OFFLINE_CPUS="10 11") switch failing CPUs off at every boot (docs/LAB_PROTOCOL.md section F)
+#       sudo OFFLINE_CPUS="10 11" bash tools/lab/admin_hardening.sh --apply
 set -u
 MODE=dry
 case "${1:-}" in --apply) MODE=apply ;; --undo) MODE=undo ;; "") ;; *) echo "usage: $0 [--apply|--undo]"; exit 2 ;; esac
@@ -24,11 +26,12 @@ FILES=(/etc/systemd/journald.conf.d/usv-persistent.conf /etc/sysctl.d/90-usv-lab
        /etc/systemd/system.conf.d/usv-watchdog.conf /etc/modules-load.d/usv-softdog.conf
        /etc/NetworkManager/conf.d/usv-wifi-powersave.conf
        /etc/polkit-1/localauthority/50-local.d/usv-netwatch.pkla
-       /etc/systemd/system/usv-gpu-limits.service /etc/apt/apt.conf.d/52usv-no-auto-reboot)
+       /etc/systemd/system/usv-gpu-limits.service /etc/apt/apt.conf.d/52usv-no-auto-reboot
+       /etc/systemd/system/usv-cpu-offline.service)
 
 if [ "$MODE" = undo ]; then
   for f in "${FILES[@]}"; do [ -e "$f" ] && { rm -v "$f"; }; done
-  systemctl disable --now usv-gpu-limits.service 2>/dev/null
+  systemctl disable --now usv-gpu-limits.service usv-cpu-offline.service 2>/dev/null
   sysctl --system >/dev/null; systemctl daemon-reload
   echo "removed. A reboot clears the watchdog and kernel settings that were live."
   exit 0
@@ -92,10 +95,28 @@ put /etc/apt/apt.conf.d/52usv-no-auto-reboot 'Unattended-Upgrade::Automatic-Rebo
 echo "== 8 tailscale starts at boot"
 if [ "$(systemctl is-enabled tailscaled 2>/dev/null)" = enabled ]; then echo "  already enabled"; else run systemctl enable --now tailscaled; fi
 
+echo "== 9 failing CPUs off at every boot"
+if [ -n "${OFFLINE_CPUS:-}" ]; then
+  lines=""; for c in $OFFLINE_CPUS; do lines="${lines}ExecStart=/bin/sh -c 'echo 0 > /sys/devices/system/cpu/cpu${c}/online'
+"; done
+  put /etc/systemd/system/usv-cpu-offline.service "[Unit]
+Description=usv lab: keep failing CPUs (${OFFLINE_CPUS}) offline
+
+[Service]
+Type=oneshot
+${lines}RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target" && { systemctl daemon-reload; systemctl enable --now usv-cpu-offline.service; }
+  for c in $OFFLINE_CPUS; do echo "  cpu$c online: $(cat /sys/devices/system/cpu/cpu$c/online 2>/dev/null)"; done
+else echo "  skipped (set OFFLINE_CPUS, e.g. OFFLINE_CPUS=\"10 11\")"; fi
+
 echo
 echo "Not doable from software (please do by hand):"
 echo "  - BIOS: 'Restore on AC power loss' = Power On (comes back by itself after a power cut)"
 echo "  - plug in an Ethernet cable (a 'lab' wired profile already exists; enp2s0 has no cable)"
 echo "  - Tailscale admin console: disable key expiry for this machine"
 echo "  - plan a driver update to >= 580 (Isaac Lab 3.0's minimum; 565.77 runs with a local patch)"
+echo "  - CPU: update the BIOS from Dell's Aurora R16 support page (installed: $(cat /sys/class/dmi/id/bios_version 2>/dev/null), $(cat /sys/class/dmi/id/bios_date 2>/dev/null)),"
+echo "    choose Intel's default power profile, and ask Dell/Intel about a replacement (docs/LAB_PROTOCOL.md section F)"
 [ "$MODE" = dry ] && echo && echo "DRY RUN: nothing changed. Re-run with --apply."

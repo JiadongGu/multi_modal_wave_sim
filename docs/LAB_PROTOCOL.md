@@ -83,6 +83,35 @@ Then http://localhost:8770: the Machine view shows the newest health line (GPU t
 and how long ago it was written; a stale line means the machine stopped or the network did. netwatch's log
 (`~/health/netwatch-*.csv`) says which: lines continuing while Tailscale is offline mean the machine was alive.
 
+## F. The failing CPU core (found 1 Dec)
+
+The crashes have one shape: the kernel or a Python process executes garbage, always on CPU 10 or 11, the two
+threads of physical core 5, one of the two cores that boost to 6.1 GHz:
+
+| When | What | Where |
+|---|---|---|
+| 11 Nov 23:45 | python3 "invalid opcode" inside libpython | |
+| 11 Nov 23:52 | python3 segfault in PyTorch | CPU 10 |
+| 11 Nov 23:54 | kernel oops (executed a non-code page) | CPU 10 |
+| 16 Nov 12:59 | python3 segfault | CPU 10 |
+| 30 Nov 23:10 | kernel oops twice, then frozen 13 h | CPU 11 |
+
+That is the known Intel 13th/14th-generation instability (this is an i9-14900KF): the highest-boost cores degrade
+and then fail under bursts of load. Microcode 0x133 (loaded) stops further damage but does not repair it. Not heat:
+the GPU was at 65 C and 90 W. In order of effect:
+
+1. **Now, no admin:** our runner keeps every job off those CPUs:
+   `USV_AVOID_CPUS=10,11 python3 tools/runs/runq.py run ...` (the kernel can still use the core).
+2. **Admin, minutes:** switch the core off at every boot:
+   `sudo OFFLINE_CPUS="10 11" bash tools/lab/admin_hardening.sh --apply` (costs 1 of 24 cores; undo with `--undo`).
+3. **Admin, an hour:** update the BIOS from Dell's support page for the Alienware Aurora R16 (installed: 2.12.0,
+   September 2024) and choose Intel's default power settings; this caps the boost voltage that does the damage.
+4. **Replacement:** Intel extended the warranty on affected 13th/14th-gen desktop CPUs; on an Alienware the claim
+   goes through Dell. The log table above is the evidence to send.
+
+To prove it before a replacement: a short compute test pinned to CPU 10, then to CPU 2, checking every result.
+Errors or a crash only on CPU 10 settle it. It can crash the machine, so only with someone nearby.
+
 ## E. If it keeps happening
 
 Move long training and sweeps to Great Lakes (the cluster) and keep the lab machine for development and

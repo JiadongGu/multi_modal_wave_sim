@@ -77,13 +77,15 @@ def test_a_gap_means_the_machine_stopped_and_shows_the_trend(tmp_path):
 
 def test_logging_through_an_outage_means_network_only(tmp_path):
     fake_log(tmp_path, START, 300, offline=(60, 200))
-    r = postmortem.analyse(postmortem.load_health(str(tmp_path), 96))
+    rows = postmortem.load_health(str(tmp_path), 96)
+    r = postmortem.analyse(rows, now=rows[-1]["_t"] + dt.timedelta(minutes=1))
     assert r["verdict"] == "network only" and r["offline_from"].startswith("2026-11-19T23:00")
 
 
 def test_quiet_log_and_no_log(tmp_path):
     fake_log(tmp_path, START, 120)
-    assert postmortem.analyse(postmortem.load_health(str(tmp_path), 96))["verdict"] == "no outage in the log"
+    rows = postmortem.load_health(str(tmp_path), 96)
+    assert postmortem.analyse(rows, now=rows[-1]["_t"] + dt.timedelta(minutes=1))["verdict"] == "no outage in the log"
     empty = tmp_path / "empty"
     empty.mkdir()
     assert postmortem.analyse(postmortem.load_health(str(empty), 96))["verdict"] == "no health log"
@@ -115,3 +117,11 @@ def test_netwatch_writes_one_line_per_check(tmp_path):
     assert out.returncode == 0, out.stderr
     rows = list(csv.DictReader(open(next(tmp_path.glob("netwatch-*.csv")))))
     assert len(rows) == 1 and list(rows[0]) == netwatch.COLUMNS and rows[0]["down_for"] in ("0", "1")
+
+
+def test_a_log_that_just_stops_is_a_stop(tmp_path):
+    """30 Nov: the logger died with the machine at 23:09 and nothing followed until the next boot."""
+    fake_log(tmp_path, START, 70, temps=lambda m: 60 + m % 5)
+    rows = postmortem.load_health(str(tmp_path), 96)
+    r = postmortem.analyse(rows, now=rows[-1]["_t"] + dt.timedelta(hours=13))
+    assert r["verdict"] == "stopped" and r["last_alive"].startswith("2026-11-19T23:09") and r["silent_for"].startswith("13:")

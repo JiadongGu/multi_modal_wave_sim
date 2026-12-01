@@ -23,7 +23,8 @@ import re
 import shutil
 import subprocess
 
-FLAGS = re.compile(r"Xid|NVRM|thermal|throttl|oom|out of memory|watchdog|BUG|panic|hung_task|soft lockup|"
+FLAGS = re.compile(r"Xid|NVRM|thermal|throttl|oom|out of memory|watchdog|BUG|panic|hung_task|soft lockup|Oops|"
+                   r"NX-protected|invalid opcode|general protection|segfault|"
                    r"machine check|MCE|EDAC|I/O error|Power key|power button", re.IGNORECASE)
 NOISE = re.compile(r"CrowdStrike|falcon-sensor|gnome-session-binary|blkmapd|bluetoothd|gdm-x-session", re.IGNORECASE)
 
@@ -61,7 +62,8 @@ def _num(r: dict, key: str) -> float | None:
         return None
 
 
-def analyse(rows: list[dict], every_s: float = 60.0, clean_shutdown: bool = False, offline_min: float = 10.0) -> dict:
+def analyse(rows: list[dict], every_s: float = 60.0, clean_shutdown: bool = False, offline_min: float = 10.0,
+            now: dt.datetime | None = None) -> dict:
     """Verdict on the health log. A gap is a stretch longer than 3 sampling intervals with no lines."""
     if not rows:
         return {"verdict": "no health log", "detail": "the logger was not running; start it (docs/LAB_RECOVERY.md)"}
@@ -79,6 +81,19 @@ def analyse(rows: list[dict], every_s: float = 60.0, clean_shutdown: bool = Fals
         return {"verdict": verdict, "last_alive": a["time"], "back": b["time"],
                 "down_for": str(b["_t"] - a["_t"]), "last_30_min": trend, "throttle_flags": throttles,
                 "last_gpu_procs": a.get("gpu_procs", "")}
+    now = now or dt.datetime.now(rows[-1]["_t"].tzinfo)
+    silent = (now - rows[-1]["_t"]).total_seconds()
+    if silent > 3 * every_s:                     # the log just stops: the machine (or the logger) died and stayed down
+        last = rows[-1]
+        before = [r for r in rows if last["_t"] - dt.timedelta(minutes=30) <= r["_t"]]
+        trend = {}
+        for key in ("gpu_temperature_gpu", "gpu_power_draw", "cpu_temp_c", "mem_avail_mb"):
+            vals = [v for v in (_num(r, key) for r in before) if v is not None]
+            if vals:
+                trend[key] = (min(vals), max(vals), vals[-1])
+        return {"verdict": "clean stop" if clean_shutdown else "stopped", "last_alive": last["time"],
+                "back": "not in the log (the logger was not running after it)", "silent_for": str(now - last["_t"]),
+                "last_30_min": trend, "last_gpu_procs": last.get("gpu_procs", "")}
     offline = [r for r in rows if r.get("tailscale_online") == "False"]
     if offline and (offline[-1]["_t"] - offline[0]["_t"]).total_seconds() >= offline_min * 60:
         return {"verdict": "network only", "offline_from": offline[0]["time"], "offline_to": offline[-1]["time"],

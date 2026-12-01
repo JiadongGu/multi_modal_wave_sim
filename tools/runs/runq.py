@@ -36,6 +36,25 @@ GAP_S = float(os.environ.get("USV_QUEUE_GAP", "12"))   # Isaac sometimes segfaul
 # explained no job runs more worlds than this (the hang came during a 4,096-world benchmark).
 MAX_ENVS = int(os.environ.get("USV_MAX_ENVS", "2048"))
 HOT_C, COOL_C = 83.0, 75.0
+# CPUs to keep our jobs off (the lab machine's failing core 5 = CPUs 10 and 11, docs/LAB_PROTOCOL.md section F)
+AVOID_CPUS = os.environ.get("USV_AVOID_CPUS", "")
+
+
+def allowed_cpus(avoid: str, total: int | None = None) -> str:
+    """taskset list of every CPU except `avoid` ("10,11"), e.g. "0-9,12-31". Empty: no restriction."""
+    bad = {int(x) for x in avoid.replace(" ", "").split(",") if x.strip().isdigit()}
+    if not bad:
+        return ""
+    total = total or os.cpu_count() or 1
+    keep = [c for c in range(total) if c not in bad]
+    runs, start = [], None
+    for i, c in enumerate(keep):
+        if start is None:
+            start = c
+        if i + 1 == len(keep) or keep[i + 1] != c + 1:
+            runs.append(f"{start}-{c}" if c > start else f"{start}")
+            start = None
+    return ",".join(runs)
 
 
 def num_envs_of(args: list[str]) -> int | None:
@@ -114,7 +133,11 @@ def validate(job: dict, repo: Path, isaaclab: Path) -> list[str]:
         if not k.startswith("USV_"):
             raise ValueError(f"only USV_* environment variables may be set by a job, not {k!r}")
     args = [os.path.expanduser(a) if isinstance(a, str) and a.startswith("~/") else str(a) for a in args]
-    return [str(isaaclab / "isaaclab.sh"), "-p", str(path), *args]
+    cmd = [str(isaaclab / "isaaclab.sh"), "-p", str(path), *args]
+    cpus = allowed_cpus(AVOID_CPUS)
+    if cpus and shutil.which("taskset"):
+        cmd = ["taskset", "-c", cpus, *cmd]                      # every thread it starts inherits this
+    return cmd
 
 
 def run_job(job: dict, run: runfmt.Run, cmd: list[str], cwd: Path) -> str:

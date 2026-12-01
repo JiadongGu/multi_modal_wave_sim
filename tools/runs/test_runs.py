@@ -203,3 +203,10 @@ def test_queue_skips_jobs_above_the_world_cap_and_refuses_without_health(tmp_pat
     out = subprocess.run(base + ["--root", str(tmp_path / "b")], env=env, capture_output=True, text=True, timeout=120)
     assert out.returncode == 1 and "health logger" in out.stdout
     assert all(r.meta["status"] == "cancelled" for r in runfmt.list_runs(tmp_path / "b"))
+
+
+def test_cpu_avoid_list():
+    assert usv_queue.allowed_cpus("", 32) == ""
+    assert usv_queue.allowed_cpus("10,11", 32) == "0-9,12-31"
+    assert usv_queue.allowed_cpus("0", 4) == "1-3" and usv_queue.allowed_cpus("3", 4) == "0-2"
+    assert usv_queue.allowed_cpus("1, 3", 6) == "0,2,4-5"
