@@ -79,8 +79,9 @@ with launch_simulation(cfg, args):
             u.scene.update(u.physics_dt)
 
     def hold_tanker_still():
-        u.tanker_autopilot.set(ids, 0.0, yaw_of(T(u.tanker.data.root_link_quat_w)), 0.0)
-        u.tanker_actuators.reset(ids)
+        with torch.inference_mode():                         # the autopilot's buffers were last written in a step
+            u.tanker_autopilot.set(ids, 0.0, yaw_of(T(u.tanker.data.root_link_quat_w)), 0.0)
+            u.tanker_actuators.reset(ids)
         u.tanker.write_root_velocity_to_sim_index(root_velocity=still)
 
     if args.sea == "waves":
@@ -94,8 +95,23 @@ with launch_simulation(cfg, args):
         # autopilot in waves: 55 s, judged on the last 30 s
         heading = u.tanker_autopilot.heading.clone()
         du, dpsi = [], []
+        def euler(q):
+            x, y, z, w = q.unbind(-1)
+            roll = torch.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y))
+            pitch = torch.asin((2 * (w * y - z * x)).clamp(-1, 1))
+            return torch.rad2deg(roll), torch.rad2deg(pitch)
+
         for k in range(int(55.0 / u.step_dt)):
             run(1)
+            if k % 150 == 0:
+                s = u.tanker_state()
+                r_, p_ = euler(s.quat)
+                e = torch.rad2deg(torch.atan2(torch.sin(heading - yaw_of(s.quat)), torch.cos(heading - yaw_of(s.quat))))
+                cmd = u.tanker_actuators.state
+                print(f"TRACE t={k * u.step_dt:5.1f}s " + " | ".join(
+                    f"w{i}: u {s.lin_vel_body[i, 0]:+.2f} v {s.lin_vel_body[i, 1]:+.2f} head err {e[i]:+6.1f} "
+                    f"roll {r_[i]:+5.1f} pitch {p_[i]:+5.1f} r {math.degrees(s.ang_vel_body[i, 2]):+5.2f}d/s "
+                    f"cmd {cmd[i, 0]:+.2f},{cmd[i, 1]:+.2f}" for i in range(min(2, n))), flush=True)
             if k * u.step_dt > 25.0:
                 s = u.tanker_state()
                 du.append((s.lin_vel_body[:, 0] - cfg.tanker.speed).abs())
