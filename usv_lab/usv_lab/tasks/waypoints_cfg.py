@@ -2,7 +2,7 @@
 
 Usv-Waypoints-v0      reach a chain of 4 waypoints (legs 15-25 m, turns up to +-57 deg) in order; reward = metres
                       gained toward the current waypoint + 10 on reaching it. Metric: waypoints reached per episode.
-Usv-PathFollow-v0     the same chain, plus a reward for staying on the straight line between waypoints.
+Usv-PathFollow-v0     the same chain, plus a cost per metre off the straight line between waypoints.
 Built only from usv_lab.mdp pieces; privileged observations, sensors off.
 """
 
@@ -51,7 +51,9 @@ class RewardsCfg:
 
 @configclass
 class PathRewardsCfg(RewardsCfg):
-    on_line = RewTerm(func=mdp.cross_track, weight=0.5, params={"sigma": 1.5})
+    # a cost for leaving the line, never a payment for being on it: a per-step payment in a task that ends on success
+    # made waiting at the start (which is on the line) the best policy (bug_log 2026-12-01)
+    off_line = RewTerm(func=mdp.off_line, weight=-0.2)
 
 
 @configclass

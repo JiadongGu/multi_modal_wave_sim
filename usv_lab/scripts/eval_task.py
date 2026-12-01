@@ -116,7 +116,7 @@ with launch_simulation(cfg, args):
                 ok = torch.zeros(n, dtype=torch.bool, device=dev)
                 reached_max = torch.maximum(reached_max, u.waypoints_reached)
                 if args.task == "Usv-PathFollow-v0":
-                    xtrack += -torch.log(mdp.cross_track(u, sigma=1.0).clamp_min(1e-12)).sqrt()   # distance to the line [m]
+                    xtrack += mdp.line_distance(u)                     # metres from the line (was nan: -log(x).sqrt())
             if k >= steps - last:
                 good += ok.float()
     frac = good / last

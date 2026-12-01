@@ -8,7 +8,7 @@ from .events import create_water, place_obstacles, reset_boats, sample_course, s
 from .observations import (actuator_state, body_ang_vel, body_lin_vel, course, course_error, gravity_in_body, nearest_obstacles,
                            station,
                            station_error, to_body_xy, waypoint_targets, waypoints, yaw)
-from .rewards import (action_rate, cross_track, station_heading, track_heading, track_speed, track_station,
-                      waypoint_progress, zero_reward)
+from .rewards import (action_rate, cross_track, line_distance, off_line, station_heading, station_progress, track_heading,
+                      track_speed, track_station, waypoint_progress, zero_reward)
 from .terminations import (all_waypoints_reached, capsized, hit_obstacle, left_station, not_finite, time_out, touched_vessel,
                            vessel_too_far)

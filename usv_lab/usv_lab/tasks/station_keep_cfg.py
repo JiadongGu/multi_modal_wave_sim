@@ -43,7 +43,8 @@ class EventsCfg:
 
 @configclass
 class RewardsCfg:
-    position = RewTerm(func=mdp.track_station, weight=1.0, params={"sigma": 2.0})
+    progress = RewTerm(func=mdp.station_progress, weight=1.0)      # metres closer per step: a signal from any distance
+    position = RewTerm(func=mdp.track_station, weight=1.0, params={"sigma": 2.0})   # paid for holding the spot
     heading = RewTerm(func=mdp.station_heading, weight=0.5, params={"sigma": 0.5})
     smooth = RewTerm(func=mdp.action_rate, weight=-0.05)
 

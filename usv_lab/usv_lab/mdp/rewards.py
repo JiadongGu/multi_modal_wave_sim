@@ -77,8 +77,8 @@ def waypoint_progress(env: "UsvManagerEnv", reach_radius: float = 4.0, bonus: fl
     return r
 
 
-def cross_track(env: "UsvManagerEnv", sigma: float = 1.5) -> torch.Tensor:
-    """1 on the straight line from the previous waypoint (or the start) to the current one, falling off over ~sigma m."""
+def line_distance(env: "UsvManagerEnv") -> torch.Tensor:
+    """[N] metres from the straight line between the previous waypoint (or the start) and the current one."""
     from .observations import waypoints
     pts, idx = waypoints(env)
     k = pts.shape[1]
@@ -89,4 +89,27 @@ def cross_track(env: "UsvManagerEnv", sigma: float = 1.5) -> torch.Tensor:
     ab = b - a
     t = ((pos - a) * ab).sum(-1) / (ab * ab).sum(-1).clamp_min(1e-6)
     closest = a + t.clamp(0, 1)[:, None] * ab
-    return torch.exp(-((pos - closest).norm(dim=-1) / sigma) ** 2)
+    return (pos - closest).norm(dim=-1)
+
+
+def cross_track(env: "UsvManagerEnv", sigma: float = 1.5) -> torch.Tensor:
+    """1 on the line between waypoints, falling off over ~sigma m. Do NOT use as a positive per-step reward in a
+    task that ends on success: it pays for waiting (bug_log 2026-12-01). Use off_line (a cost) instead."""
+    return torch.exp(-(line_distance(env) / sigma) ** 2)
+
+
+def off_line(env: "UsvManagerEnv") -> torch.Tensor:
+    """Metres off the line between waypoints: a COST (give it a negative weight). Zero on the line, so sitting
+    still on it earns nothing and finishing sooner is always better."""
+    return line_distance(env)
+
+
+def station_progress(env: "UsvManagerEnv") -> torch.Tensor:
+    """Metres closer to the station target since the last step (negative when moving away): a signal from any
+    distance, where track_station is ~0 beyond ~5 m. Memory reset by events.sample_station."""
+    from .observations import station
+    d = (station(env)[:, :2] - env.boat_state().pos[:, :2]).norm(dim=-1)
+    prev = getattr(env, "station_prev_dist", None)
+    r = (prev - d) if prev is not None else torch.zeros_like(d)
+    env.station_prev_dist = d.clone()
+    return r

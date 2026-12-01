@@ -82,6 +82,10 @@ def sample_station(env: "UsvManagerEnv", env_ids, radius=(2.0, 10.0)) -> None:
     t[env_ids, 0] = start[:, 0] + r * torch.cos(a)
     t[env_ids, 1] = start[:, 1] + r * torch.sin(a)
     t[env_ids, 2] = sample_uniform(-math.pi, math.pi, (n,), env.device)
+    env.station_prev_dist = getattr(env, "station_prev_dist", None)
+    if env.station_prev_dist is None:
+        env.station_prev_dist = torch.zeros(env.num_envs, device=env.device)
+    env.station_prev_dist[env_ids] = r                    # the boat starts r metres from its new target
 
 
 def sample_waypoints(env: "UsvManagerEnv", env_ids, count: int = 4, spacing=(15.0, 25.0), turn: float = 1.0) -> None:
