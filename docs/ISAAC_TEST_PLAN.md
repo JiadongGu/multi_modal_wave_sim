@@ -110,6 +110,15 @@ comparable between the two runs (lockstep vs staggered); the replay is the fair 
 | E5 | Cameras see the other vessel, only in their own world | Ego camera depth at the tanker equals the analytic distance (±2 cm); env 1's tanker never appears in env 0's camera |
 | E6 | Cost per extra vessel at 1,024 worlds | ms per step and GB recorded (physics, forces, rendering) |
 
+**Step 3 status 2026-11-30 (night 1).** Physics-driven tanker (Usv-Float-Tanker-v0), box and then Wigley visuals.
+E1 PASS (0.3 mm), E2 PASS (tanker forces read its world's sea, exact), E3 PASS (gap change 0.004 mm, IMU unchanged),
+E5 PASS on the Wigley hull (depth worst 0.31 cm, median 0.26 cm; the first box-hull version failed by 3 m because the
+check counted pixels the backdrop hides: check fixed), E5 isolation PASS, G5 PASS (20.003 m, 0 own-hull hits), touch
+ending PASS. Single-boat physics identical to before (smoke byte-identical). E4 (scripted mode) belongs to traffic.
+OPEN: autopilot in waves FAILS (heading off up to 59 deg) because of a spawn kick in waves on the first step after a
+reset (bug_log): engine inertia and torque handling verified exact; the env.step comparison is queued
+(diag_torque.py). E6 cost: queued (the 4,096-world tanker run was cut off by the lab going offline at ~23:12).
+
 ## F. Objects in the scene (world.py → USD prims)
 
 | # | What | Pass |
@@ -121,6 +130,10 @@ comparable between the two runs (lockstep vs staggered); the replay is the fair 
 | F5 | Collision agrees with what the camera sees | Drive into a pier: `collided` turns true at contact; depth at that moment ≈ 0 |
 | F6 | Model swap | Same seed with two asset variants: physics outputs bit-identical, images differ |
 | F7 | Cost per object at 1,024 worlds (1, 4, 16 objects) | ms and GB recorded; camera ceiling with objects |
+
+**Step 4 status 2026-11-30 (written, not yet run):** six drawn slots per world (4 pillars, 2 pontoons) mirrored by the
+WorldObjects table, Usv-Float-Obstacles-v0. check_objects.py covers F1 (drawn = table), F2 (treadmill), G2 (lidar and
+camera vs exact ray-cylinder distance), F4 (isolation), F5 (collision ending). Queued in tools/runs/queues/night2.json.
 
 ## G. Lidar sees objects and vessels (Step 3 landed 2026-11-29: `lidar.scan(..., objects=, vessels=, rows=, self_slot=)`)
 
