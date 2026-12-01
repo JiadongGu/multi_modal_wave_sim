@@ -88,6 +88,17 @@ D2: smoke.py output identical, character for character, to the direct env (seed 
 4,375). Run-to-run noise is about ±2 %. 4,096 all sensors crashes on both (known 2,048 camera ceiling). Per-step
 breakdown matches (forces 16.5 vs 16.8 ms, lidar 77 vs 77, sensor read-out 125 vs 125). D5 moves to step 2 (P1).
 
+**D5 done 2026-11-30 (step 2): PASS.** skrl PPO trains `Usv-HoldCourse-v0` (hold a target speed 0.5-3 m/s and
+heading in Hs 0.5-2 m; privileged observations) with Isaac Lab's standard `train.py --rl_library skrl`. Run 2:
+1,024 boats, 600 iterations, staggered episode starts, 12 min including video. Replay (`eval_course.py`, 16 boats,
+seed 7, last checkpoint, mean actions), last 10 s of the episode: speed error 0.14 m/s, heading error 3.3 deg,
+89 % of boat-time within 0.3 m/s and 10 deg; zero commands on the same seeds: 1.78 m/s, 77.8 deg, 0 %. Run 1
+(300 iterations, lockstep episodes) had 0.59 m/s / 2.0 deg / 85 % and some boats reversing at full speed; run 2 has
+none reversing, one boat turns the long way round (converges at ~23 s). Training-log episode numbers are not
+comparable between the two runs (lockstep vs staggered); the replay is the fair test. TensorBoard: lab tmux `tb`,
+`ssh -N -L 6006:127.0.0.1:6006 multy-surya@100.77.125.24`. Old direct env retired after this; regression on
+`Usv-Float-v0`: smoke output identical to the retired env, sensors 6/6, water 3/3, lidar 0.7 mm.
+
 ## E. Several vessels in the Isaac scene (P2c, after the env wiring)
 
 | # | What | Pass |
