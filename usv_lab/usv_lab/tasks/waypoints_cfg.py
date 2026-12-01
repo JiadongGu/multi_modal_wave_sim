@@ -53,7 +53,8 @@ class RewardsCfg:
 class PathRewardsCfg(RewardsCfg):
     # a cost for leaving the line, never a payment for being on it: a per-step payment in a task that ends on success
     # made waiting at the start (which is on the line) the best policy (bug_log 2026-12-01)
-    off_line = RewTerm(func=mdp.off_line, weight=-0.2)
+    # and a light one (0.02 per metre beyond 1 m): at 0.2 it outweighed progress ~10:1 and the policy froze
+    off_line = RewTerm(func=mdp.off_line, weight=-0.02, params={"deadband": 1.0})
 
 
 @configclass

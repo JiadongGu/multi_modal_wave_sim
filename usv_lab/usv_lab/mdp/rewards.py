@@ -98,10 +98,12 @@ def cross_track(env: "UsvManagerEnv", sigma: float = 1.5) -> torch.Tensor:
     return torch.exp(-(line_distance(env) / sigma) ** 2)
 
 
-def off_line(env: "UsvManagerEnv") -> torch.Tensor:
-    """Metres off the line between waypoints: a COST (give it a negative weight). Zero on the line, so sitting
-    still on it earns nothing and finishing sooner is always better."""
-    return line_distance(env)
+def off_line(env: "UsvManagerEnv", deadband: float = 1.0) -> torch.Tensor:
+    """Metres off the line between waypoints beyond a dead band: a COST (give it a negative weight). Zero within
+    `deadband` of the line (wave drift wobble is free), so sitting still earns nothing and finishing sooner is better.
+    Keep the weight well below progress (~0.1 m per step at 3 m/s): at -0.2 per metre the cost of ordinary drift
+    swamped progress and the policy learned to freeze (bug_log 2026-12-01)."""
+    return (line_distance(env) - deadband).clamp_min(0.0)
 
 
 def station_progress(env: "UsvManagerEnv") -> torch.Tensor:
