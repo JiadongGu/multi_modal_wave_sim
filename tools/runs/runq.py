@@ -67,6 +67,17 @@ def num_envs_of(args: list[str]) -> int | None:
     return None
 
 
+def startup_crash(run: runfmt.Run, within_s: float = 90.0) -> bool:
+    """Crashed early with a segfault and produced no result lines: the start-up flakiness worth one retry."""
+    import datetime as _dt
+    try:
+        took = (_dt.datetime.fromisoformat(run.meta["ended"]) - _dt.datetime.fromisoformat(run.meta["started"])).total_seconds()
+    except (KeyError, TypeError, ValueError):
+        return False
+    text = (run.path / "log.txt").read_text(errors="replace")
+    return took < within_s and "Segmentation fault" in text and run.meta["summary"]["checks_total"] == 0
+
+
 def health_fresh(folder: str = "~/health", max_age_s: float = 180.0) -> bool:
     """Is tools/lab/health.py writing? (its newest line is younger than max_age_s)"""
     import csv as _csv
@@ -235,6 +246,14 @@ def main() -> int:
         state["current"] = run.meta["id"]
         save_state()
         status = run_job(job, run, cmd, isaaclab)
+        if status == "crashed" and startup_crash(run):            # Isaac sometimes segfaults while starting: once more
+            print(f"{runfmt.now()} retry    {run.meta['id']} (crashed while starting)", flush=True)
+            time.sleep(GAP_S)
+            run.meta["note"] = "crashed while starting; retried once"
+            run.meta["summary"] = {"checks_passed": 0, "checks_total": 0, "headline": None}
+            (run.path / "checks.jsonl").write_text("")
+            run.log("===== retry after a start-up crash =====")
+            status = run_job(job, run, cmd, isaaclab)
         print(f"{runfmt.now()} {status:8s} {run.meta['id']}", flush=True)
         time.sleep(GAP_S)
     state["current"], state["finished"] = None, runfmt.now()

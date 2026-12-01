@@ -96,6 +96,10 @@ def fake_lab(tmp_path):
     lab.mkdir()
     (repo / "usv_lab" / "scripts" / "fake.py").write_text(textwrap.dedent("""
         import os, sys, time
+        if "--segv-once" in sys.argv:
+            flag = os.path.join(os.path.dirname(os.path.abspath(__file__)), "segv.flag")
+            if not os.path.exists(flag):
+                open(flag, "w").close(); print("Segmentation fault (core dumped)"); sys.exit(139)
         print("CHECK PASS  first: fine", flush=True)
         print(" 50%|#####     | 5/10 [00:01<00:01, 9.5it/s]", end="\\r", flush=True)
         print("CHECK " + ("FAIL" if "--fail" in sys.argv else "PASS") + "  second: env " + os.environ.get("USV_X", "-"), flush=True)
@@ -210,3 +214,17 @@ def test_cpu_avoid_list():
     assert usv_queue.allowed_cpus("10,11", 32) == "0-9,12-31"
     assert usv_queue.allowed_cpus("0", 4) == "1-3" and usv_queue.allowed_cpus("3", 4) == "0-2"
     assert usv_queue.allowed_cpus("1, 3", 6) == "0,2,4-5"
+
+
+def test_a_start_up_segfault_is_retried_once(tmp_path):
+    repo, lab = fake_lab(tmp_path)
+    jobs = [{"name": "flaky start", "kind": "check", "script": "usv_lab/scripts/fake.py", "args": ["--segv-once"]},
+            {"name": "real crash", "kind": "check", "script": "usv_lab/scripts/fake.py", "args": ["--crash"]}]
+    q = tmp_path / "q.json"
+    q.write_text(json.dumps(jobs))
+    env = dict(os.environ, USV_QUEUE_GAP="0", USV_ALLOW_NO_HEALTH="1")
+    out = subprocess.run([sys.executable, str(HERE / "runq.py"), "run", str(q), "--repo", str(repo), "--isaaclab", str(lab),
+                          "--root", str(tmp_path / "r")], env=env, capture_output=True, text=True, timeout=120)
+    runs = {r.meta["name"]: r for r in runfmt.list_runs(tmp_path / "r")}
+    assert runs["flaky start"].meta["status"] == "passed" and "retried" in runs["flaky start"].meta["note"]
+    assert runs["real crash"].meta["status"] == "crashed" and out.stdout.count("retry") == 1
