@@ -10,8 +10,8 @@ Success per boat:
   Usv-PathFollow-v0     the same, plus the mean distance from the straight line between waypoints
   Usv-Refuel-v0         within 2 m of the slot and 10 deg of the tanker's heading for >= 90 % of the last 60 s,
                         and the episode not ended early (touched or lost the tanker, capsized); also RMS slot error
---policy autopilot (Usv-Refuel-v0 only): a plain controller baseline, usv_core.Autopilot steering for the slot:
-  speed = tanker speed + 0.3 x (slot ahead error), heading = tanker heading + atan(0.15 x slot port error).
+--policy autopilot (Usv-Refuel-v0 only): a plain controller baseline, usv_core.SlotKeeper: speed = tanker speed + PI
+  on the along error, heading = tanker heading + line of sight to the slot's track (20 m lookahead, small integral).
 The sea-state curriculum is switched off; the sea is the task's (Usv-Refuel-v0: state 3) or --sea_state.
 Prints one "EVAL RESULT <task> <policy>: success X % ..." line (the run format reads it) and writes a JSON summary.
 --sea_state N overrides the task's sea with WMO sea state N (usv_core.sea_state) for robustness sweeps.
@@ -101,9 +101,8 @@ with launch_simulation(cfg, args):
     if args.policy == "autopilot":
         if not refuel:
             sys.exit("--policy autopilot is for Usv-Refuel-v0")
-        from usv_core import Autopilot, AutopilotCfg, cruise_command
-        pilot = Autopilot(n, AutopilotCfg(speed_gain=0.5, speed_integral=0.05, heading_gain=1.5, yaw_rate_gain=1.0),
-                          device=dev)
+        from usv_core import SlotKeeper
+        keeper = SlotKeeper(n, u.geo, cfg.damping, cfg.thruster, device=dev)
     steps = int(cfg.episode_length_s / u.step_dt) - 2
     last = int((cfg.alongside.hold_s if refuel else 10.0) / u.step_dt)
     failed = torch.zeros(n, dtype=torch.bool, device=dev)     # episode ended early (refuel)
@@ -120,15 +119,10 @@ with launch_simulation(cfg, args):
                 states = wrapped.state()
             elif args.policy == "autopilot":
                 s0, tk, sl = u.boat_state(), u.tanker_state(), mdp.slot(u)
-                psi_t = sl[:, 2]
-                d = sl[:, :2] - s0.pos[:, :2]
-                ahead = torch.cos(psi_t) * d[:, 0] + torch.sin(psi_t) * d[:, 1]
-                port = -torch.sin(psi_t) * d[:, 0] + torch.cos(psi_t) * d[:, 1]
-                pilot.speed = (tk.lin_vel_body[:, 0] + 0.3 * ahead).clamp(0.0, 5.0)
-                pilot.heading = psi_t + torch.atan(0.15 * port).clamp(-0.5, 0.5)
-                pilot.feedforward = cruise_command(u.geo, cfg.damping, cfg.thruster, pilot.speed).to(pilot.speed.dtype)
-                _, _, term, _, _ = env.step(pilot(s0, u.step_dt))
+                _, _, term, _, _ = env.step(keeper(s0, sl[:, :2], sl[:, 2], tk.lin_vel_body[:, 0], u.step_dt))
                 failed |= term
+                if bool(term.any()):
+                    keeper.reset(term.nonzero(as_tuple=False).squeeze(-1))
             else:
                 actions = (torch.zeros(n, 2, device=dev) if args.policy == "zero"
                            else torch.rand(n, 2, device=dev, generator=gen) * 2 - 1)

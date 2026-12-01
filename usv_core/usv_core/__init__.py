@@ -26,7 +26,7 @@ from .world import (Berths, Shape, VesselBoxes, WorldObjects, box, capsule, circ
                     polyline, ray_ranges)
 from .hull import ColumnBuoyancy, HullCfg, HullGeometry
 from .damping import DampingCfg, HydroDamping
-from .autopilot import Autopilot, AutopilotCfg, cruise_command, yaw_of
+from .autopilot import Autopilot, AutopilotCfg, SlotKeeper, SlotKeeperCfg, cruise_command, yaw_of
 from .propulsion import ActuatorCfg, Actuators, ThrusterCfg, TwinThruster
 from .lidar import LidarCfg, LidarScan, SeaLidar
 from .rom import RomCfg, RomSpec, TorchModel, make_stand_in, parse_size
@@ -34,6 +34,8 @@ from .rom import RomCfg, RomSpec, TorchModel, make_stand_in, parse_size
 __all__ = [
     "Autopilot",
     "AutopilotCfg",
+    "SlotKeeper",
+    "SlotKeeperCfg",
     "cruise_command",
     "yaw_of",
     "ActuatorCfg",
