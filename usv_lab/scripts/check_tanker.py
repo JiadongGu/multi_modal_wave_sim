@@ -185,7 +185,21 @@ with launch_simulation(cfg, args):
         K = T(cam.data.intrinsic_matrices)[0]
         q = T(cam.data.quat_w_ros)[0:1]
         c = T(cam.data.pos_w)[0]
-        face_x = T(u.tanker.data.root_com_pos_w)[0, 0] - tc.beam / 2
+        from usv_lab.tasks.usv_env_cfg import HULL_VISUAL
+        centre = T(u.tanker.data.root_com_pos_w)[0]
+        water_z = u.scene.env_origins[0, 2]
+        if HULL_VISUAL == "box":                 # flat side; the backdrop 3 m down hides anything below it
+            z_lo, z_hi = max(float(centre[2]) - (tc.draft + tc.freeboard) / 2, float(water_z) - 3.0) + 0.2, \
+                float(centre[2]) + (tc.draft + tc.freeboard) / 2 - 0.2
+
+            def half_breadth(local_x):
+                return tc.beam / 2
+        else:                                    # Wigley: above the waterline the side is vertical, curved in plan
+            z_lo, z_hi = float(water_z) + 0.15, float(water_z) + tc.freeboard - 0.15
+
+            def half_breadth(local_x):
+                return tc.beam / 2 * (1 - (2 * local_x / tc.length) ** 2)
+        face_x = centre[0] - tc.beam / 2                                   # (used by the lidar check below)
         H, W = depth.shape[1:]
         errs = []
         for v in range(H):
@@ -194,14 +208,17 @@ with launch_simulation(cfg, args):
                 w = body_to_world(q, ray[None])[0]
                 if w[0] <= 1e-6:
                     continue
-                d = (face_x - c[0]) / w[0]
+                d = (centre[0] - tc.beam / 2 - c[0]) / w[0]
+                for _ in range(4):                                         # tanker broadside: its x runs along world y
+                    hit = c + d * w
+                    d = (centre[0] - half_breadth(float(hit[1] - centre[1])) - c[0]) / w[0]
                 hit = c + d * w
-                zc = T(u.tanker.data.root_com_pos_w)[0, 2]
-                if abs(float(hit[2] - zc)) < (tc.draft + tc.freeboard) / 2 - 0.2:
+                if z_lo < float(hit[2]) < z_hi:
                     errs.append(abs(float(depth[0, v, col] - d)))
         worst = max(errs) if errs else float("inf")
         check("E5 camera depth on the tanker side", bool(errs) and worst < 0.02,
-              f"{len(errs)} pixels on the tanker's side, worst |depth - exact| {worst * 100:.2f} cm")
+              f"{len(errs)} pixels on the tanker's side ({HULL_VISUAL} hull), worst |depth - exact| {worst * 100:.2f} cm, "
+              f"median {sorted(errs)[len(errs) // 2] * 100 if errs else float('nan'):.2f} cm")
         before = depth[0].clone()
         # env 1's tanker broadside 12 m in front of env 0's camera, in world coordinates
         layout(tanker_world_xy=torch.stack([c[0] + 12.0 + tc.beam / 2, c[1]]))
