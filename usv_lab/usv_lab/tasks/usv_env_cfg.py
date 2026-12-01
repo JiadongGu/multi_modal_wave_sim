@@ -21,6 +21,7 @@ Set either to None to leave it out (physics-only runs skip the rendering cost).
 from __future__ import annotations
 
 import math
+import os
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
@@ -55,22 +56,33 @@ def pitch_down(angle: float) -> tuple[float, float, float, float]:
     return (0.0, math.sin(angle / 2), 0.0, math.cos(angle / 2))
 
 
+HULL_VISUAL = os.environ.get("USV_HULL_VISUAL", "wigley")      # "wigley" | "box"
+
+
+def hull_body(prim_path: str, hull: HullCfg, mass: float, color, pos) -> RigidObjectCfg:
+    """A hull's rigid body. Drawn as its Wigley mesh (usv_lab.assets) or, with USV_HULL_VISUAL=box, as its bounding
+    box. Either way it has no collision shape and its mass and inertia are set from HullGeometry by the env, so the
+    choice changes the picture only."""
+    rigid = [
+        sim_utils.UsdPhysicsRigidBodyCfg(rigid_body_enabled=True),
+        # usv_core does all the damping; no hidden engine damping, no sleeping
+        PhysxRigidBodyCfg(linear_damping=0.0, angular_damping=0.0, sleep_threshold=0.0),
+    ]
+    material = sim_utils.PreviewSurfaceCfg(diffuse_color=color)
+    if HULL_VISUAL == "box":
+        spawn = sim_utils.CuboidCfg(size=(hull.length, hull.beam, hull.draft + hull.freeboard), rigid_props=rigid,
+                                    mass_props=sim_utils.MassPropertiesCfg(mass=mass), visual_material=material)
+    else:
+        from usv_lab.assets import wigley_usd
+
+        spawn = sim_utils.UsdFileCfg(usd_path=wigley_usd(hull), rigid_props=rigid,
+                                     mass_props=sim_utils.MassPropertiesCfg(mass=mass), visual_material=material)
+    return RigidObjectCfg(prim_path=prim_path, spawn=spawn, init_state=RigidObjectCfg.InitialStateCfg(pos=pos))
+
+
 @configclass
 class UsvSceneCfg(InteractiveSceneCfg):
-    boat: RigidObjectCfg = RigidObjectCfg(
-        prim_path="{ENV_REGEX_NS}/Boat",
-        spawn=sim_utils.CuboidCfg(
-            size=(HULL.length, HULL.beam, HULL.draft + HULL.freeboard),
-            rigid_props=[
-                sim_utils.UsdPhysicsRigidBodyCfg(rigid_body_enabled=True),
-                # usv_core does all the damping; no hidden engine damping, no sleeping
-                PhysxRigidBodyCfg(linear_damping=0.0, angular_damping=0.0, sleep_threshold=0.0),
-            ],
-            mass_props=sim_utils.MassPropertiesCfg(mass=HULL_MASS),
-            visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.85, 0.35, 0.1)),
-        ),
-        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, HULL.com[2])),
-    )
+    boat: RigidObjectCfg = hull_body("{ENV_REGEX_NS}/Boat", HULL, HULL_MASS, (0.85, 0.35, 0.1), (0.0, 0.0, HULL.com[2]))
     # Optional second vessel (tasks with a tanker set this to TANKER_BODY); None: no tanker in the scene.
     tanker: RigidObjectCfg | None = None
     # Distant backdrop, shared by every camera. Each boat's own sea is drawn by water_visual.py
@@ -111,16 +123,4 @@ class UsvSceneCfg(InteractiveSceneCfg):
     )
 
 
-TANKER_BODY = RigidObjectCfg(
-    prim_path="{ENV_REGEX_NS}/Tanker",
-    spawn=sim_utils.CuboidCfg(
-        size=(TANKER.length, TANKER.beam, TANKER.draft + TANKER.freeboard),
-        rigid_props=[
-            sim_utils.UsdPhysicsRigidBodyCfg(rigid_body_enabled=True),
-            PhysxRigidBodyCfg(linear_damping=0.0, angular_damping=0.0, sleep_threshold=0.0),
-        ],
-        mass_props=sim_utils.MassPropertiesCfg(mass=TANKER_MASS),
-        visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.45, 0.47, 0.5)),
-    ),
-    init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 25.0, TANKER.com[2])),
-)
+TANKER_BODY = hull_body("{ENV_REGEX_NS}/Tanker", TANKER, TANKER_MASS, (0.45, 0.47, 0.5), (0.0, 25.0, TANKER.com[2]))
