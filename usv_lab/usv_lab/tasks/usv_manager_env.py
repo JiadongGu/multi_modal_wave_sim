@@ -64,10 +64,39 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         def reset_with_water(*args, **kwargs):
             self.sim.reset = real_reset
             create_water(self)
+            self._author_hull_mass()
             return real_reset(*args, **kwargs)
 
         self.sim.reset = reset_with_water
         super()._init_sim()
+
+    def _author_hull_mass(self) -> None:
+        """Write each hull's mass, inertia and centre of mass into the stage before the simulation starts.
+
+        The hulls have no collision shape, so PhysX derives a placeholder inertia from the mass alone (independent
+        of size: ~170x too small for the ego, ~56,000x for the tanker). The values set through the tensor API in
+        _init_usv / _init_tanker only reach the solver after the first physics step, so that one step ran on the
+        placeholder and spun the hulls up (the 'spawn kick', bug_log 2026-11-30). Authored here, PhysX starts
+        with the right numbers."""
+        from pxr import Gf, UsdPhysics
+
+        from isaaclab.sim.utils.queries import find_matching_prims
+
+        hulls = [("boat", self.cfg.hull)]
+        if self.cfg.tanker is not None:
+            hulls.append(("tanker", self.cfg.tanker.hull))
+        for name, hull in hulls:
+            geo = HullGeometry(hull, dtype=torch.float64)
+            ixx, iyy, izz = (float(v) for v in geo.inertia())
+            prims = find_matching_prims(self.scene[name].cfg.prim_path, stage=self.sim.stage)
+            if not prims:
+                raise RuntimeError(f"no prims for {name} at {self.scene[name].cfg.prim_path}")
+            for prim in prims:
+                mass = UsdPhysics.MassAPI.Apply(prim)
+                mass.CreateMassAttr().Set(float(geo.mass))
+                mass.CreateDiagonalInertiaAttr().Set(Gf.Vec3f(ixx, iyy, izz))
+                mass.CreatePrincipalAxesAttr().Set(Gf.Quatf(1.0, 0.0, 0.0, 0.0))
+                mass.CreateCenterOfMassAttr().Set(Gf.Vec3f(0.0, 0.0, 0.0))
 
     def load_managers(self):
         """Runs after the simulation has started and before the terms are built: the terms read this state."""

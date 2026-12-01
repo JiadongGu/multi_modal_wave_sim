@@ -1,0 +1,63 @@
+[
+ {
+  "name": "spawn kick fix: tanker level spawn",
+  "kind": "diag",
+  "task": "Usv-Float-Tanker-v0",
+  "script": "usv_lab/scripts/diag_spawn.py",
+  "args": [
+   "--variant",
+   "level"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "spawn kick fix: ego only",
+  "kind": "diag",
+  "task": "Usv-Float-v0",
+  "script": "usv_lab/scripts/diag_spawn.py",
+  "args": [
+   "--variant",
+   "ego_only"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "tanker checks, waves (autopilot) after spawn fix",
+  "kind": "check",
+  "task": "Usv-Float-Tanker-v0",
+  "script": "usv_lab/scripts/check_tanker.py",
+  "args": [
+   "--sea",
+   "waves"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "tanker checks, flat after spawn fix",
+  "kind": "check",
+  "task": "Usv-Float-Tanker-v0",
+  "script": "usv_lab/scripts/check_tanker.py",
+  "args": [
+   "--sea",
+   "flat",
+   "--out",
+   "~/runs_media/tanker_flat_kickfix"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "smoke Usv-Float-v0 after spawn fix",
+  "kind": "smoke",
+  "task": "Usv-Float-v0",
+  "script": "usv_lab/scripts/smoke.py",
+  "args": [
+   "--task",
+   "Usv-Float-v0",
+   "--steps",
+   "120",
+   "--num_envs",
+   "16"
+  ],
+  "timeout_s": 600
+ }
+]
