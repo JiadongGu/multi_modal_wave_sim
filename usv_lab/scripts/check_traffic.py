@@ -92,8 +92,14 @@ with launch_simulation(cfg, args):
             voyage = p[:, :2] - u.scene.env_origins[:, :2] + u.sea_offset[:, :2]
             dxy = max(dxy, (voyage - pos3[:, k, :2]).norm(dim=-1)[on].max().item())
             dz = max(dz, (p[:, 2] - u.scene.env_origins[:, 2] - com_z - pos3[:, k, 2]).abs()[on].max().item())
-            dot = (p[:, 3:7] * quat[:, k]).sum(-1).abs().clamp(max=1.0)
-            dq = max(dq, (2 * torch.acos(dot))[on].max().item())
+            # rotation between the two (x, y, z, w) quaternions, in float64: acos(dot) in float32 cannot resolve
+            # angles below ~0.04 deg (bug_log 2026-12-01), so take 2 atan2(|vector part|, |w|) of q_drawn * conj(q_table)
+            a, b = p[:, 3:7].double(), quat[:, k].double()
+            av, aw, bv, bw = a[:, :3], a[:, 3], -b[:, :3], b[:, 3]
+            rel_v = aw[:, None] * bv + bw[:, None] * av + torch.cross(av, bv, dim=-1)
+            rel_w = aw * bw - (av * bv).sum(-1)
+            ang = 2 * torch.atan2(rel_v.norm(dim=-1), rel_w.abs())
+            dq = max(dq, ang[on].max().item())
         return dxy, dz, dq
 
     if args.sea == "waves":
