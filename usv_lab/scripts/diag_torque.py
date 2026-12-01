@@ -72,4 +72,26 @@ with launch_simulation(cfg, args):
         probe("steady")
         env.reset()
         probe("after reset")
+        # the tanker's real first wrench in waves (diag_spawn D_rest, world 0, t=0), on a level tanker at rest
+        t = u.tanker
+        w0 = T(t.data.root_com_ang_vel_w).clone()
+        geo = u.tanker_geo
+        cases = {"vertical only": ((0.0, 0.0, 12746.9e3), (0.0, 0.0, 0.0)),
+                 "pitch torque": ((0.0, 0.0, 12746.9e3), (0.0, -16097.6e3, 0.0)),
+                 "yaw torque": ((0.0, 0.0, 12746.9e3), (0.0, 0.0, -5571.9e3)),
+                 "full first wrench": ((-143.3e3, -97.4e3, 12746.9e3), (286.6e3, -16097.6e3, -5571.9e3))}
+        inertia = torch.tensor(geo.inertia(), device=dev)
+        for label, (f, tq) in cases.items():
+            env.reset()
+            w0 = T(t.data.root_com_ang_vel_w).clone()
+            force = torch.tensor(f, device=dev).expand(n, 1, 3).clone()
+            torque = torch.tensor(tq, device=dev).expand(n, 1, 3).clone()
+            t.permanent_wrench_composer.set_forces_and_torques_index(forces=force, torques=torque, is_global=True)
+            u.scene.write_data_to_sim()
+            u.sim.step(render=False)
+            u.scene.update(u.physics_dt)
+            dw = (T(t.data.root_com_ang_vel_w) - w0)[0]
+            exp = torch.tensor(tq, device=dev) / inertia * u.physics_dt
+            print(f"TORQUE replay {label:18s}: d(omega) {[f'{v:+.2e}' for v in dw.tolist()]} rad/s, "
+                  f"expected {[f'{v:+.2e}' for v in exp.tolist()]}", flush=True)
     env.close()
