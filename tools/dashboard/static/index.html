@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>USV Benchmarks</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<nav class="rail" aria-label="Sections">
+  <div class="logo" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 15c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 3 2"/><path d="M7 11l3-6h4l3 6"/></svg>
+  </div>
+  <button class="active" data-view="overview" title="Overview" aria-label="Overview">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg>
+  </button>
+  <button data-view="launch" title="Launch" aria-label="Launch wizard">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4l12 8-12 8V4z"/></svg>
+  </button>
+  <button data-view="machine" title="Machine" aria-label="Machine health">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+  </button>
+</nav>
+
+<div class="app">
+  <header class="topbar">
+    <h1>Benchmarks</h1>
+    <div class="filter"><select id="f-task" aria-label="Task"><option value="">All tasks</option></select></div>
+    <div class="filter"><select id="f-kind" aria-label="Kind">
+      <option value="">All kinds</option><option value="check">Checks</option><option value="bench">Benchmarks</option>
+      <option value="train">Training</option><option value="eval">Evaluation</option><option value="diag">Diagnosis</option><option value="smoke">Smoke</option>
+    </select></div>
+    <div class="filter"><select id="f-status" aria-label="Status">
+      <option value="">All results</option><option value="passed">Passed</option><option value="failed">Failed</option>
+      <option value="crashed">Crashed</option><option value="running">Running</option><option value="queued">Queued</option>
+    </select></div>
+    <div class="spacer"></div>
+    <div class="machine"><span class="dot" id="m-dot"></span><span id="m-name">lab machine</span><small id="m-seen"></small></div>
+  </header>
+
+  <main class="view" id="view-overview">
+    <aside class="side">
+      <section class="hero">
+        <div><div class="label">Running now</div><div class="big" id="k-running">0</div></div>
+        <svg id="gauge" width="150" height="86" viewBox="0 0 150 86" aria-label="Pass rate gauge"></svg>
+      </section>
+      <section class="pair">
+        <div><div class="bar"><i id="k-pass-bar" style="background:var(--good)"></i></div>
+          <div><div class="label">Pass rate</div><div class="val" id="k-pass" style="color:var(--good)">-</div></div></div>
+        <div><div class="bar"><i id="k-checks-bar" style="background:#8cbcec"></i></div>
+          <div><div class="label">Checks</div><div class="val" id="k-checks">-</div></div></div>
+      </section>
+      <section><h3>By kind</h3><div class="rows" id="r-kind"></div></section>
+      <section><h3>By result</h3><div class="rows" id="r-status"></div></section>
+      <section><h3>Queue</h3><div class="rows" id="r-queue"></div></section>
+      <section><h3>Machine</h3><div class="rows" id="r-machine"></div></section>
+    </aside>
+    <section class="content">
+      <div class="chart-card">
+        <div class="chart">
+          <div class="tabs" id="tabs"><button class="active" data-range="1">Today</button><button data-range="7">7-day</button><button data-range="30">30-day</button></div>
+          <div class="title">Throughput by benchmark setup (env-steps per second; each step holds until the next run)</div>
+          <svg id="chart" viewBox="0 0 900 210" preserveAspectRatio="none" role="img" aria-label="Throughput over time"></svg>
+          <div class="legend" id="legend"></div>
+        </div>
+        <div class="totals">
+          <div><div class="label">Runs</div><div class="val" id="t-runs">0</div></div>
+          <div><div class="label">Best throughput</div><div class="val" id="t-best">-</div></div>
+          <div><div class="label">Last run</div><div class="val" id="t-last">-</div></div>
+        </div>
+      </div>
+      <div class="table">
+        <div class="thead"><div></div><div class="r">Headline</div><div>Run</div><div class="r">Duration</div><div class="r">Checks</div><div>Commit</div><div>Result</div></div>
+        <div id="rows"></div>
+      </div>
+    </section>
+  </main>
+
+  <main class="view" id="view-launch" hidden><div class="wizard" id="wizard"></div></main>
+  <main class="view" id="view-machine" hidden><div class="wizard" id="machine"></div></main>
+</div>
+
+<div class="hovercard" id="hover" hidden></div>
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <header><div style="flex:1"><h2 id="d-title">Run</h2><div class="sub" id="d-sub" style="color:var(--muted);font-size:13px"></div></div>
+    <button id="d-close" aria-label="Close">&times;</button></header>
+  <div class="body" id="d-body"></div>
+</aside>
+<script src="/static/app.js"></script>
+</body>
+</html>
