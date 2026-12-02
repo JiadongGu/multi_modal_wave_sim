@@ -124,6 +124,16 @@ Each task ships:
 
 These are the reference results, not tuned policies.
 
+#### T2 status (2 Dec): built; baselines in, first training running
+
+`Usv-Transit-v0`: goal 60-100 m ahead, 2-6 obstacles on the route, 2-4 scripted boats on planned encounters (they
+never give way). Success = goal reached without touching anything, before 75 s.
+
+| Policy | SS3 | SS5 | Collisions | Closest to traffic | Path efficiency |
+|---|---|---|---|---|---|
+| zero / random | 0 % | | 36-41 % | | |
+| **TransitPilot (usv_core; reference)** | **69 %** | **69 %** | 30 % | 4.5 m | 0.69 |
+
 #### T1 status (1 Dec): built, reference result = a plain controller
 
 `Usv-Refuel-v0` (policy commands directly) and `Usv-Refuel-Residual-v0` (policy corrects the controller). Slot 25 m
@@ -137,11 +147,12 @@ touching or losing the tanker. 64 boats, seed 11, `eval_task.py`.
 | PPO, direct, 1,200 it (first try) | 45 % | 39 % | 19 % | 8 % | 45-77 % |
 | PPO residual on SlotKeeper, v4, 1,200 it | 69 % (1.26 m) | 58 % | 41 % | 16 % | 0 % |
 | **PPO direct, v2, 1,200 it (gamma 0.998)** | **94 %** (0.93 m) | **81 %** | 45 % | 22 % | 0 % |
+| PPO residual v5, 2,400 it (stronger correction penalty) | 66 % | 59 % | 38 % | 14 % | 0 % |
 
 Lessons (bug_log 2026-12-01): a 0.99 discount at 30 Hz is a ~3 s horizon, too short to learn the 10-20 s approach
 (0.998 fixed it); a residual must start at zero and be capped; touching must cost more than losing the tanker.
-Direct PPO with the fixes beats the controller at SS3 and ties at SS4, loses at SS5-6. Open: residual v5 overnight
-(stronger correction penalty, gentler curriculum, 2,400 it).
+Direct PPO with the fixes beats the controller at SS3 and ties at SS4, loses at SS5-6. The residual (v4, v5) stays
+below the controller at every sea state: parked.
 
 ### P4. Scale and sensors (2 days, needs the lab or cloud)
 - Benchmark the three tasks in each observation tier (privileged, onboard, camera/lidar) with the existing sweep tooling.
