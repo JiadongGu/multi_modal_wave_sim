@@ -65,6 +65,7 @@ AIM = torch.tensor([4.0, 11.0, 0.0])                         # between the boat 
 
 with launch_simulation(cfg, args):
     import imageio
+    import numpy as np
     from PIL import Image, ImageDraw
 
     from isaaclab_rl.skrl import SkrlVecEnvWrapper
@@ -122,7 +123,7 @@ with launch_simulation(cfg, args):
             ok = "IN SLOT" if (d[i] < cfg.alongside.tolerance and e[i].abs() < cfg.alongside.heading_tolerance) else ""
             draw.text((12, 10), f"t = {k * u.step_dt:5.1f} s   distance to slot {d[i]:5.2f} m   heading error "
                                 f"{math.degrees(float(e[i])):+5.1f} deg   sea state {args.sea_state}   {ok}", fill=(255, 255, 255))
-            writers[i].append_data(img.__array__())
+            writers[i].append_data(np.asarray(img))
     for w in writers:
         w.close()
     best = int(held.argmax())
