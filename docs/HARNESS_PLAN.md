@@ -124,6 +124,24 @@ Each task ships:
 
 These are the reference results, not tuned policies.
 
+#### T1 status (1 Dec): built, reference result = a plain controller
+
+`Usv-Refuel-v0` (policy commands directly) and `Usv-Refuel-Residual-v0` (policy corrects the controller). Slot 25 m
+off the tanker's starboard side; success = within 2 m and 10 deg for >= 90 % of the last 60 s of 90 s, without
+touching or losing the tanker. 64 boats, seed 11, `eval_task.py`.
+
+| Policy | SS3 | SS4 | SS5 | SS6 | Ended early |
+|---|---|---|---|---|---|
+| zero / random | 0 % | | | | 100 % |
+| **SlotKeeper (usv_core; reference)** | **89 %** (0.57 m RMS) | **80 %** | **67 %** | **25 %** | 0 % |
+| PPO, direct, 1,200 it (first try) | 45 % | 39 % | 19 % | 8 % | 45-77 % |
+| PPO residual on SlotKeeper, v4, 1,200 it | 69 % (1.26 m) | 58 % | 41 % | 16 % | 0 % |
+
+Lessons (bug_log 2026-12-01): a 0.99 discount at 30 Hz is a ~3 s horizon, too short to learn the 10-20 s approach
+(0.998 fixed it); a residual must start at zero and be capped; touching must cost more than losing the tanker.
+Open: residual v5 overnight (stronger correction penalty, gentler curriculum, 2,400 it); direct PPO retrained with
+the same fixes.
+
 ### P4. Scale and sensors (2 days, needs the lab or cloud)
 - Benchmark the three tasks in each observation tier (privileged, onboard, camera/lidar) with the existing sweep tooling.
 - New charts: cost per extra vessel or object, and memory ceilings per task.
