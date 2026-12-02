@@ -42,6 +42,9 @@ ours.add_argument("--aim", type=float, nargs=3, default=[8.0, 8.0, 0.0])
 ours.add_argument("--free", action="store_true", help="start with the free camera (C toggles)")
 ours.add_argument("--picture_only", action="store_true", help="hide Isaac's side panels (shown by default)")
 ours.add_argument("--no_marker", action="store_true", help="do not draw the task's target")
+ours.add_argument("--treadmill", action="store_true",
+                  help="keep the treadmill (off in the viewer: it shifts each world back ~10 m every few seconds, which a "
+                       "free camera shows as everything jumping)")
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
 add_launcher_args(parser)
@@ -62,6 +65,11 @@ sys.argv = launcher_argv
 cfg.scene.num_envs = args.num_envs
 cfg.draw_water_envs = args.num_envs
 cfg.random_episode_start = False
+if not args.treadmill:
+    # The treadmill keeps training's numbers small; 4 worlds over one episode (< ~150 m) do not need it. Worlds 1 km
+    # apart so a boat never sails into a neighbour's tile; the drawn water follows its boat either way.
+    cfg.recenter_radius = 400.0
+    cfg.scene.env_spacing = 1000.0
 if getattr(cfg, "curriculum", None) is not None:
     cfg.curriculum = None
 if args.sea_state is not None:
