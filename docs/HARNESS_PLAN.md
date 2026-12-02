@@ -136,11 +136,12 @@ touching or losing the tanker. 64 boats, seed 11, `eval_task.py`.
 | **SlotKeeper (usv_core; reference)** | **89 %** (0.57 m RMS) | **80 %** | **67 %** | **25 %** | 0 % |
 | PPO, direct, 1,200 it (first try) | 45 % | 39 % | 19 % | 8 % | 45-77 % |
 | PPO residual on SlotKeeper, v4, 1,200 it | 69 % (1.26 m) | 58 % | 41 % | 16 % | 0 % |
+| **PPO direct, v2, 1,200 it (gamma 0.998)** | **94 %** (0.93 m) | **81 %** | 45 % | 22 % | 0 % |
 
 Lessons (bug_log 2026-12-01): a 0.99 discount at 30 Hz is a ~3 s horizon, too short to learn the 10-20 s approach
 (0.998 fixed it); a residual must start at zero and be capped; touching must cost more than losing the tanker.
-Open: residual v5 overnight (stronger correction penalty, gentler curriculum, 2,400 it); direct PPO retrained with
-the same fixes.
+Direct PPO with the fixes beats the controller at SS3 and ties at SS4, loses at SS5-6. Open: residual v5 overnight
+(stronger correction penalty, gentler curriculum, 2,400 it).
 
 ### P4. Scale and sensors (2 days, needs the lab or cloud)
 - Benchmark the three tasks in each observation tier (privileged, onboard, camera/lidar) with the existing sweep tooling.
