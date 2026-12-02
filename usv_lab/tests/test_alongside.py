@@ -127,7 +127,7 @@ def test_sea_state_curriculum_promotes_holders_and_demotes_failures():
     env.sea_level[:] = torch.tensor([3, 5, 5, 4])
     mean = al.sea_state_levels(env, torch.arange(4))
     assert env.sea_level.tolist() == [4, 4, 4, 4]                                             # up, down, down, stay
-    assert math.isclose(mean, 4.0)
+    assert isinstance(mean, torch.Tensor) and math.isclose(mean.item(), 4.0)   # a tensor: skrl drops floats
     env.sea_level[:] = 6
     env.slot_time[:] = 80.0
     env.termination_manager.time_outs[:] = True

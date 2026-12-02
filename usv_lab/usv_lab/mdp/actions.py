@@ -28,6 +28,11 @@ class UsvThrustAction(ActionTerm):
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
         self._raw = torch.zeros(env.num_envs, 2, device=env.device)
+        env.slot_keeper = env.base_command = None
+        if cfg.residual_scale is not None:                 # refuel: the policy corrects a SlotKeeper baseline
+            from usv_core import SlotKeeper
+            env.slot_keeper = SlotKeeper(env.num_envs, env.geo, env.cfg.damping, env.cfg.thruster, device=env.device)
+            env.base_command = torch.zeros(env.num_envs, 2, device=env.device)
 
     @property
     def action_dim(self) -> int:
@@ -44,7 +49,13 @@ class UsvThrustAction(ActionTerm):
     def process_actions(self, actions: torch.Tensor):
         env = self._env
         self._raw[:] = actions
-        env.requested = actions.clamp(-1.0, 1.0)
+        if env.slot_keeper is None:
+            env.requested = actions.clamp(-1.0, 1.0)
+        else:
+            from .alongside import slot
+            s, tk, sl = env.boat_state(), env.tanker_state(), slot(env)
+            env.base_command = env.slot_keeper(s, sl[:, :2], sl[:, 2], tk.lin_vel_body[:, 0], env.step_dt)
+            env.requested = (env.base_command + self.cfg.residual_scale * actions).clamp(-1.0, 1.0)
         with env.timer("lidar"):
             env.update_lidar()
         with env.timer("treadmill"):
@@ -81,3 +92,6 @@ class UsvThrustAction(ActionTerm):
 class UsvThrustActionCfg(ActionTermCfg):
     class_type: type = UsvThrustAction
     asset_name: str = "boat"
+    # None: the policy's action is the command. A number: command = SlotKeeper baseline + residual_scale x action
+    # (Usv-Refuel-Residual-v0); the policy then learns a correction, and action 0 is the plain controller.
+    residual_scale: float | None = None

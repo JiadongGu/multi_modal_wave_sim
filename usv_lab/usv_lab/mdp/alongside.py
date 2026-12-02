@@ -66,6 +66,12 @@ def alongside_error(env: "UsvManagerEnv") -> torch.Tensor:
                       rot(rel_v) / 3.0, env.tanker_gap()[:, None] / 25.0], -1)
 
 
+def base_command(env: "UsvManagerEnv") -> torch.Tensor:
+    """[N, 2] the baseline controller's (surge, turn) this step, under a residual action (zeros otherwise)."""
+    b = getattr(env, "base_command", None)
+    return b if b is not None else torch.zeros(env.num_envs, 2, device=env.device)
+
+
 # ---------------------------------------------------------------- rewards
 
 def slot_progress(env: "UsvManagerEnv") -> torch.Tensor:
@@ -105,6 +111,11 @@ def slot_hold(env: "UsvManagerEnv") -> torch.Tensor:
     return ok.float()
 
 
+def residual_size(env: "UsvManagerEnv") -> torch.Tensor:
+    """Squared size of the policy's correction to the baseline (residual action): keeps it a correction."""
+    return env.action_manager.action.pow(2).sum(-1)
+
+
 def ended_badly(env: "UsvManagerEnv") -> torch.Tensor:
     """1 on the step an episode ends other than by its time limit (touched or lost the tanker, capsized)."""
     return env.termination_manager.terminated.float()
@@ -137,22 +148,25 @@ def reset_alongside(env: "UsvManagerEnv", env_ids, start_speed: tuple[float, flo
         if not hasattr(env, name):
             setattr(env, name, torch.zeros(env.num_envs, device=env.device))
     env.slot_time[env_ids] = 0.0
+    if getattr(env, "slot_keeper", None) is not None:
+        env.slot_keeper.reset(env_ids)
     d, _, _ = slot_errors(env)
     env.slot_prev_dist[env_ids] = d[env_ids]
 
 
 def sea_state_levels(env: "UsvManagerEnv", env_ids, levels: tuple[int, ...] = (3, 4, 5, 6), promote: float = 0.6,
-                     demote: float = 0.2) -> float:
+                     demote: float = 0.2) -> torch.Tensor:
     """Per-world sea-state curriculum, decided as each episode ends (before the next sea is drawn).
 
     A world moves up one level when its episode ran to the time limit with the ego in the slot for at least
     `promote` of it; down one when the episode ended early (touched, lost, capsized) or it held the slot less than
-    `demote` of the time. Every world starts at the first level. Returns the mean level (logged)."""
+    `demote` of the time. Every world starts at the first level. Returns the mean level as a tensor (skrl logs only
+    tensors from extras["log"]: a float was silently dropped, bug_log 2026-12-01)."""
     from usv_core import sea_state
     if not hasattr(env, "sea_level"):
         env.sea_level = torch.full((env.num_envs,), levels[0], dtype=torch.long, device=env.device)
         env.sea_level_cfgs = {lv: sea_state(lv) for lv in levels}
-        return float(levels[0])
+        return torch.tensor(float(levels[0]), device=env.device)
     env_ids = torch.as_tensor(env.boat._ALL_INDICES if env_ids is None or isinstance(env_ids, slice) else env_ids,
                               device=env.device, dtype=torch.long)
     ran = env.episode_length_buf[env_ids].float() * env.step_dt
@@ -164,4 +178,4 @@ def sea_state_levels(env: "UsvManagerEnv", env_ids, levels: tuple[int, ...] = (3
     lo, hi = levels[0], levels[-1]
     lv = env.sea_level[env_ids] + up.long() - down.long()
     env.sea_level[env_ids] = lv.clamp(lo, hi)
-    return float(env.sea_level.float().mean())
+    return env.sea_level.float().mean()

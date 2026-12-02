@@ -106,3 +106,34 @@ class RefuelEnvCfg(FloatTankerEnvCfg):
         self.lidar = None                                         # privileged state; sensors off for training
         self.scene.top_cam = None
         self.scene.imu = None
+
+
+# ---------------------------------------------------------------- residual: the policy corrects the SlotKeeper baseline
+
+@configclass
+class ResidualActionsCfg:
+    thrust = mdp.UsvThrustActionCfg(residual_scale=0.5)     # command = SlotKeeper + 0.5 x action, clipped to [-1, 1]
+
+
+@configclass
+class ResidualObservationsCfg(ObservationsCfg):
+    @configclass
+    class PolicyCfg(ObservationsCfg.PolicyCfg):
+        baseline = ObsTerm(func=mdp.base_command)           # 2: what the controller asked for this step
+
+    policy: PolicyCfg = PolicyCfg()
+
+
+@configclass
+class ResidualRewardsCfg(RewardsCfg):
+    correction = RewTerm(func=mdp.residual_size, weight=-0.02)    # stay a correction unless it pays
+
+
+@configclass
+class RefuelResidualEnvCfg(RefuelEnvCfg):
+    """Usv-Refuel-Residual-v0: as Usv-Refuel-v0, but the action is a correction to usv_core.SlotKeeper (the plain
+    controller baseline). Action 0 reproduces the baseline exactly, so learning starts from it and the evaluation
+    answers whether RL improves on a tuned controller."""
+    actions: ResidualActionsCfg = ResidualActionsCfg()
+    observations: ResidualObservationsCfg = ResidualObservationsCfg()
+    rewards: ResidualRewardsCfg = ResidualRewardsCfg()

@@ -8,7 +8,8 @@ Success per boat:
   Usv-StationKeep-v0    within 2 m of the station for >= 90 % of the last 10 s
   Usv-Waypoints-v0      all 4 waypoints reached in order before the time-out (metric: waypoints reached)
   Usv-PathFollow-v0     the same, plus the mean distance from the straight line between waypoints
-  Usv-Refuel-v0         within 2 m of the slot and 10 deg of the tanker's heading for >= 90 % of the last 60 s,
+  Usv-Refuel-v0         (and Usv-Refuel-Residual-v0, where --policy zero is the SlotKeeper baseline itself)
+                        within 2 m of the slot and 10 deg of the tanker's heading for >= 90 % of the last 60 s,
                         and the episode not ended early (touched or lost the tanker, capsized); also RMS slot error
 --policy autopilot (Usv-Refuel-v0 only): a plain controller baseline, usv_core.SlotKeeper: speed = tanker speed + PI
   on the along error, heading = tanker heading + line of sight to the slot's track (20 m lookahead, small integral).
@@ -49,7 +50,8 @@ import usv_lab.tasks  # noqa: E402,F401
 from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
 
 EXPERIMENT = {"Usv-HoldCourse-v0": "usv_hold_course", "Usv-StationKeep-v0": "usv_station_keep",
-              "Usv-Waypoints-v0": "usv_waypoints", "Usv-PathFollow-v0": "usv_path_follow", "Usv-Refuel-v0": "usv_refuel"}
+              "Usv-Waypoints-v0": "usv_waypoints", "Usv-PathFollow-v0": "usv_path_follow", "Usv-Refuel-v0": "usv_refuel",
+              "Usv-Refuel-Residual-v0": "usv_refuel_residual"}
 launcher_argv, sys.argv = sys.argv, sys.argv[:1]
 cfg, agent_cfg = resolve_task_config(args.task, "skrl_cfg_entry_point")
 sys.argv = launcher_argv
@@ -97,10 +99,10 @@ with launch_simulation(cfg, args):
     else:
         env.reset()
         gen = torch.Generator(device=dev).manual_seed(args.seed)
-    refuel = args.task == "Usv-Refuel-v0"
+    refuel = args.task.startswith("Usv-Refuel")
     if args.policy == "autopilot":
-        if not refuel:
-            sys.exit("--policy autopilot is for Usv-Refuel-v0")
+        if args.task != "Usv-Refuel-v0":
+            sys.exit("--policy autopilot is for Usv-Refuel-v0 (on Usv-Refuel-Residual-v0, --policy zero is the baseline)")
         from usv_core import SlotKeeper
         keeper = SlotKeeper(n, u.geo, cfg.damping, cfg.thruster, device=dev)
     steps = int(cfg.episode_length_s / u.step_dt) - 2
