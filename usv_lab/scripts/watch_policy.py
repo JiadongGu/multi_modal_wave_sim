@@ -35,7 +35,7 @@ ours.add_argument("--reload_s", type=float, default=60.0)
 ours.add_argument("--eye", type=float, nargs=3, default=[-26.0, -16.0, 11.0], help="camera, boat heading frame [m]")
 ours.add_argument("--aim", type=float, nargs=3, default=[8.0, 8.0, 0.0])
 ours.add_argument("--free", action="store_true", help="start with the free camera (C toggles)")
-ours.add_argument("--panels", action="store_true", help="keep Isaac's side panels (hidden by default: picture only)")
+ours.add_argument("--picture_only", action="store_true", help="hide Isaac's side panels (shown by default)")
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
 add_launcher_args(parser)
@@ -110,7 +110,7 @@ with launch_simulation(cfg, args):
             view["reset"] = True
         return True
 
-    if not args.panels:                                    # a tiled window: just the picture
+    if args.picture_only:                                  # just the picture
         try:
             import omni.ui as ui
             for name in ("Stage", "Layer", "Property", "Content", "Console", "Render Settings", "IsaacLab"):
