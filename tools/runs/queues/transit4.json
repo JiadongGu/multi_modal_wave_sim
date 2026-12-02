@@ -1,6 +1,6 @@
 [
  {
-  "name": "smoke Usv-Transit-v0 (clear traffic, new rewards)",
+  "name": "smoke Usv-Transit-v0 (obstacles off traffic courses)",
   "kind": "smoke",
   "task": "Usv-Transit-v0",
   "script": "usv_lab/scripts/smoke.py",
@@ -15,7 +15,7 @@
   "timeout_s": 600
  },
  {
-  "name": "eval Usv-Transit-v0 zero sea state 3 (clear traffic)",
+  "name": "eval Usv-Transit-v0 zero sea state 3 (fixed layout)",
   "kind": "eval",
   "task": "Usv-Transit-v0",
   "script": "usv_lab/scripts/eval_task.py",
@@ -30,7 +30,7 @@
   "timeout_s": 900
  },
  {
-  "name": "eval Usv-Transit-v0 autopilot sea state 3 (clear traffic)",
+  "name": "eval Usv-Transit-v0 autopilot sea state 3 (fixed layout)",
   "kind": "eval",
   "task": "Usv-Transit-v0",
   "script": "usv_lab/scripts/eval_task.py",
@@ -45,7 +45,7 @@
   "timeout_s": 900
  },
  {
-  "name": "eval Usv-Transit-v0 autopilot sea state 5 (clear traffic)",
+  "name": "eval Usv-Transit-v0 autopilot sea state 5 (fixed layout)",
   "kind": "eval",
   "task": "Usv-Transit-v0",
   "script": "usv_lab/scripts/eval_task.py",
@@ -60,7 +60,41 @@
   "timeout_s": 900
  },
  {
-  "name": "train Usv-Transit-v0 v4 4096 worlds (clear traffic, time cost, near miss 3 m, noise floor; 1200 it)",
+  "name": "eval Usv-Transit-v0 trained sea state 3 (v3 on fixed layout)",
+  "kind": "eval",
+  "task": "Usv-Transit-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Transit-v0",
+   "--policy",
+   "trained",
+   "--sea_state",
+   "3",
+   "--run",
+   "~/IsaacLab/logs/skrl/usv_transit/2026-12-02_09-54-23_ppo_torch"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Transit-v0 trained sea state 5 (v3 on fixed layout)",
+  "kind": "eval",
+  "task": "Usv-Transit-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Transit-v0",
+   "--policy",
+   "trained",
+   "--sea_state",
+   "5",
+   "--run",
+   "~/IsaacLab/logs/skrl/usv_transit/2026-12-02_09-54-23_ppo_torch"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "train Usv-Transit-v0 v4 4096 worlds (fixed layout, time cost, near miss 3 m, noise floor; 1200 it)",
   "kind": "train",
   "task": "Usv-Transit-v0",
   "script": "isaaclab:train",

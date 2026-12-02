@@ -53,7 +53,11 @@ class TrafficCfg:
     speed: tuple[float, float] = (3.0, 5.0)       # [m/s]; above ego_speed so overtaking boats catch up
     ego_speed: float = 1.5                        # the ego speed the encounters are planned for [m/s]
     ride: bool = True
-    tries: int = 6                                # re-draws of a boat whose course crosses an obstacle or another boat
+    tries: int = 6                                # re-draws of a boat whose course crosses another boat (or obstacle)
+    # Re-draw boats whose course crosses an obstacle. Off: encounters aim at the route and obstacles sit on it, so 79 %
+    # of first draws cross one and re-drawing kept mostly wide passes (bug_log 2026-12-02); T2 moves the obstacles
+    # out of the traffic's way instead (mdp.place_obstacles_on_route).
+    avoid_obstacles: bool = False
     # Traffic curriculum (mdp.traffic_levels): per level (boats lo, boats hi, passing distance lo, hi [m]); a world's
     # level picks its row. Empty: every world gets `count` and `cpa` above.
     levels: tuple[tuple[float, float, float, float], ...] = ()

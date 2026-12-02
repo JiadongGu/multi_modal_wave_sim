@@ -275,7 +275,7 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         # re-draw such boats up to c.tries times, then leave the slot empty (bug_log 2026-12-02).
         from usv_core import course_conflicts
         obstacles = None
-        if getattr(self, "objects", None) is not None:
+        if c.avoid_obstacles and getattr(self, "objects", None) is not None:
             o = self.objects
             extent = torch.where(o.radius > 0, o.radius, o.b.norm(dim=-1))
             obstacles = (o.a[env_ids], extent[env_ids], o.active[env_ids])

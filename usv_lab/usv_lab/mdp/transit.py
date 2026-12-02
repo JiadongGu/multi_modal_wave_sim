@@ -77,7 +77,8 @@ def sample_goal(env: "UsvManagerEnv", env_ids) -> None:
 def place_obstacles_on_route(env: "UsvManagerEnv", env_ids) -> None:
     """After sample_goal: the first n obstacle slots (n from cfg.obstacles.count) along the start-goal line, at a
     random fraction of the way, up to cfg.transit.route_band m to either side, and at least cfg.transit.route_gap m
-    clear of the start and the goal. Random yaw."""
+    clear of the start and the goal, and off every traffic boat's course (re-drawn up to cfg.transit.obstacle_tries
+    times, else left out). Random yaw."""
     from usv_core.world import BOX, CIRCLE
     env_ids = _ids(env, env_ids)
     n, dev = env_ids.numel(), env.device
@@ -88,14 +89,34 @@ def place_obstacles_on_route(env: "UsvManagerEnv", env_ids) -> None:
     along_dir = line / length[:, None]
     side_dir = torch.stack([-along_dir[:, 1], along_dir[:, 0]], -1)
     used = torch.randint(c.count[0], c.count[1] + 1, (n,), device=dev)
+    tr = getattr(env, "traffic", None)
     for k, slot in enumerate(env.obstacle_slots):
         lo = (t.route_gap / length).clamp(max=0.5)
-        frac = lo + (1 - 2 * lo) * torch.rand(n, device=dev)
-        side = _u((-t.route_band, t.route_band), n, dev)
-        o.a[env_ids, k] = start + frac[:, None] * line + side[:, None] * side_dir
+        extent = slot.radius if slot.kind == "pillar" else math.hypot(*slot.half)
+        todo = k < used
+        for _ in range(t.obstacle_tries if tr is not None else 1):
+            rows = todo.nonzero(as_tuple=False).squeeze(-1)
+            if rows.numel() == 0:
+                break
+            m = rows.numel()
+            frac = lo[rows] + (1 - 2 * lo[rows]) * torch.rand(m, device=dev)
+            side = _u((-t.route_band, t.route_band), m, dev)
+            cand = start[rows] + frac[:, None] * line[rows] + side[:, None] * side_dir[rows]
+            o.a[env_ids[rows], k] = cand
+            bad = torch.zeros(m, dtype=torch.bool, device=dev)
+            if tr is not None:                   # traffic never steers: keep obstacles off every boat's course
+                from usv_core import course_conflicts
+                vel = tr.velocity()[env_ids[rows]]
+                for j in range(tr.max_vessels):
+                    hits = course_conflicts(tr.pos[env_ids[rows], j], vel[:, j], env.cfg.episode_length_s,
+                                            float(tr.half_length[0, j]), obstacles=(
+                                                cand[:, None], torch.full((m, 1), extent, device=dev),
+                                                torch.ones(m, 1, dtype=torch.bool, device=dev)))
+                    bad |= hits & tr.active[env_ids[rows], j]
+            todo[rows[~bad]] = False
         o.yaw[env_ids, k] = _u((-math.pi, math.pi), n, dev)
         o.top[env_ids, k] = slot.top
-        o.active[env_ids, k] = k < used
+        o.active[env_ids, k] = (k < used) & ~todo          # still on a traffic course after the tries: left out
         if slot.kind == "pillar":
             o.kind[env_ids, k] = CIRCLE
             o.radius[env_ids, k] = slot.radius

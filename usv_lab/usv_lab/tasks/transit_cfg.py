@@ -39,6 +39,7 @@ class TransitCfg:
     route_band: float = 12.0                         # obstacles up to this far either side of the start-goal line [m]
     route_gap: float = 15.0                          # ... and at least this far from the start and the goal [m]
     near_miss: float = 3.0                           # closer than this to anything costs (reward near_miss) [m]
+    obstacle_tries: int = 8                          # re-draws of an obstacle that sits on a traffic course
                                                      # (5 m taught timidity: obstacles sit up to 12 m off the route)
 
 
@@ -80,7 +81,6 @@ class EventsCfg:
     reset_boats = EventTerm(func=mdp.reset_boats, mode="reset")                   # also sets the traffic encounters
     goal = EventTerm(func=mdp.sample_goal, mode="reset")
     obstacles = EventTerm(func=mdp.place_obstacles_on_route, mode="reset")
-    traffic = EventTerm(func=mdp.replace_traffic, mode="reset")                  # again, clear of this episode's obstacles
 
 
 @configclass
