@@ -35,6 +35,7 @@ ours.add_argument("--reload_s", type=float, default=60.0)
 ours.add_argument("--eye", type=float, nargs=3, default=[-26.0, -16.0, 11.0], help="camera, boat heading frame [m]")
 ours.add_argument("--aim", type=float, nargs=3, default=[8.0, 8.0, 0.0])
 ours.add_argument("--free", action="store_true", help="start with the free camera (C toggles)")
+ours.add_argument("--panels", action="store_true", help="keep Isaac's side panels (hidden by default: picture only)")
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
 add_launcher_args(parser)
@@ -109,6 +110,13 @@ with launch_simulation(cfg, args):
             view["reset"] = True
         return True
 
+    if not args.panels:                                    # a tiled window: just the picture
+        try:
+            import omni.ui as ui
+            for name in ("Stage", "Layer", "Property", "Content", "Console", "Render Settings", "IsaacLab"):
+                ui.Workspace.show_window(name, False)
+        except Exception as err:                           # panels are cosmetics: never stop the viewer for them
+            print(f"WATCH could not hide the panels: {err}", flush=True)
     keyboard_in = carb.input.acquire_input_interface()
     keyboard = omni.appwindow.get_default_app_window().get_keyboard()
     keyboard_sub = keyboard_in.subscribe_to_keyboard_events(keyboard, on_key)
