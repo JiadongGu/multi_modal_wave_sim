@@ -1,0 +1,138 @@
+"""Transit through obstacles and traffic (T2): reach a goal 60-100 m away without touching an obstacle or a boat.
+
+Settings read from env.cfg.transit (tasks/transit_cfg.py TransitCfg): distance, bearing, reach_radius,
+route_band, route_gap, near_miss.
+The goal lies roughly ahead of the boat's start heading, so the traffic encounters (planned on that heading by
+TrafficCfg) and the obstacles (placed along the start-goal line) are in the way.
+
+Imported by task settings files BEFORE Isaac starts: nothing here may import isaaclab.envs.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import TYPE_CHECKING
+
+import torch
+
+from usv_core import yaw_of
+
+from .observations import yaw
+
+if TYPE_CHECKING:
+    from usv_lab.tasks.usv_manager_env import UsvManagerEnv
+
+
+def _ids(env, env_ids) -> torch.Tensor:
+    if env_ids is None or isinstance(env_ids, slice):
+        env_ids = env.boat._ALL_INDICES
+    return torch.as_tensor(env_ids, device=env.device, dtype=torch.long)
+
+
+def _u(lo_hi, n, device):
+    return lo_hi[0] + (lo_hi[1] - lo_hi[0]) * torch.rand(n, device=device)
+
+
+def goal_distance(env: "UsvManagerEnv") -> torch.Tensor:
+    return (env.goal_xy - env.boat_state().pos[:, :2]).norm(dim=-1)
+
+
+def nearest_gap(env: "UsvManagerEnv") -> torch.Tensor:
+    """[N] smallest gap from the boat's footprint to any obstacle or traffic boat [m] (inf with neither)."""
+    gap = torch.full((env.num_envs,), float("inf"), device=env.device)
+    if getattr(env, "objects", None) is not None:
+        gap = torch.minimum(gap, env.obstacle_gap())
+    if getattr(env, "traffic", None) is not None:
+        gap = torch.minimum(gap, env.traffic_gap())
+    return gap
+
+
+# ---------------------------------------------------------------- reset
+
+def sample_goal(env: "UsvManagerEnv", env_ids) -> None:
+    """After reset_boats: a goal at cfg.transit.distance, within +- cfg.transit.bearing of the start heading."""
+    env_ids = _ids(env, env_ids)
+    c, n = env.cfg.transit, env_ids.numel()
+    if getattr(env, "goal_xy", None) is None:
+        env.goal_xy = torch.zeros(env.num_envs, 2, device=env.device)
+        env.goal_start = torch.zeros(env.num_envs, 2, device=env.device)
+        env.goal_prev_dist = torch.zeros(env.num_envs, device=env.device)
+        env.sailed = torch.zeros(env.num_envs, device=env.device)
+    psi = yaw_of(env.boat.data.root_link_quat_w.torch[env_ids]) + _u((-c.bearing, c.bearing), n, env.device)
+    r = _u(c.distance, n, env.device)
+    start = env.sea_offset[env_ids, :2]                       # the boat's voyage position at reset
+    env.goal_start[env_ids] = start
+    env.goal_xy[env_ids] = start + torch.stack([r * torch.cos(psi), r * torch.sin(psi)], -1)
+    env.goal_prev_dist[env_ids] = r
+    env.sailed[env_ids] = 0.0
+
+
+def place_obstacles_on_route(env: "UsvManagerEnv", env_ids) -> None:
+    """After sample_goal: the first n obstacle slots (n from cfg.obstacles.count) along the start-goal line, at a
+    random fraction of the way, up to cfg.transit.route_band m to either side, and at least cfg.transit.route_gap m
+    clear of the start and the goal. Random yaw."""
+    from usv_core.world import BOX, CIRCLE
+    env_ids = _ids(env, env_ids)
+    n, dev = env_ids.numel(), env.device
+    c, t, o = env.cfg.obstacles, env.cfg.transit, env.objects
+    start, goal = env.goal_start[env_ids], env.goal_xy[env_ids]
+    line = goal - start
+    length = line.norm(dim=-1).clamp_min(1e-6)
+    along_dir = line / length[:, None]
+    side_dir = torch.stack([-along_dir[:, 1], along_dir[:, 0]], -1)
+    used = torch.randint(c.count[0], c.count[1] + 1, (n,), device=dev)
+    for k, slot in enumerate(env.obstacle_slots):
+        lo = (t.route_gap / length).clamp(max=0.5)
+        frac = lo + (1 - 2 * lo) * torch.rand(n, device=dev)
+        side = _u((-t.route_band, t.route_band), n, dev)
+        o.a[env_ids, k] = start + frac[:, None] * line + side[:, None] * side_dir
+        o.yaw[env_ids, k] = _u((-math.pi, math.pi), n, dev)
+        o.top[env_ids, k] = slot.top
+        o.active[env_ids, k] = k < used
+        if slot.kind == "pillar":
+            o.kind[env_ids, k] = CIRCLE
+            o.radius[env_ids, k] = slot.radius
+            o.b[env_ids, k] = 0.0
+        else:
+            o.kind[env_ids, k] = BOX
+            o.radius[env_ids, k] = 0.0
+            o.b[env_ids, k] = torch.tensor(slot.half, device=dev, dtype=o.b.dtype)
+    env.place_obstacle_bodies(env_ids)
+
+
+# ---------------------------------------------------------------- observation
+
+def goal_error(env: "UsvManagerEnv") -> torch.Tensor:
+    """[N, 3] the goal seen from the boat: (ahead, to port) / 50 m, distance / 50 m."""
+    s = env.boat_state()
+    d = env.goal_xy - s.pos[:, :2]
+    psi = yaw(env)
+    c, sn = torch.cos(psi), torch.sin(psi)
+    body = torch.stack([c * d[:, 0] + sn * d[:, 1], -sn * d[:, 0] + c * d[:, 1]], -1)
+    return torch.cat([body / 50.0, d.norm(dim=-1, keepdim=True) / 50.0], -1)
+
+
+# ---------------------------------------------------------------- rewards
+
+def goal_progress(env: "UsvManagerEnv") -> torch.Tensor:
+    """Metres closer to the goal since the last step; also adds this step's distance sailed to env.sailed."""
+    s = env.boat_state()
+    d = (env.goal_xy - s.pos[:, :2]).norm(dim=-1)
+    r = env.goal_prev_dist - d
+    env.goal_prev_dist = d.clone()
+    env.sailed = env.sailed + s.lin_vel[:, :2].norm(dim=-1) * env.step_dt
+    return r
+
+
+def near_miss(env: "UsvManagerEnv") -> torch.Tensor:
+    """How far inside cfg.transit.near_miss metres of an obstacle or boat the footprint is (0 when clear)."""
+    return (env.cfg.transit.near_miss - nearest_gap(env)).clamp(min=0.0)
+
+
+# ---------------------------------------------------------------- endings
+
+def goal_reached(env: "UsvManagerEnv") -> torch.Tensor:
+    """Success: the boat's centre within cfg.transit.reach_radius of the goal."""
+    if getattr(env, "goal_xy", None) is None:
+        return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+    return goal_distance(env) < env.cfg.transit.reach_radius

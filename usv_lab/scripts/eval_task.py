@@ -11,7 +11,10 @@ Success per boat:
   Usv-Refuel-v0         (and Usv-Refuel-Residual-v0, where --policy zero is the SlotKeeper baseline itself)
                         within 2 m of the slot and 10 deg of the tanker's heading for >= 90 % of the last 60 s,
                         and the episode not ended early (touched or lost the tanker, capsized); also RMS slot error
---policy autopilot (Usv-Refuel-v0 only): a plain controller baseline, usv_core.SlotKeeper: speed = tanker speed + PI
+  Usv-Transit-v0        the goal reached in the first episode without touching an obstacle or a boat; also the
+                        smallest clearance, closest distance to a traffic boat, path efficiency, time to the goal
+--policy autopilot (Usv-Transit-v0): usv_core.TransitPilot, scoring candidate headings and speeds by closest approach.
+--policy autopilot (Usv-Refuel-v0): a plain controller baseline, usv_core.SlotKeeper: speed = tanker speed + PI
   on the along error, heading = tanker heading + line of sight to the slot's track (20 m lookahead, small integral).
 The sea-state curriculum is switched off; the sea is the task's (Usv-Refuel-v0: state 3) or --sea_state.
 Prints one "EVAL RESULT <task> <policy>: success X % ..." line (the run format reads it) and writes a JSON summary.
@@ -52,7 +55,7 @@ from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
 
 EXPERIMENT = {"Usv-HoldCourse-v0": "usv_hold_course", "Usv-StationKeep-v0": "usv_station_keep",
               "Usv-Waypoints-v0": "usv_waypoints", "Usv-PathFollow-v0": "usv_path_follow", "Usv-Refuel-v0": "usv_refuel",
-              "Usv-Refuel-Residual-v0": "usv_refuel_residual"}
+              "Usv-Refuel-Residual-v0": "usv_refuel_residual", "Usv-Transit-v0": "usv_transit"}
 launcher_argv, sys.argv = sys.argv, sys.argv[:1]
 cfg, agent_cfg = resolve_task_config(args.task, "skrl_cfg_entry_point")
 sys.argv = launcher_argv
@@ -103,7 +106,19 @@ with launch_simulation(cfg, args):
         env.reset()
         gen = torch.Generator(device=dev).manual_seed(args.seed)
     refuel = args.task.startswith("Usv-Refuel")
-    if args.policy == "autopilot":
+    transit = args.task == "Usv-Transit-v0"
+    if transit:
+        live = torch.ones(n, dtype=torch.bool, device=dev)          # still in its first episode
+        outcome = torch.zeros(n, dtype=torch.long, device=dev)      # 0 time out, 1 reached the goal, 2 collision
+        min_gap = torch.full((n,), float("inf"), device=dev)
+        min_traffic = torch.full((n,), float("inf"), device=dev)
+        sailed = torch.zeros(n, device=dev)
+        straight = mdp.goal_distance(u).clone()
+        t_goal = torch.full((n,), float("nan"), device=dev)
+    if args.policy == "autopilot" and transit:
+        from usv_core import TransitPilot
+        pilot = TransitPilot(n, u.geo, cfg.damping, cfg.thruster, device=dev)
+    elif args.policy == "autopilot":
         if args.task != "Usv-Refuel-v0":
             sys.exit("--policy autopilot is for Usv-Refuel-v0 (on Usv-Refuel-Residual-v0, --policy zero is the baseline)")
         from usv_core import SlotKeeper
@@ -116,12 +131,20 @@ with launch_simulation(cfg, args):
     xtrack, reached_max = torch.zeros(n, device=dev), torch.zeros(n, device=dev)
     for k in range(steps):
         with torch.inference_mode():
+            if transit:
+                min_gap = torch.where(live, torch.minimum(min_gap, mdp.nearest_gap(u)), min_gap)
+                min_traffic = torch.where(live, torch.minimum(min_traffic, u.traffic_gap()), min_traffic)
+                sailed += live.float() * u.boat_state().lin_vel[:, :2].norm(dim=-1) * u.step_dt
             if run:
                 out = runner.agent.act(obs, states, timestep=0, timesteps=0)
                 actions = out[-1].get("mean_actions", out[0])
                 obs, _, term, _, _ = wrapped.step(actions)
                 failed |= term.reshape(-1).bool()
                 states = wrapped.state()
+            elif args.policy == "autopilot" and transit:
+                _, _, term, _, _ = env.step(pilot(u.boat_state(), u.goal_xy, u.objects, u.traffic, u.step_dt))
+                if bool(term.any()):
+                    pilot.reset(term.nonzero(as_tuple=False).squeeze(-1))
             elif args.policy == "autopilot":
                 s0, tk, sl = u.boat_state(), u.tanker_state(), mdp.slot(u)
                 _, _, term, _, _ = env.step(keeper(s0, sl[:, :2], sl[:, 2], tk.lin_vel_body[:, 0], u.step_dt))
@@ -134,7 +157,16 @@ with launch_simulation(cfg, args):
                 _, _, term, _, _ = env.step(actions)
                 failed |= term
             s = u.boat_state()
-            if args.task == "Usv-HoldCourse-v0":
+            if transit:
+                ended = live & term.reshape(-1).bool()
+                tm = u.termination_manager
+                hit = tm.get_term("hit_obstacle") | tm.get_term("hit_traffic")
+                outcome = torch.where(ended & tm.get_term("goal_reached") & ~hit, torch.ones_like(outcome), outcome)
+                outcome = torch.where(ended & hit, torch.full_like(outcome, 2), outcome)
+                t_goal = torch.where(ended & (outcome == 1), torch.full_like(t_goal, (k + 1) * u.step_dt), t_goal)
+                live &= ~ended
+                ok = torch.zeros(n, dtype=torch.bool, device=dev)
+            elif args.task == "Usv-HoldCourse-v0":
                 t = mdp.course(u)
                 e = torch.atan2(torch.sin(t[:, 1] - mdp.yaw(u)), torch.cos(t[:, 1] - mdp.yaw(u)))
                 ok = ((s.lin_vel_body[:, 0] - t[:, 0]).abs() < 0.3) & (e.abs() < math.radians(10))
@@ -161,6 +193,19 @@ with launch_simulation(cfg, args):
         if args.task == "Usv-PathFollow-v0":
             result["cross_track_mean_m"] = (xtrack / steps).mean().item()
             extra += f", mean distance from the line {result['cross_track_mean_m']:.2f} m"
+    elif transit:
+        reached, crashed = outcome == 1, outcome == 2
+        success = reached.float().mean().item() * 100
+        eff = (straight / sailed.clamp_min(1e-6))[reached]
+        fin = lambda x: x[torch.isfinite(x)]
+        result.update(success_pct=success, collision_pct=crashed.float().mean().item() * 100,
+                      timeout_pct=(outcome == 0).float().mean().item() * 100,
+                      min_clearance_m=fin(min_gap).mean().item(), min_traffic_gap_m=fin(min_traffic).mean().item(),
+                      path_efficiency=eff.mean().item() if reached.any() else float("nan"),
+                      time_to_goal_s=t_goal[reached].mean().item() if reached.any() else float("nan"))
+        extra = (f"collisions {result['collision_pct']:.0f} %, timeouts {result['timeout_pct']:.0f} %, smallest clearance "
+                 f"{result['min_clearance_m']:.2f} m, closest to traffic {result['min_traffic_gap_m']:.2f} m, path efficiency "
+                 f"{result['path_efficiency']:.2f}, time to goal {result['time_to_goal_s']:.1f} s")
     elif refuel:
         ok_boat = (frac >= 0.9) & ~failed
         success = ok_boat.float().mean().item() * 100

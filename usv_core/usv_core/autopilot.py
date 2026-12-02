@@ -10,6 +10,7 @@ Positive turn yaws to port (counter-clockwise seen from above), the TwinThruster
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 import torch
@@ -132,4 +133,98 @@ class SlotKeeper:
         self.pilot.speed = speed
         self.pilot.heading = leader_heading.to(self._along) + offset
         self.pilot.feedforward = cruise_command(*self._hull, speed).to(self._along)
+        return self.pilot(state, dt)
+
+
+@dataclass
+class TransitPilotCfg:
+    speed: float = 3.0               # cruise speed [m/s]
+    slow_speed: float = 1.2          # the other speed it may choose (to let a crossing boat pass ahead)
+    headings: tuple[float, ...] = (-1.31, -1.05, -0.79, -0.52, -0.26, 0.0, 0.26, 0.52, 0.79, 1.05, 1.31)
+    horizon: float = 30.0            # [s] closest approaches further ahead than this are ignored
+    margin: float = 4.0              # [m] wanted between the hulls' bounding circles at the closest approach
+    deviation_cost: float = 0.4      # per rad^2 away from the goal bearing
+    slow_cost: float = 0.3           # for choosing slow_speed
+    port_cost: float = 0.15          # for turning to port: ties go to starboard (rule of the road)
+    switch_cost: float = 0.2         # per rad of change from the last choice: no dithering
+    pilot: AutopilotCfg = field(default_factory=lambda: AutopilotCfg(speed_gain=0.5, speed_integral=0.05,
+                                                                     heading_gain=3.0, yaw_rate_gain=1.0))
+
+
+class TransitPilot:
+    """Reach a goal past obstacles and traffic: a plain controller baseline for T2 (Usv-Transit-v0).
+
+        commands = pilot(state, goal_xy, objects, traffic, dt)          # [N, 2] (surge, turn)
+
+    Each control step it scores len(headings) x 2 candidate velocities (a heading offset from the goal bearing,
+    cruise or slow speed): for each, the closest point of approach to every active obstacle (still) and traffic
+    boat (holding course) if the boat sailed that velocity, and how far inside `margin` it gets within `horizon`
+    seconds (sooner counts more). Plus small costs for leaving the goal bearing, going slow, turning to port and
+    changing its mind. It sails the cheapest. A velocity-obstacle style method: it does not know the traffic's
+    intentions and does not implement COLREGs beyond the starboard preference.
+    A first version (fixed turn to starboard for any threat) turned into boats crossing from starboard and could
+    not escape a faster boat overtaking (Mac sim, bug_log 2026-12-01).
+    objects: world.WorldObjects or None; traffic: traffic.Traffic or None (rows = worlds)."""
+
+    def __init__(self, num: int, geometry: HullGeometry, damping: DampingCfg, thruster: ThrusterCfg,
+                 cfg: TransitPilotCfg | None = None, device="cpu", dtype=torch.float32):
+        self.cfg = cfg or TransitPilotCfg()
+        self.pilot = Autopilot(num, self.cfg.pilot, device=device, dtype=dtype)
+        self._hull = (geometry, damping, thruster)
+        self._radius = 0.5 * math.hypot(geometry.cfg.length, geometry.cfg.beam)
+        kw = {"device": device, "dtype": dtype}
+        off = torch.tensor(self.cfg.headings, **kw)
+        self._offset = torch.cat([off, off])                                           # [C]
+        self._speed = torch.cat([torch.full_like(off, self.cfg.speed), torch.full_like(off, self.cfg.slow_speed)])
+        self._last = torch.zeros(num, **kw)
+
+    def reset(self, ids=None) -> None:
+        self.pilot.reset(ids)
+        if ids is None:
+            self._last.zero_()
+        else:
+            self._last[ids] = 0.0
+
+    def _threats(self, objects, traffic, like):
+        """(position [N, T, 2], velocity [N, T, 2], radius [N, T], active [N, T]) of everything to avoid."""
+        parts = []
+        if objects is not None:
+            ext = torch.where(objects.radius > 0, objects.radius, objects.b.norm(dim=-1)).to(like)
+            parts.append((objects.a.to(like), torch.zeros_like(objects.a, dtype=like.dtype), ext, objects.active))
+        if traffic is not None:
+            ext = torch.hypot(traffic.half_length, traffic.half_beam).to(like)
+            parts.append((traffic.pos.to(like), traffic.velocity().to(like), ext, traffic.active))
+        if not parts:
+            return None
+        return tuple(torch.cat([p[i] for p in parts], 1) for i in range(4))
+
+    def choose(self, state: BodyState, goal_xy: torch.Tensor, objects=None, traffic=None):
+        """(heading [N], speed [N]) of the cheapest candidate."""
+        c, like = self.cfg, self._last
+        pos = state.pos[:, :2].to(like)
+        d = goal_xy.to(like) - pos
+        bearing = torch.atan2(d[:, 1], d[:, 0])
+        heading = bearing[:, None] + self._offset                                    # [N, C]
+        vel = self._speed[:, None] * torch.stack([torch.cos(heading), torch.sin(heading)], -1)   # [N, C, 2]
+        cost = c.deviation_cost * self._offset ** 2 + c.slow_cost * (self._speed < c.speed).to(like) \
+            + c.port_cost * (self._offset > 0).to(like) + c.switch_cost * (self._offset - self._last[:, None]).abs()
+        th = self._threats(objects, traffic, like)
+        if th is not None:
+            p, v, ext, act = th
+            rel_p = (p - pos[:, None])[:, None]                                       # [N, 1, T, 2]
+            rel_v = v[:, None] - vel[:, :, None]                                      # [N, C, T, 2]
+            vv = (rel_v * rel_v).sum(-1).clamp_min(1e-9)
+            tcpa = (-(rel_p * rel_v).sum(-1) / vv).clamp(0.0, c.horizon)
+            dcpa = (rel_p + tcpa[..., None] * rel_v).norm(dim=-1)
+            need = (ext + self._radius + c.margin)[:, None]                         # [N, 1, T]
+            inside = ((need - dcpa) / need).clamp_min(0.0) * (1.0 - tcpa / c.horizon)
+            cost = cost + 10.0 * (inside * act[:, None].to(like)).pow(2).sum(-1)
+        best = cost.argmin(-1)
+        self._last = self._offset[best]
+        return bearing + self._last, self._speed[best]
+
+    def __call__(self, state: BodyState, goal_xy: torch.Tensor, objects=None, traffic=None, dt: float = 1 / 30):
+        heading, speed = self.choose(state, goal_xy, objects, traffic)
+        self.pilot.speed, self.pilot.heading = speed, heading
+        self.pilot.feedforward = cruise_command(*self._hull, speed).to(speed)
         return self.pilot(state, dt)

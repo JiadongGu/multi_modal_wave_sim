@@ -65,3 +65,11 @@ gym.register(
     kwargs={"env_cfg_entry_point": f"{__name__}.refuel_cfg:RefuelResidualEnvCfg",
             "skrl_cfg_entry_point": f"{__name__}.agents:skrl_refuel_residual_ppo.yaml"},
 )
+
+gym.register(
+    id="Usv-Transit-v0",
+    entry_point=f"{__name__}.usv_manager_env:UsvManagerEnv",
+    disable_env_checker=True,
+    kwargs={"env_cfg_entry_point": f"{__name__}.transit_cfg:TransitEnvCfg",
+            "skrl_cfg_entry_point": f"{__name__}.agents:skrl_transit_ppo.yaml"},
+)
