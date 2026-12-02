@@ -228,3 +228,9 @@ def test_a_start_up_segfault_is_retried_once(tmp_path):
     runs = {r.meta["name"]: r for r in runfmt.list_runs(tmp_path / "r")}
     assert runs["flaky start"].meta["status"] == "passed" and "retried" in runs["flaky start"].meta["note"]
     assert runs["real crash"].meta["status"] == "crashed" and out.stdout.count("retry") == 1
+
+
+def test_same_second_names_that_share_a_stem_get_separate_folders(tmp_path):
+    a = runfmt.Run.create("eval Usv-Refuel-Residual-v0 run 1 agent_3840 sea state 3", "eval", root=tmp_path)
+    b = runfmt.Run.create("eval Usv-Refuel-Residual-v0 run 1 agent_3840 sea state 5", "eval", root=tmp_path)
+    assert a.path != b.path and a.path.exists() and b.path.exists()

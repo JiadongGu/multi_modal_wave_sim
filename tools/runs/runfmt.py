@@ -56,7 +56,13 @@ class Run:
         if kind not in KINDS:
             raise ValueError(f"kind must be one of {KINDS}, not {kind!r}")
         root = Path(root or ROOT)
-        run_id = run_id or f"{dt.datetime.now():%Y%m%d-%H%M%S}_{kind}_{slug(name)}"
+        if run_id is None:
+            # Names are cut to 48 characters, so two jobs queued in the same second can share a stem (refuel4:
+            # "...agent-3840-sea-state-3" and "-5"): number the later ones instead of crashing the whole queue.
+            stem = f"{dt.datetime.now():%Y%m%d-%H%M%S}_{kind}_{slug(name)}"
+            run_id, k = stem, 2
+            while (root / run_id).exists():
+                run_id, k = f"{stem}-{k}", k + 1
         path = root / run_id
         (path / "media").mkdir(parents=True, exist_ok=False)
         run = cls(path)
