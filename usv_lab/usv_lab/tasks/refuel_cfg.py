@@ -128,7 +128,8 @@ class ResidualObservationsCfg(ObservationsCfg):
 
 @configclass
 class ResidualRewardsCfg(RewardsCfg):
-    correction = RewTerm(func=mdp.residual_size, weight=-0.02)    # stay a correction unless it pays
+    # stay a correction unless it pays: v4 (-0.02) added wobble, 2x the baseline's RMS error (bug_log 2026-12-01)
+    correction = RewTerm(func=mdp.residual_size, weight=-0.1)
 
 
 @configclass
@@ -139,3 +140,8 @@ class RefuelResidualEnvCfg(RefuelEnvCfg):
     actions: ResidualActionsCfg = ResidualActionsCfg()
     observations: ResidualObservationsCfg = ResidualObservationsCfg()
     rewards: ResidualRewardsCfg = ResidualRewardsCfg()
+
+    def __post_init__(self):
+        super().__post_init__()
+        # gentler climb: v4 promoted at 60 % held and spent most of training at sea states 5-6
+        self.curriculum.sea_state.params = {**self.curriculum.sea_state.params, "promote": 0.8}
