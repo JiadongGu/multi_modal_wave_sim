@@ -13,5 +13,5 @@ REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 XAUTH="/run/user/$(id -u)/gdm/Xauthority"; [[ -f "$XAUTH" ]] || XAUTH="$HOME/.Xauthority"
 tmux kill-session -t =watch 2>/dev/null || true
 tmux new-session -d -s watch "bash -ic 'conda deactivate 2>/dev/null; cd ~/IsaacLab && DISPLAY=:0 XAUTHORITY=$XAUTH \
-  taskset -c 0-9,12-31 ./isaaclab.sh -p $REPO/usv_lab/scripts/watch_policy.py --task $TASK $* 2>&1 | tee ~/runs/watch.log'"
+  taskset -c 0-9,12-31 ./isaaclab.sh -p $REPO/usv_lab/scripts/watch_policy.py --task $TASK --visualizer kit $* 2>&1 | tee ~/runs/watch.log'"
 echo "watcher started for $TASK on the lab screen (tmux 'watch', log ~/runs/watch.log); stop: bash tools/lab/watch.sh --stop"

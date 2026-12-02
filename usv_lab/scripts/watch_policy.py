@@ -1,6 +1,6 @@
 """Watch a policy learn: an Isaac window playing the newest checkpoint of a task, reloading as training writes more.
 
-    DISPLAY=:0 ./isaaclab.sh -p <repo>/usv_lab/scripts/watch_policy.py --task Usv-Refuel-v0 [--num_envs 4]
+    DISPLAY=:0 ./isaaclab.sh -p <repo>/usv_lab/scripts/watch_policy.py --task Usv-Refuel-v0 --visualizer kit [--num_envs 4]
         [--sea_state 3] [--reload_s 60]
 
 Runs beside training (its own small process, a few worlds), so training stays headless and full speed. Every
