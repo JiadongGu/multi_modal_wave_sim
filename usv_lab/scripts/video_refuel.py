@@ -6,7 +6,8 @@
 
 --start_offset puts the tanker at (ahead, to port) of the boat at the start (the slot is (0, -25) from the tanker,
 so (10, 30) starts the boat 10 m behind and 5 m outside its slot) instead of the task's random start;
---speedup N keeps every Nth frame (N x speed). --eye / --aim are in the tanker's frame, relative to the boat.
+--speedup N keeps every Nth frame (N x speed). --eye / --aim are in the tanker's frame, relative to the boat
+(--follow boat) or to the slot (--follow slot: the camera moves with the tanker and the boat drives into frame).
 
 One third-person camera per world, behind and above the pair, following them in the voyage frame (smoothed), so
 the treadmill's jumps do not show. Each world is written to its own clip; at the end the one that spent the most
@@ -34,6 +35,8 @@ ours.add_argument("--out", default=os.path.expanduser("~/videos/refuel.mp4"))
 ours.add_argument("--start_offset", type=float, nargs=2, default=None)
 ours.add_argument("--start_speed", type=float, default=None)
 ours.add_argument("--speedup", type=int, default=1)
+ours.add_argument("--follow", choices=["boat", "slot"], default="boat",
+                  help="camera framed on the boat, or held fixed beside the slot so the approach shows")
 ours.add_argument("--eye", type=float, nargs=3, default=[-38.0, -24.0, 15.0])
 ours.add_argument("--aim", type=float, nargs=3, default=[4.0, 11.0, 0.0])
 mine, rest = ours.parse_known_args()
@@ -117,8 +120,11 @@ with launch_simulation(cfg, args):
             ego, tk = u.boat_state(), u.tanker_state()
             d, e, _ = mdp.slot_errors(u)
             held += mdp.in_slot(u).float()
-            mid = ego.pos.clone()
-            mid[:, 2] = 0.0
+            if args.follow == "slot":
+                mid = torch.cat([mdp.slot(u)[:, :2], torch.zeros(n, 1, device=dev)], -1)
+            else:
+                mid = ego.pos.clone()
+                mid[:, 2] = 0.0
             focus = mid if focus is None else focus + 0.05 * (mid - focus)       # ~0.7 s smoothing at 30 Hz
             psi = mdp.slot(u)[:, 2]                          # the tanker's heading: frame the shot along it
             c, s = torch.cos(psi), torch.sin(psi)

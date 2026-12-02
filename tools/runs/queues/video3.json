@@ -1,0 +1,72 @@
+[
+ {
+  "name": "video refuel long approach sea state 5",
+  "kind": "other",
+  "task": "Usv-Refuel-v0",
+  "script": "usv_lab/scripts/video_refuel.py",
+  "args": [
+   "--sea_state",
+   "5",
+   "--out",
+   "~/videos/refuel_long_ss5.mp4",
+   "--worlds",
+   "6",
+   "--start_offset",
+   "30",
+   "35",
+   "--start_speed",
+   "2.0",
+   "--speedup",
+   "2",
+   "--follow",
+   "slot",
+   "--eye",
+   "-12",
+   "-34",
+   "10",
+   "--aim",
+   "-10",
+   "4",
+   "0"
+  ],
+  "timeout_s": 1800,
+  "media": [
+   "~/videos/refuel_long_ss5.mp4"
+  ]
+ },
+ {
+  "name": "video refuel long approach sea state 3",
+  "kind": "other",
+  "task": "Usv-Refuel-v0",
+  "script": "usv_lab/scripts/video_refuel.py",
+  "args": [
+   "--sea_state",
+   "3",
+   "--out",
+   "~/videos/refuel_long_ss3.mp4",
+   "--worlds",
+   "6",
+   "--start_offset",
+   "30",
+   "35",
+   "--start_speed",
+   "2.0",
+   "--speedup",
+   "2",
+   "--follow",
+   "slot",
+   "--eye",
+   "-12",
+   "-34",
+   "10",
+   "--aim",
+   "-10",
+   "4",
+   "0"
+  ],
+  "timeout_s": 1800,
+  "media": [
+   "~/videos/refuel_long_ss3.mp4"
+  ]
+ }
+]
