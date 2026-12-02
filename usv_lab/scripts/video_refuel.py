@@ -2,6 +2,11 @@
 
     ./isaaclab.sh -p <repo>/usv_lab/scripts/video_refuel.py [--run <skrl run>] [--sea_state 3] [--worlds 4]
         [--seconds 90] [--res 960 540] [--out ~/videos/refuel.mp4]
+        [--start_offset 10 30] [--start_speed 2.0] [--speedup 2] [--eye -20 -13 6] [--aim 8 9 0]
+
+--start_offset puts the tanker at (ahead, to port) of the boat at the start (the slot is (0, -25) from the tanker,
+so (10, 30) starts the boat 10 m behind and 5 m outside its slot) instead of the task's random start;
+--speedup N keeps every Nth frame (N x speed). --eye / --aim are in the tanker's frame, relative to the boat.
 
 One third-person camera per world, behind and above the pair, following them in the voyage frame (smoothed), so
 the treadmill's jumps do not show. Each world is written to its own clip; at the end the one that spent the most
@@ -26,6 +31,11 @@ ours.add_argument("--seconds", type=float, default=90.0)
 ours.add_argument("--res", type=int, nargs=2, default=[960, 540])
 ours.add_argument("--seed", type=int, default=11)
 ours.add_argument("--out", default=os.path.expanduser("~/videos/refuel.mp4"))
+ours.add_argument("--start_offset", type=float, nargs=2, default=None)
+ours.add_argument("--start_speed", type=float, default=None)
+ours.add_argument("--speedup", type=int, default=1)
+ours.add_argument("--eye", type=float, nargs=3, default=[-38.0, -24.0, 15.0])
+ours.add_argument("--aim", type=float, nargs=3, default=[4.0, 11.0, 0.0])
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
 add_launcher_args(parser)
@@ -55,13 +65,17 @@ cfg.reset_yaw = (0.0, 0.0)
 cfg.episode_length_s = args.seconds + 5.0                    # no reset inside the clip
 from usv_core import sea_state  # noqa: E402
 cfg.sea = sea_state(args.sea_state)
+if args.start_offset is not None:
+    cfg.tanker.offset, cfg.tanker.offset_jitter = tuple(args.start_offset), (1.5, 1.0)   # a little variety per world
+if args.start_speed is not None:
+    cfg.events.alongside.params["start_speed"] = (args.start_speed, args.start_speed + 0.3)
 cfg.scene.shot = CameraCfg(
     prim_path="{ENV_REGEX_NS}/Shot", update_period=0.0, width=args.res[0], height=args.res[1], data_types=["rgb"],
     spawn=sim_utils.PinholeCameraCfg(focal_length=16.0, clipping_range=(0.1, 2000.0)),
     offset=CameraCfg.OffsetCfg(pos=(-40.0, -22.0, 16.0), rot=(0.0, 0.0, 0.0, 1.0), convention="world"),
 )
-EYE = torch.tensor([-38.0, -24.0, 15.0])                     # behind the pair and out to starboard, voyage frame
-AIM = torch.tensor([4.0, 11.0, 0.0])                         # between the boat and the tanker
+EYE = torch.tensor(args.eye)                                 # tanker frame, relative to the boat
+AIM = torch.tensor(args.aim)
 
 with launch_simulation(cfg, args):
     import imageio
@@ -112,6 +126,8 @@ with launch_simulation(cfg, args):
             plot = focus - u.sea_offset                      # voyage -> this world's plot frame (follows the treadmill)
             origin = u.scene.env_origins
             shot.set_world_poses_from_view(origin + plot + rot(EYE.to(dev)), origin + plot + rot(AIM.to(dev)))
+        if k % args.speedup:
+            continue
         u.sim.render()
         shot.update(u.step_dt, force_recompute=True)
         rgb = shot.data.output["rgb"]
@@ -122,7 +138,7 @@ with launch_simulation(cfg, args):
             draw.rectangle([0, 0, img.width, 34], fill=(0, 0, 0))
             ok = "IN SLOT" if (d[i] < cfg.alongside.tolerance and e[i].abs() < cfg.alongside.heading_tolerance) else ""
             draw.text((12, 10), f"t = {k * u.step_dt:5.1f} s   distance to slot {d[i]:5.2f} m   heading error "
-                                f"{math.degrees(float(e[i])):+5.1f} deg   sea state {args.sea_state}   {ok}", fill=(255, 255, 255))
+                                f"{math.degrees(float(e[i])):+5.1f} deg   sea state {args.sea_state}{f'   {args.speedup}x speed' if args.speedup > 1 else ''}   {ok}", fill=(255, 255, 255))
             writers[i].append_data(np.asarray(img))
     for w in writers:
         w.close()
