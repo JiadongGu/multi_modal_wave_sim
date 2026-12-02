@@ -81,7 +81,7 @@ def episode(policy, steps=2700):
     env.t_vel[0, 0] = 3.0
     env.pos[0, 0] = -10.0                                                                     # start 10 m behind the slot
     env.slot_prev_dist = torch.tensor([10.0])
-    w = {"progress": 1.0, "position": 1.0, "heading": 0.3, "speed": 0.3, "hold": 0.5, "ended": -50.0, "touched": -150.0}
+    w = {"progress": 10.0, "position": 1.0, "heading": 0.3, "speed": 0.3, "hold": 0.5, "ended": -50.0, "touched": -150.0}
     total = 0.0
     for k in range(steps):
         env.t_pos[0, 0] += 3.0 * DT

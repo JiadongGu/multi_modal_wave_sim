@@ -55,7 +55,9 @@ class UsvThrustAction(ActionTerm):
             from .alongside import slot
             s, tk, sl = env.boat_state(), env.tanker_state(), slot(env)
             env.base_command = env.slot_keeper(s, sl[:, :2], sl[:, 2], tk.lin_vel_body[:, 0], env.step_dt)
-            env.requested = (env.base_command + self.cfg.residual_scale * actions).clamp(-1.0, 1.0)
+            # the policy's output is an unbounded Gaussian: cap it, or the "correction" can override the baseline
+            # (refuel v3 sent ~2.4 x the intended range; bug_log 2026-12-01)
+            env.requested = (env.base_command + self.cfg.residual_scale * actions.clamp(-1.0, 1.0)).clamp(-1.0, 1.0)
         with env.timer("lidar"):
             env.update_lidar()
         with env.timer("treadmill"):

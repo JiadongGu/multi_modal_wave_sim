@@ -64,7 +64,9 @@ class EventsCfg:
 
 @configclass
 class RewardsCfg:
-    progress = RewTerm(func=mdp.slot_progress, weight=1.0)        # metres closer per step: a signal from any distance
+    # metres closer per step: a signal from any distance. 10, not 1: closing 10 m now pays ~3.3, about 1.5 s of holding,
+    # so the approach is worth learning within the discount horizon (bug_log 2026-12-01)
+    progress = RewTerm(func=mdp.slot_progress, weight=10.0)
     position = RewTerm(func=mdp.slot_position, weight=1.0, params={"sigma": 2.0})
     heading = RewTerm(func=mdp.slot_heading, weight=0.3, params={"sigma": 0.3})
     speed = RewTerm(func=mdp.slot_speed, weight=0.3, params={"sigma": 0.5})
