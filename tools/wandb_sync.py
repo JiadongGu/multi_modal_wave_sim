@@ -124,9 +124,22 @@ def main() -> None:
         api_key()
         idle_since = time.monotonic()
         while True:
-            pairs = recent_runs(args.recent)
-            for experiment, run in pairs:
-                sync_run(args, experiment, run, once=True)
+            # A dropped connection to the lab (ssh exit 255; it happened on 2 Dec) skips this pass, not the whole sync.
+            try:
+                pairs = recent_runs(args.recent)
+            except subprocess.CalledProcessError as err:
+                print(f"wandb_sync: lab unreachable (exit {err.returncode}); retrying next pass", flush=True)
+                pairs = None
+            for experiment, run in pairs or []:
+                try:
+                    sync_run(args, experiment, run, once=True)
+                except Exception as err:                       # one run failing must not stop the others
+                    print(f"wandb_sync: {experiment}/{run} failed this pass: {type(err).__name__}: {err}", flush=True)
+            if pairs is None:                                  # unreachable: not idle, just wait and retry
+                if args.watch <= 0:
+                    break
+                time.sleep(args.watch)
+                continue
             if args.watch <= 0 or not pairs and time.monotonic() - idle_since > args.idle_stop:
                 break
             idle_since = time.monotonic() if pairs else idle_since
