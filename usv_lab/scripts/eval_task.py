@@ -31,6 +31,7 @@ ours = argparse.ArgumentParser(add_help=False)
 ours.add_argument("--task", default="Usv-StationKeep-v0")
 ours.add_argument("--policy", choices=["trained", "zero", "random", "autopilot"], default="trained")
 ours.add_argument("--run", default=None, help="skrl run folder (default: newest for the task)")
+ours.add_argument("--checkpoint", default=None, help="file in <run>/checkpoints, e.g. agent_7680.pt (default: newest)")
 ours.add_argument("--sea_state", type=int, default=None)
 ours.add_argument("--num_envs", type=int, default=64)
 ours.add_argument("--seed", type=int, default=11)
@@ -91,7 +92,9 @@ with launch_simulation(cfg, args):
         agent_cfg["agent"]["experiment"].update(write_interval=0, checkpoint_interval=0, directory=os.path.join(run, "eval"))
         runner = Runner(wrapped, agent_cfg)
         ckpts = glob.glob(os.path.join(run, "checkpoints", "agent_*.pt"))
-        ckpt = max(ckpts, key=lambda p: int(os.path.basename(p)[6:-3]))
+        ckpt = (os.path.join(run, "checkpoints", args.checkpoint) if args.checkpoint
+                else max(ckpts, key=lambda p: int(os.path.basename(p)[6:-3])))
+        print(f"EVAL checkpoint {ckpt}", flush=True)
         runner.agent.load(ckpt)
         runner.agent.enable_training_mode(False, apply_to_models=True)
         obs, _ = wrapped.reset()
@@ -175,10 +178,12 @@ with launch_simulation(cfg, args):
             result["final_distance_m"] = (mdp.station(u)[:, :2] - u.boat_state().pos[:, :2]).norm(dim=-1).mean().item()
             extra += f", final distance {result['final_distance_m']:.2f} m"
     sea = f" sea state {args.sea_state}" if args.sea_state is not None else ""
-    print(f"EVAL RESULT {args.task} {args.policy}{sea}: success {success:.1f} % of {n} boats; {extra}", flush=True)
+    ck = f" {args.checkpoint[:-3]}" if args.checkpoint else ""
+    print(f"EVAL RESULT {args.task} {args.policy}{ck}{sea}: success {success:.1f} % of {n} boats; {extra}", flush=True)
     outdir = args.out or (os.path.join(run, "eval") if run else os.path.expanduser(f"~/eval/{args.task}"))
     os.makedirs(outdir, exist_ok=True)
-    name = f"result_{args.policy}{'_ss' + str(args.sea_state) if args.sea_state is not None else ''}.json"
+    name = (f"result_{args.policy}{'_ss' + str(args.sea_state) if args.sea_state is not None else ''}"
+            f"{'_' + args.checkpoint[:-3] if args.checkpoint else ''}.json")
     with open(os.path.join(outdir, name), "w") as f:
         json.dump(result, f, indent=1)
     env.close()
