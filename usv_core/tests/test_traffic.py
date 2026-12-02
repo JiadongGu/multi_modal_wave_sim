@@ -177,3 +177,19 @@ def test_set_steady_rows_matches_set_steady_and_meets_encounters():
     joined = VesselBoxes.cat(tr.boxes(), b.boxes())                     # [n, 2] + [n, 3]
     assert joined.active.shape == (n, 5)
     assert torch.equal(joined.centre[:, :2], tr.boxes().centre) and torch.equal(joined.centre[:, 2:], b.boxes().centre)
+
+
+def test_course_conflicts_with_obstacles_and_other_boats():
+    from usv_core import course_conflicts
+    start = torch.tensor([[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]])
+    vel = torch.tensor([[4.0, 0.0], [4.0, 0.0], [0.0, 4.0]])
+    obst = (torch.tensor([[[60.0, 3.0]], [[60.0, 15.0]], [[60.0, 3.0]]]), torch.tensor([[2.0], [2.0], [2.0]]),
+            torch.ones(3, 1, dtype=torch.bool))
+    hit = course_conflicts(start, vel, 30.0, 6.0, obstacles=obst)
+    assert hit.tolist() == [True, False, False]                 # 3 m off the course: hit; 15 m off, or sailing away: clear
+    beyond = course_conflicts(start[:1], vel[:1], 10.0, 6.0, obstacles=tuple(o[:1] for o in obst))
+    assert not bool(beyond[0])                                  # only 40 m sailed in 10 s: never reaches it
+    other = (torch.tensor([[[40.0, -40.0]], [[40.0, 40.0]], [[0.0, 0.0]]]), torch.tensor([[[0.0, 4.0]], [[0.0, 4.0]], [[0.0, 0.0]]]),
+             torch.tensor([[6.0], [6.0], [6.0]]), torch.tensor([[True], [True], [False]]))
+    hit = course_conflicts(start, vel, 30.0, 6.0, others=other)
+    assert hit.tolist() == [True, False, False]                 # crossing paths at the same time; apart; inactive

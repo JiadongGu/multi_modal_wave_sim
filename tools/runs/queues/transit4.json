@@ -1,0 +1,109 @@
+[
+ {
+  "name": "smoke Usv-Transit-v0 (clear traffic, new rewards)",
+  "kind": "smoke",
+  "task": "Usv-Transit-v0",
+  "script": "usv_lab/scripts/smoke.py",
+  "args": [
+   "--task",
+   "Usv-Transit-v0",
+   "--steps",
+   "120",
+   "--num_envs",
+   "16"
+  ],
+  "timeout_s": 600
+ },
+ {
+  "name": "eval Usv-Transit-v0 zero sea state 3 (clear traffic)",
+  "kind": "eval",
+  "task": "Usv-Transit-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Transit-v0",
+   "--policy",
+   "zero",
+   "--sea_state",
+   "3"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Transit-v0 autopilot sea state 3 (clear traffic)",
+  "kind": "eval",
+  "task": "Usv-Transit-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Transit-v0",
+   "--policy",
+   "autopilot",
+   "--sea_state",
+   "3"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Transit-v0 autopilot sea state 5 (clear traffic)",
+  "kind": "eval",
+  "task": "Usv-Transit-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Transit-v0",
+   "--policy",
+   "autopilot",
+   "--sea_state",
+   "5"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "train Usv-Transit-v0 v4 4096 worlds (clear traffic, time cost, near miss 3 m, noise floor; 1200 it)",
+  "kind": "train",
+  "task": "Usv-Transit-v0",
+  "script": "isaaclab:train",
+  "args": [
+   "--rl_library",
+   "skrl",
+   "--task",
+   "Usv-Transit-v0",
+   "--num_envs",
+   "4096",
+   "--max_iterations",
+   "1200"
+  ],
+  "timeout_s": 9000
+ },
+ {
+  "name": "eval Usv-Transit-v0 trained sea state 3 (v4)",
+  "kind": "eval",
+  "task": "Usv-Transit-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Transit-v0",
+   "--policy",
+   "trained",
+   "--sea_state",
+   "3"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Transit-v0 trained sea state 5 (v4)",
+  "kind": "eval",
+  "task": "Usv-Transit-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Transit-v0",
+   "--policy",
+   "trained",
+   "--sea_state",
+   "5"
+  ],
+  "timeout_s": 900
+ }
+]

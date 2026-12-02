@@ -222,3 +222,29 @@ def encounter(kind: str, ego_pos: torch.Tensor, ego_heading: torch.Tensor, ego_s
     meet_ego = ego_pos[:, :2] + v_ego * t_meet[:, None]
     meet_traffic = meet_ego + cpa[:, None] * n
     return meet_traffic - v_tr * t_meet[:, None], heading
+
+
+def course_conflicts(start: torch.Tensor, vel: torch.Tensor, duration: float, half_length: float,
+                     obstacles=None, others=None, margin: float = 2.0) -> torch.Tensor:
+    """[n] bool: would a boat sailing straight from `start` [n, 2] at `vel` [n, 2] for `duration` s pass through an
+    obstacle or another scripted boat? Traffic never steers, so a course that crosses one would sail through it.
+
+    obstacles: (centres [n, S, 2], extents [n, S], active [n, S]): conflict when the course passes closer than
+               extent + half_length + margin to a centre.
+    others:    (starts [n, M, 2], velocities [n, M, 2], half lengths [n, M], active [n, M]) of boats already placed:
+               conflict when the two come closer than the sum of half lengths + margin within `duration`."""
+    hit = torch.zeros(start.shape[0], dtype=torch.bool, device=start.device)
+    vv = (vel * vel).sum(-1).clamp_min(1e-9)
+    if obstacles is not None:
+        c, ext, act = obstacles
+        t = (((c - start[:, None]) * vel[:, None]).sum(-1) / vv[:, None]).clamp(0.0, duration)
+        d = (start[:, None] + t[..., None] * vel[:, None] - c).norm(dim=-1)
+        hit |= (act & (d < ext + half_length + margin)).any(-1)
+    if others is not None:
+        p, v, hl, act = others
+        rel_p, rel_v = start[:, None] - p, vel[:, None] - v
+        rvv = (rel_v * rel_v).sum(-1).clamp_min(1e-9)
+        t = (-(rel_p * rel_v).sum(-1) / rvv).clamp(0.0, duration)
+        d = (rel_p + t[..., None] * rel_v).norm(dim=-1)
+        hit |= (act & (d < hl + half_length + margin)).any(-1)
+    return hit

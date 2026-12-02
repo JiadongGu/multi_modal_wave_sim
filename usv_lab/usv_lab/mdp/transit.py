@@ -107,6 +107,18 @@ def place_obstacles_on_route(env: "UsvManagerEnv", env_ids) -> None:
     env.place_obstacle_bodies(env_ids)
 
 
+def replace_traffic(env: "UsvManagerEnv", env_ids) -> None:
+    """After place_obstacles_on_route: place the traffic again, now that this episode's obstacles are known, so no
+    boat's course crosses one (reset_boats placed it before the obstacles moved)."""
+    ids = _ids(env, env_ids)
+    env.place_traffic(ids, yaw_of(env.boat.data.root_link_quat_w.torch[ids]))
+
+
+def time_spent(env: "UsvManagerEnv") -> torch.Tensor:
+    """1 every step: with a negative weight, a cost for time, so running out the clock is never the safe choice."""
+    return torch.ones(env.num_envs, device=env.device)
+
+
 # ---------------------------------------------------------------- observation
 
 def goal_error(env: "UsvManagerEnv") -> torch.Tensor:

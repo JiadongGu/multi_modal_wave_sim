@@ -53,6 +53,7 @@ class TrafficCfg:
     speed: tuple[float, float] = (3.0, 5.0)       # [m/s]; above ego_speed so overtaking boats catch up
     ego_speed: float = 1.5                        # the ego speed the encounters are planned for [m/s]
     ride: bool = True
+    tries: int = 6                                # re-draws of a boat whose course crosses an obstacle or another boat
     # Traffic curriculum (mdp.traffic_levels): per level (boats lo, boats hi, passing distance lo, hi [m]); a world's
     # level picks its row. Empty: every world gets `count` and `cpa` above.
     levels: tuple[tuple[float, float, float, float], ...] = ()

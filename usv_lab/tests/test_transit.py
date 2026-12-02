@@ -22,7 +22,7 @@ if "mdp_under_test" not in sys.modules:
 tr = importlib.import_module("mdp_under_test.transit")
 al = importlib.import_module("mdp_under_test.alongside")
 DT = 1 / 30
-W = {"progress": 10.0, "near": -1.0, "reached": 300.0, "hit_obstacle": -600.0}
+W = {"progress": 10.0, "time": -0.2, "near": -0.5, "reached": 300.0, "hit_obstacle": -1200.0}
 
 
 class FakeEnv:
@@ -31,7 +31,7 @@ class FakeEnv:
         self.pos, self.vel = torch.zeros(1, 3), torch.zeros(1, 3)
         self.quat = torch.tensor([[0.0, 0.0, 0.0, 1.0]])
         self.goal_xy, self.goal_prev_dist, self.sailed = torch.tensor([[80.0, 0.0]]), torch.tensor([80.0]), torch.zeros(1)
-        self.cfg = types.SimpleNamespace(transit=types.SimpleNamespace(reach_radius=5.0, near_miss=5.0))
+        self.cfg = types.SimpleNamespace(transit=types.SimpleNamespace(reach_radius=5.0, near_miss=3.0))
         self.gap = float("inf")
         self.terms = {}
         self.termination_manager = types.SimpleNamespace(get_term=lambda n: self.terms.get(n, torch.zeros(1, dtype=torch.bool)))
@@ -49,16 +49,18 @@ def episode(policy):
     env, total = FakeEnv(), 0.0
     obstacle_x = 40.0
     for k in range(int(75 / DT)):
-        if policy != "wait":
+        if policy == "dawdle":
+            env.vel[0, 0] = 0.8                                        # timid: never arrives in 75 s
+        elif policy != "wait":
             env.vel[0, 0] = 3.0                                        # straight at the goal
         env.pos[0] += env.vel[0] * DT
         d = abs(env.pos[0, 0].item() - obstacle_x)
         # crash: an obstacle on the line; brush: one 2 m off the line; otherwise nothing nearby
-        env.gap = {"crash": d - 3.0, "brush": max(2.0, d)}.get(policy, float("inf"))
-        hit = policy == "crash" and env.gap < 0
+        env.gap = {"crash": d - 3.0, "brush": max(2.0, d), "crash_now": -1.0}.get(policy, float("inf"))
+        hit = policy in ("crash", "crash_now") and env.gap < 0
         reached = bool(tr.goal_reached(env)[0])
         env.terms = {"goal_reached": torch.tensor([reached]), "hit_obstacle": torch.tensor([hit])}
-        r = (W["progress"] * tr.goal_progress(env) + W["near"] * tr.near_miss(env)
+        r = (W["progress"] * tr.goal_progress(env) + W["time"] * tr.time_spent(env) + W["near"] * tr.near_miss(env)
              + W["reached"] * al.ended_by(env, "goal_reached") + W["hit_obstacle"] * al.ended_by(env, "hit_obstacle"))
         total += r.item() * DT
         if reached or hit:
@@ -66,13 +68,12 @@ def episode(policy):
     return total, env
 
 
-def test_reaching_beats_waiting_beats_crashing_and_near_misses_cost():
-    drive, env = episode("drive")
-    wait, _ = episode("wait")
-    crash, _ = episode("crash")
-    brush, _ = episode("brush")
-    assert drive > brush > wait > crash, (drive, brush, wait, crash)
-    assert abs(wait) < 1e-6
+def test_reaching_beats_dawdling_beats_crashing_and_near_misses_cost():
+    """v2 learned to run out the clock (64 % time-outs); a time cost fixes that, but must not make crashing early a
+    cheaper way out than waiting: every collision scores below every time-out."""
+    r = {p: episode(p)[0] for p in ("drive", "brush", "dawdle", "wait", "crash", "crash_now")}
+    assert r["drive"] > r["brush"] > r["dawdle"] > r["wait"] > max(r["crash"], r["crash_now"]), r
+    env = episode("drive")[1]
     assert 70.0 < env.sailed.item() < 80.0                             # stopped inside the 5 m reach radius
 
 

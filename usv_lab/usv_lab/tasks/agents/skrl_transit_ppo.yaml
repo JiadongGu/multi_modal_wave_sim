@@ -7,7 +7,7 @@ models:
     class: GaussianMixin
     clip_actions: False
     clip_log_std: True
-    min_log_std: -20.0
+    min_log_std: -2.3    # std >= 0.1: v2's fell to 0.11 by iteration 420 and it stopped trying new things
     max_log_std: 2.0
     initial_log_std: 0.0
     network:

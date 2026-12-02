@@ -90,7 +90,7 @@ def path_return(policy, weights, drift=0.0):
         if policy == "drive":
             env.pos[0, 0] = 3.0 * (k + 1) / 30                     # 3 m/s straight along the line
         env.pos[0, 1] = min(drift, drift * (k + 1) / 300)          # wave drift pushes it sideways, up to `drift` m
-        r = rew.waypoint_progress(env, reach_radius=4.0, bonus=10.0).item()
+        r = weights.get("progress", 1.0) * rew.waypoint_progress(env, reach_radius=4.0, bonus=10.0).item()
         r += weights["on_line"] * rew.cross_track(env, sigma=1.5).item() + \
             weights["off_line"] * rew.off_line(env, deadband=weights.get("deadband", 0.0)).item()
         total += r
@@ -131,3 +131,12 @@ def test_nearest_traffic_reads_boats_in_the_body_frame_nearest_first():
     assert torch.allclose(o[0], torch.tensor([0.0, 0.5, 0.0, 0.0, 0.5]), atol=1e-6)      # nearest: port boat
     assert torch.allclose(o[1], torch.tensor([1.5, 0.0, 0.0, -0.4, 1.5]), atol=1e-6)     # ahead, drifting starboard
     assert torch.allclose(o[2], torch.tensor([5.0, 0.0, 0.0, 0.0, 5.0]), atol=1e-6)      # empty slot
+
+
+def test_path_following_rescaled_rewards_keep_the_order():
+    """2 Dec: progress x10 and off-line x5 (0.1 per metre beyond 1 m). Driving the course, even 3 m off the line,
+    beats stopping after 2 waypoints, which beats waiting; and staying on the line beats drifting off it."""
+    w = {"progress": 10.0, "on_line": 0.0, "off_line": -0.1, "deadband": 1.0}
+    on, off, wait = path_return("drive", w, drift=0.0), path_return("drive", w, drift=3.0), path_return("wait", w)
+    assert on > off > wait, (on, off, wait)
+    assert off > 0.5 * on                                         # the line cost stays a nudge, not a wall

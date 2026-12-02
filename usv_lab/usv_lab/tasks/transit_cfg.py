@@ -38,7 +38,8 @@ class TransitCfg:
     reach_radius: float = 5.0                        # [m]
     route_band: float = 12.0                         # obstacles up to this far either side of the start-goal line [m]
     route_gap: float = 15.0                          # ... and at least this far from the start and the goal [m]
-    near_miss: float = 5.0                           # closer than this to anything costs (reward near_miss) [m]
+    near_miss: float = 3.0                           # closer than this to anything costs (reward near_miss) [m]
+                                                     # (5 m taught timidity: obstacles sit up to 12 m off the route)
 
 
 @configclass
@@ -79,15 +80,19 @@ class EventsCfg:
     reset_boats = EventTerm(func=mdp.reset_boats, mode="reset")                   # also sets the traffic encounters
     goal = EventTerm(func=mdp.sample_goal, mode="reset")
     obstacles = EventTerm(func=mdp.place_obstacles_on_route, mode="reset")
+    traffic = EventTerm(func=mdp.replace_traffic, mode="reset")                  # again, clear of this episode's obstacles
 
 
 @configclass
 class RewardsCfg:
+    # v2 (4,096 worlds) learned to be timid: 64 % of episodes ran out the clock (bug_log 2026-12-02). Now time costs,
+    # near misses start closer and cost less, and a collision (-40) costs more than any time-out (at most -15).
     progress = RewTerm(func=mdp.goal_progress, weight=10.0)         # metres closer per step (80 m pays ~27)
-    near = RewTerm(func=mdp.near_miss, weight=-1.0)                 # per metre inside 5 m of anything, per second
-    reached = RewTerm(func=mdp.ended_by, weight=300.0, params={"term": "goal_reached"})       # +10 once
-    hit_obstacle = RewTerm(func=mdp.ended_by, weight=-600.0, params={"term": "hit_obstacle"})  # -20 once
-    hit_traffic = RewTerm(func=mdp.ended_by, weight=-600.0, params={"term": "hit_traffic"})    # -20 once
+    time = RewTerm(func=mdp.time_spent, weight=-0.2)                # -0.2 per second: a 75 s time-out costs 15
+    near = RewTerm(func=mdp.near_miss, weight=-0.5)                 # per metre inside 3 m of anything, per second
+    reached = RewTerm(func=mdp.ended_by, weight=300.0, params={"term": "goal_reached"})        # +10 once
+    hit_obstacle = RewTerm(func=mdp.ended_by, weight=-1200.0, params={"term": "hit_obstacle"})  # -40 once
+    hit_traffic = RewTerm(func=mdp.ended_by, weight=-1200.0, params={"term": "hit_traffic"})    # -40 once
     smooth = RewTerm(func=mdp.action_rate, weight=-0.05)
 
 

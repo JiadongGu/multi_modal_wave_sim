@@ -45,7 +45,8 @@ class EventsCfg:
 
 @configclass
 class RewardsCfg:
-    progress = RewTerm(func=mdp.waypoint_progress, weight=1.0, params={"reach_radius": 4.0, "bonus": 10.0})
+    # x10 (was 1): the course was worth ~4 in all and a waypoint ~0.33, too little against the costs (bug_log 2026-12-02)
+    progress = RewTerm(func=mdp.waypoint_progress, weight=10.0, params={"reach_radius": 4.0, "bonus": 10.0})
     smooth = RewTerm(func=mdp.action_rate, weight=-0.05)
 
 
@@ -54,7 +55,7 @@ class PathRewardsCfg(RewardsCfg):
     # a cost for leaving the line, never a payment for being on it: a per-step payment in a task that ends on success
     # made waiting at the start (which is on the line) the best policy (bug_log 2026-12-01)
     # and a light one (0.02 per metre beyond 1 m): at 0.2 it outweighed progress ~10:1 and the policy froze
-    off_line = RewTerm(func=mdp.off_line, weight=-0.02, params={"deadband": 1.0})
+    off_line = RewTerm(func=mdp.off_line, weight=-0.1, params={"deadband": 1.0})   # x5 with progress x10: still light
 
 
 @configclass

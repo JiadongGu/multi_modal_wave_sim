@@ -271,18 +271,51 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         else:
             used = torch.randint(c.count[0], c.count[1] + 1, (n,), device=dev)
             cpa_lo, cpa_hi = torch.full((n,), c.cpa[0], device=dev), torch.full((n,), c.cpa[1], device=dev)
+        # Traffic never steers, so a course through an obstacle or another boat would sail straight through it:
+        # re-draw such boats up to c.tries times, then leave the slot empty (bug_log 2026-12-02).
+        from usv_core import course_conflicts
+        obstacles = None
+        if getattr(self, "objects", None) is not None:
+            o = self.objects
+            extent = torch.where(o.radius > 0, o.radius, o.b.norm(dim=-1))
+            obstacles = (o.a[env_ids], extent[env_ids], o.active[env_ids])
+        placed = []                                                 # (pos, vel, half length, active) per slot
+        half = c.hull.length / 2
         for k in range(c.slots):
-            kind = torch.randint(len(c.kinds), (n,), device=dev)
-            t_meet, speed = u(c.t_meet), u(c.speed)
-            cpa = (cpa_lo + (cpa_hi - cpa_lo) * torch.rand(n, device=dev)) * torch.where(
-                torch.rand(n, device=dev) < 0.5, -1.0, 1.0)            # sign = side
             pos, heading = torch.zeros(n, 2, device=dev), torch.zeros(n, device=dev)
-            for i, name in enumerate(c.kinds):
-                m = kind == i
-                if bool(m.any()):
-                    pos[m], heading[m] = encounter(name, start[m], ego_yaw[m], ego_speed[m], t_meet[m], cpa[m], speed[m])
+            speed = torch.zeros(n, device=dev)
+            todo = k < used
+            for _ in range(c.tries):
+                rows = todo.nonzero(as_tuple=False).squeeze(-1)
+                m = rows.numel()
+                if m == 0:
+                    break
+                kind = torch.randint(len(c.kinds), (m,), device=dev)
+                lo_hi = lambda r: r[0] + (r[1] - r[0]) * torch.rand(m, device=dev)
+                t_meet, sp = lo_hi(c.t_meet), lo_hi(c.speed)
+                cpa = (cpa_lo[rows] + (cpa_hi[rows] - cpa_lo[rows]) * torch.rand(m, device=dev)) * torch.where(
+                    torch.rand(m, device=dev) < 0.5, -1.0, 1.0)        # sign = side
+                p_m, h_m = torch.zeros(m, 2, device=dev), torch.zeros(m, device=dev)
+                for i, name in enumerate(c.kinds):
+                    sel = kind == i
+                    if bool(sel.any()):
+                        r = rows[sel]
+                        p_m[sel], h_m[sel] = encounter(name, start[r], ego_yaw[r], ego_speed[r], t_meet[sel], cpa[sel], sp[sel])
+                v_m = sp[:, None] * torch.stack([torch.cos(h_m), torch.sin(h_m)], -1)
+                others = None
+                if placed:
+                    others = tuple(torch.stack([q[i] for q in placed], 1)[rows] for i in range(4))
+                bad = course_conflicts(p_m, v_m, self.cfg.episode_length_s, half,
+                                       obstacles=None if obstacles is None else tuple(x[rows] for x in obstacles),
+                                       others=others)
+                good = rows[~bad]
+                pos[good], heading[good], speed[good] = p_m[~bad], h_m[~bad], sp[~bad]
+                todo[good] = False
+            active = (k < used) & ~todo                             # still conflicting after c.tries: slot left empty
             tr.set_steady_rows(env_ids, k, pos, heading, speed, length=c.hull.length, beam=c.hull.beam,
-                               deck=c.hull.freeboard, ride=c.ride, active=k < used)
+                               deck=c.hull.freeboard, ride=c.ride, active=active)
+            vel = speed[:, None] * torch.stack([torch.cos(heading), torch.sin(heading)], -1)
+            placed.append((pos, vel, torch.full((n,), half, device=dev), active))
         self.draw_traffic(env_ids, self.sim_time)
 
     def update_traffic(self) -> None:

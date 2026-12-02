@@ -21,7 +21,7 @@ from .spectrum import SeaCfg, WaveComponents
 from .seastate import SEA_STATES, check_steepness, code_of, sea_state, steepness
 from .waves import FlatWater, SeaView, SineWaveField, WaveField
 from .fleet import Fleet, VesselGroup
-from .traffic import Traffic, encounter, quat_from_euler
+from .traffic import Traffic, course_conflicts, encounter, quat_from_euler
 from .world import (Berths, Shape, VesselBoxes, WorldObjects, box, capsule, circle, footprint_outline, place_outline,
                     polyline, ray_ranges)
 from .hull import ColumnBuoyancy, HullCfg, HullGeometry
@@ -59,6 +59,7 @@ __all__ = [
     "check_steepness",
     "circle",
     "code_of",
+    "course_conflicts",
     "encounter",
     "footprint_outline",
     "place_outline",
