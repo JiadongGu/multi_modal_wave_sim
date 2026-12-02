@@ -71,8 +71,10 @@ system half-broken and it is what preceded trouble on 11 Nov.
 
 1. **No evidence, no run.** The queue refuses to start when the health logger has not written in 3 minutes.
 2. **Cool-down.** Before each job, if the GPU is at 83 C or more, wait until it is below 75 C (up to 30 min).
-3. **Size cap while the 30 Nov hang is unexplained.** Jobs above 2,048 worlds are skipped with a note on the
-   dashboard. Raise it on purpose: `USV_MAX_ENVS=4096 python3 tools/runs/runq.py run ...`.
+3. **Size cap: 2,048 worlds.** Jobs above it are skipped with a note on the dashboard. Raise it on purpose:
+   `USV_MAX_ENVS=4096 python3 tools/runs/runq.py run ...`. Lifted on 2 Dec for one T2 run; the machine reset
+   itself at 12:01 during it, the second full crash during a 4,096-world run (30 Nov, 2 Dec) with the failing
+   core already off. Keep the cap until that is explained.
 4. **A gap between Isaac runs** (12 s): Isaac sometimes segfaults when started right after another one.
 5. **Overnight batches report progress in the dashboard**, so an outage shows exactly which job it hit.
 
