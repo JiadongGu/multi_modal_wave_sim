@@ -7,6 +7,10 @@ Runs beside training (its own small process, a few worlds), so training stays he
 --reload_s seconds it looks for a newer checkpoint in the newest skrl run of the task and loads it; the window title
 line in the terminal says which. The camera follows world 0's boat from behind and above, smoothed in the voyage
 frame so the treadmill's jumps do not show. Episodes reset by themselves. Stop it with Ctrl+C (or close the window).
+
+Keys (with the Isaac window focused): C switches between following the boat and a free camera (then the usual
+viewport controls: right-drag to look, right-drag + W/A/S/D/Q/E to fly, middle-drag to pan, wheel to zoom, F to
+frame the selection); N follows the next world's boat. --free starts with the free camera.
 tools/lab/watch.sh starts it on the lab's own screen.
 """
 
@@ -30,6 +34,7 @@ ours.add_argument("--sea_state", type=int, default=None)
 ours.add_argument("--reload_s", type=float, default=60.0)
 ours.add_argument("--eye", type=float, nargs=3, default=[-26.0, -16.0, 11.0], help="camera, boat heading frame [m]")
 ours.add_argument("--aim", type=float, nargs=3, default=[8.0, 8.0, 0.0])
+ours.add_argument("--free", action="store_true", help="start with the free camera (C toggles)")
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
 add_launcher_args(parser)
@@ -84,6 +89,30 @@ with launch_simulation(cfg, args):
     obs, _ = wrapped.reset()
     eye_b, aim_b = torch.tensor(args.eye, device=u.device), torch.tensor(args.aim, device=u.device)
     focus, heading = None, None
+    view = {"follow": not args.free, "world": 0}
+
+    import carb.input
+    import omni.appwindow
+
+    def on_key(event, *_):
+        changed = False
+        if event.type == carb.input.KeyboardEventType.KEY_PRESS:
+            if event.input.name == "C":
+                view["follow"] = not view["follow"]
+                changed = True
+                print(f"WATCH camera: {'following world ' + str(view['world']) if view['follow'] else 'free'}", flush=True)
+            elif event.input.name == "N":
+                view["world"] = (view["world"] + 1) % u.num_envs
+                changed = True
+                print(f"WATCH camera: following world {view['world']}", flush=True)
+        if changed:
+            view["reset"] = True
+        return True
+
+    keyboard_in = carb.input.acquire_input_interface()
+    keyboard = omni.appwindow.get_default_app_window().get_keyboard()
+    keyboard_sub = keyboard_in.subscribe_to_keyboard_events(keyboard, on_key)
+    print("WATCH keys: C = follow / free camera, N = next world", flush=True)
     while True:
         now = time.time()
         if now - last_check > args.reload_s:
@@ -103,15 +132,20 @@ with launch_simulation(cfg, args):
             else:
                 actions = torch.zeros(u.num_envs, 2, device=u.device)
             obs, _, _, _, _ = wrapped.step(actions)
+            if view.pop("reset", False):
+                focus, heading = None, None                                 # re-centre on the chosen boat
+            if not view["follow"]:
+                continue
+            w = view["world"]
             s = u.boat_state()
-            p = s.pos[0].clone()
+            p = s.pos[w].clone()
             p[2] = 0.0
             focus = p if focus is None else focus + 0.05 * (p - focus)            # voyage frame, ~0.7 s smoothing
-            psi = float(yaw_of(s.quat[0:1])[0])
+            psi = float(yaw_of(s.quat[w:w + 1])[0])
             h = torch.tensor([math.cos(psi), math.sin(psi)])
             heading = h if heading is None else heading + 0.02 * (h - heading)    # ~1.7 s: no swing with each wave
             c, sn = (heading / heading.norm()).tolist()
             rot = lambda v: torch.stack([c * v[0] - sn * v[1], sn * v[0] + c * v[1], v[2]])
-            base = u.scene.env_origins[0] + focus - u.sea_offset[0]                 # back to world 0's plot frame
+            base = u.scene.env_origins[w] + focus - u.sea_offset[w]                 # back to that world's plot frame
             u.sim.set_camera_view(eye=(base + rot(eye_b)).tolist(), target=(base + rot(aim_b)).tolist())
     env.close()
