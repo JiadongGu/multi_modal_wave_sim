@@ -42,6 +42,8 @@ ours.add_argument("--aim", type=float, nargs=3, default=[8.0, 8.0, 0.0])
 ours.add_argument("--free", action="store_true", help="start with the free camera (C toggles)")
 ours.add_argument("--picture_only", action="store_true", help="hide Isaac's side panels (shown by default)")
 ours.add_argument("--no_marker", action="store_true", help="do not draw the task's target")
+ours.add_argument("--traffic_level", type=int, default=None,
+                  help="T2: play at this traffic curriculum level (0 = no boats ... 4 = the full task, the default)")
 ours.add_argument("--treadmill", action="store_true",
                   help="keep the treadmill (off in the viewer: it shifts each world back ~10 m every few seconds, which a "
                        "free camera shows as everything jumping)")
@@ -75,6 +77,9 @@ if getattr(cfg, "curriculum", None) is not None:
 if args.sea_state is not None:
     from usv_core import sea_state
     cfg.sea = sea_state(args.sea_state)
+if args.traffic_level is not None and getattr(cfg, "traffic", None) is not None and cfg.traffic.levels:
+    lo, hi, cpa_lo, cpa_hi = cfg.traffic.levels[max(0, min(args.traffic_level, len(cfg.traffic.levels) - 1))]
+    cfg.traffic.count, cfg.traffic.cpa = (int(lo), int(hi)), (cpa_lo, cpa_hi)    # every world at that level
 
 
 def newest_checkpoint():
