@@ -36,6 +36,8 @@ bash tools/lab/install_user.sh --status
 
 ## B. Ask the admin once (one script, reviewed, reversible)
 
+Applied 2 Dec 2026 (with `OFFLINE_CPUS="10 11"`); verified in bug_log. The hand items below are still open.
+
 ```bash
 sudo bash tools/lab/admin_hardening.sh             # dry run: prints every change, changes nothing
 ```
@@ -102,7 +104,7 @@ the GPU was at 65 C and 90 W. In order of effect:
 
 1. **Now, no admin:** our runner keeps every job off those CPUs:
    `USV_AVOID_CPUS=10,11 python3 tools/runs/runq.py run ...` (the kernel can still use the core).
-2. **Admin, minutes:** switch the core off at every boot:
+2. **Admin, minutes (done 2 Dec):** switch the core off at every boot:
    `sudo OFFLINE_CPUS="10 11" bash tools/lab/admin_hardening.sh --apply` (costs 1 of 24 cores; undo with `--undo`).
 3. **Admin, an hour:** update the BIOS from Dell's support page for the Alienware Aurora R16 (installed: 2.12.0,
    September 2024) and choose Intel's default power settings; this caps the boost voltage that does the damage.
