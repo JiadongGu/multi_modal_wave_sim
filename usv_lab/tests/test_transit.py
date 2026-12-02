@@ -73,3 +73,12 @@ def test_reaching_beats_waiting_beats_crashing_and_near_misses_cost():
     assert drive > brush > wait > crash, (drive, brush, wait, crash)
     assert abs(wait) < 1e-6
     assert 70.0 < env.sailed.item() < 80.0                             # stopped inside the 5 m reach radius
+
+
+def test_observation_works_before_the_first_reset():
+    """Isaac Lab samples every observation once while building the managers, before any goal is placed."""
+    env = FakeEnv()
+    del env.goal_xy, env.goal_prev_dist, env.sailed
+    env.boat = types.SimpleNamespace(data=types.SimpleNamespace(root_link_quat_w=types.SimpleNamespace(torch=env.quat)))
+    assert tr.goal_error(env).shape == (1, 3)
+    tr.goal_reached(env)                                               # must not raise either

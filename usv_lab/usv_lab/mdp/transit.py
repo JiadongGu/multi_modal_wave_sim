@@ -33,7 +33,18 @@ def _u(lo_hi, n, device):
     return lo_hi[0] + (lo_hi[1] - lo_hi[0]) * torch.rand(n, device=device)
 
 
+def _goal_buffers(env: "UsvManagerEnv") -> None:
+    """Create the goal buffers on first use: Isaac Lab calls every observation once while building the managers,
+    before the first reset has placed a goal (Usv-Transit-v0 crashed on it, bug_log 2026-12-02)."""
+    if getattr(env, "goal_xy", None) is None:
+        env.goal_xy = torch.zeros(env.num_envs, 2, device=env.device)
+        env.goal_start = torch.zeros(env.num_envs, 2, device=env.device)
+        env.goal_prev_dist = torch.zeros(env.num_envs, device=env.device)
+        env.sailed = torch.zeros(env.num_envs, device=env.device)
+
+
 def goal_distance(env: "UsvManagerEnv") -> torch.Tensor:
+    _goal_buffers(env)
     return (env.goal_xy - env.boat_state().pos[:, :2]).norm(dim=-1)
 
 
@@ -53,11 +64,7 @@ def sample_goal(env: "UsvManagerEnv", env_ids) -> None:
     """After reset_boats: a goal at cfg.transit.distance, within +- cfg.transit.bearing of the start heading."""
     env_ids = _ids(env, env_ids)
     c, n = env.cfg.transit, env_ids.numel()
-    if getattr(env, "goal_xy", None) is None:
-        env.goal_xy = torch.zeros(env.num_envs, 2, device=env.device)
-        env.goal_start = torch.zeros(env.num_envs, 2, device=env.device)
-        env.goal_prev_dist = torch.zeros(env.num_envs, device=env.device)
-        env.sailed = torch.zeros(env.num_envs, device=env.device)
+    _goal_buffers(env)
     psi = yaw_of(env.boat.data.root_link_quat_w.torch[env_ids]) + _u((-c.bearing, c.bearing), n, env.device)
     r = _u(c.distance, n, env.device)
     start = env.sea_offset[env_ids, :2]                       # the boat's voyage position at reset
@@ -104,6 +111,7 @@ def place_obstacles_on_route(env: "UsvManagerEnv", env_ids) -> None:
 
 def goal_error(env: "UsvManagerEnv") -> torch.Tensor:
     """[N, 3] the goal seen from the boat: (ahead, to port) / 50 m, distance / 50 m."""
+    _goal_buffers(env)
     s = env.boat_state()
     d = env.goal_xy - s.pos[:, :2]
     psi = yaw(env)
@@ -116,6 +124,7 @@ def goal_error(env: "UsvManagerEnv") -> torch.Tensor:
 
 def goal_progress(env: "UsvManagerEnv") -> torch.Tensor:
     """Metres closer to the goal since the last step; also adds this step's distance sailed to env.sailed."""
+    _goal_buffers(env)
     s = env.boat_state()
     d = (env.goal_xy - s.pos[:, :2]).norm(dim=-1)
     r = env.goal_prev_dist - d
@@ -133,6 +142,6 @@ def near_miss(env: "UsvManagerEnv") -> torch.Tensor:
 
 def goal_reached(env: "UsvManagerEnv") -> torch.Tensor:
     """Success: the boat's centre within cfg.transit.reach_radius of the goal."""
-    if getattr(env, "goal_xy", None) is None:
+    if getattr(env, "goal_xy", None) is None:              # before the first reset: no goal yet
         return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
     return goal_distance(env) < env.cfg.transit.reach_radius
