@@ -11,6 +11,11 @@ frame so the treadmill's jumps do not show. Episodes reset by themselves. Stop i
 Keys (with the Isaac window focused): C switches between following the boat and a free camera (then the usual
 viewport controls: right-drag to look, right-drag + W/A/S/D/Q/E to fly, middle-drag to pan, wheel to zoom, F to
 frame the selection); N follows the next world's boat. --free starts with the free camera.
+
+The task's target is drawn as an orange ring of beads at its "reached" radius, 1 m above the water, with a pole at
+its centre: T2's goal, T1's slot (it moves with the tanker), the station-keeping spot, the current waypoint. Only
+this viewer draws it: the training environment never has it, and the policy's observations are unchanged.
+--no_marker leaves it out.
 tools/lab/watch.sh starts it on the lab's own screen.
 """
 
@@ -36,6 +41,7 @@ ours.add_argument("--eye", type=float, nargs=3, default=[-26.0, -16.0, 11.0], he
 ours.add_argument("--aim", type=float, nargs=3, default=[8.0, 8.0, 0.0])
 ours.add_argument("--free", action="store_true", help="start with the free camera (C toggles)")
 ours.add_argument("--picture_only", action="store_true", help="hide Isaac's side panels (shown by default)")
+ours.add_argument("--no_marker", action="store_true", help="do not draw the task's target")
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
 add_launcher_args(parser)
@@ -117,6 +123,44 @@ with launch_simulation(cfg, args):
                 ui.Workspace.show_window(name, False)
         except Exception as err:                           # panels are cosmetics: never stop the viewer for them
             print(f"WATCH could not hide the panels: {err}", flush=True)
+    # the target marker: (xy [N, 2] voyage frame, ring radius [m]) per task, or None
+    def target(env):
+        from usv_lab import mdp
+        if args.task == "Usv-Transit-v0":
+            mdp.goal_distance(env)                                     # creates the goal buffers if needed
+            return env.goal_xy, env.cfg.transit.reach_radius
+        if args.task.startswith("Usv-Refuel"):
+            return mdp.slot(env)[:, :2], env.cfg.alongside.tolerance
+        if args.task == "Usv-StationKeep-v0":
+            return mdp.station(env)[:, :2], 2.0
+        if args.task in ("Usv-Waypoints-v0", "Usv-PathFollow-v0"):
+            pts, idx = mdp.waypoints(env)
+            rows = torch.arange(env.num_envs, device=env.device)
+            return pts[rows, idx.clamp(max=pts.shape[1] - 1)], 4.0
+        return None
+
+    marker = None
+    if not args.no_marker and target(u) is not None:
+        import isaaclab.sim as sim_utils
+        from isaaclab.markers import VisualizationMarkers, VisualizationMarkersCfg
+
+        orange = sim_utils.PreviewSurfaceCfg(diffuse_color=(1.0, 0.45, 0.0), emissive_color=(0.6, 0.25, 0.0))
+        marker = VisualizationMarkers(VisualizationMarkersCfg(prim_path="/Visuals/task_target", markers={
+            "bead": sim_utils.SphereCfg(radius=0.35, visual_material=orange),
+            "pole": sim_utils.CylinderCfg(radius=0.12, height=6.0, axis="Z", visual_material=orange)}))
+        BEADS = 16
+        ring = torch.stack([torch.cos(torch.arange(BEADS) * 2 * math.pi / BEADS),
+                            torch.sin(torch.arange(BEADS) * 2 * math.pi / BEADS)], -1).to(u.device)       # [B, 2]
+        kinds = torch.tensor([0] * BEADS + [1], device=u.device).repeat(u.num_envs)
+
+    def draw_target():
+        xy, radius = target(u)
+        plot = u.scene.env_origins[:, :2] + xy - u.sea_offset[:, :2]                    # [N, 2] world
+        z0 = u.scene.env_origins[:, 2:3]
+        beads = torch.cat([plot[:, None] + radius * ring[None], (z0 + 1.0)[:, None].expand(-1, BEADS, 1)], -1)
+        pole = torch.cat([plot, z0 + 3.0], -1)[:, None]                                  # centre 3 m up: 0-6 m
+        marker.visualize(translations=torch.cat([beads, pole], 1).reshape(-1, 3), marker_indices=kinds)
+
     keyboard_in = carb.input.acquire_input_interface()
     keyboard = omni.appwindow.get_default_app_window().get_keyboard()
     keyboard_sub = keyboard_in.subscribe_to_keyboard_events(keyboard, on_key)
@@ -140,6 +184,8 @@ with launch_simulation(cfg, args):
             else:
                 actions = torch.zeros(u.num_envs, 2, device=u.device)
             obs, _, _, _, _ = wrapped.step(actions)
+            if marker is not None:
+                draw_target()
             if view.pop("reset", False):
                 focus, heading = None, None                                 # re-centre on the chosen boat
             if not view["follow"]:
