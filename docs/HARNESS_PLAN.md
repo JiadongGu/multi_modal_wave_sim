@@ -133,6 +133,7 @@ never give way). Success = goal reached without touching anything, before 75 s.
 |---|---|---|---|---|---|
 | zero / random | 0 % | | 36-41 % | | |
 | **TransitPilot (usv_core; reference)** | **69 %** | **69 %** | 30 % | 4.5 m | 0.69 |
+| PPO direct, 1,200 it (first run) | 8 % | 9 % | 41-47 % | 6.1 m | 0.62 |
 
 #### T1 status (1 Dec): built, reference result = a plain controller
 
