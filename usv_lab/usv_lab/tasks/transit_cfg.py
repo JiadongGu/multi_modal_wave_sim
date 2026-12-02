@@ -14,6 +14,7 @@ from __future__ import annotations
 import math
 
 from isaaclab.assets import RigidObjectCfg
+from isaaclab.managers import CurriculumTermCfg as CurrTerm
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
@@ -100,18 +101,35 @@ class TerminationsCfg:
     time_out = DoneTerm(func=mdp.time_out, time_out=True)
 
 
+# Traffic curriculum: (boats lo, boats hi, passing distance lo, hi [m]) per level; the last row is the full task.
+# The first run without it (8 % success) was hit by traffic in ~41 % of episodes all run: it never got a quiet start.
+TRAFFIC_LEVELS = (
+    (0, 0, 0.0, 0.0),        # 0: obstacles and the goal only
+    (1, 1, 15.0, 20.0),      # 1: one boat passing wide
+    (2, 2, 8.0, 15.0),       # 2: two boats
+    (3, 3, 4.0, 12.0),       # 3: three, closer
+    (2, 4, 0.0, 12.0),       # 4: the full task (as TrafficCfg count / cpa below, which the evaluation uses)
+)
+
+
+@configclass
+class CurriculumCfg:
+    traffic = CurrTerm(func=mdp.traffic_levels)
+
+
 @configclass
 class TransitEnvCfg(UsvFloatManagerEnvCfg):
     episode_length_s = 75.0
     sea = sea_state(3)
     scene: TransitSceneCfg = TransitSceneCfg(num_envs=16, env_spacing=150.0, replicate_physics=True)
     obstacles: ObstaclesCfg = ObstaclesCfg(count=(2, 6))
-    traffic: TrafficCfg = TrafficCfg(ego_speed=2.5, t_meet=(10.0, 30.0))
+    traffic: TrafficCfg = TrafficCfg(ego_speed=2.5, t_meet=(10.0, 30.0), levels=TRAFFIC_LEVELS)
     transit: TransitCfg = TransitCfg()
     observations: ObservationsCfg = ObservationsCfg()
     events: EventsCfg = EventsCfg()
     rewards: RewardsCfg = RewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
+    curriculum: CurriculumCfg = CurriculumCfg()
     random_episode_start = True
 
     def __post_init__(self):

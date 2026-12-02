@@ -1,0 +1,64 @@
+[
+ {
+  "name": "smoke Usv-Transit-v0 (traffic curriculum)",
+  "kind": "smoke",
+  "task": "Usv-Transit-v0",
+  "script": "usv_lab/scripts/smoke.py",
+  "args": [
+   "--task",
+   "Usv-Transit-v0",
+   "--steps",
+   "120",
+   "--num_envs",
+   "16"
+  ],
+  "timeout_s": 600
+ },
+ {
+  "name": "train Usv-Transit-v0 v2 traffic curriculum (2400 it)",
+  "kind": "train",
+  "task": "Usv-Transit-v0",
+  "script": "isaaclab:train",
+  "args": [
+   "--rl_library",
+   "skrl",
+   "--task",
+   "Usv-Transit-v0",
+   "--num_envs",
+   "1024",
+   "--max_iterations",
+   "2400"
+  ],
+  "timeout_s": 9000
+ },
+ {
+  "name": "eval Usv-Transit-v0 v2 sea state 3",
+  "kind": "eval",
+  "task": "Usv-Transit-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Transit-v0",
+   "--policy",
+   "trained",
+   "--sea_state",
+   "3"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Transit-v0 v2 sea state 5",
+  "kind": "eval",
+  "task": "Usv-Transit-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Transit-v0",
+   "--policy",
+   "trained",
+   "--sea_state",
+   "5"
+  ],
+  "timeout_s": 900
+ }
+]

@@ -145,3 +145,33 @@ def goal_reached(env: "UsvManagerEnv") -> torch.Tensor:
     if getattr(env, "goal_xy", None) is None:              # before the first reset: no goal yet
         return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
     return goal_distance(env) < env.cfg.transit.reach_radius
+
+
+
+# ---------------------------------------------------------------- traffic curriculum
+
+def traffic_plan(levels, level: torch.Tensor):
+    """For each world's level: (boats used [n], passing distance lo [n], hi [n]) from the level table
+    (rows: boats lo, boats hi, distance lo, distance hi)."""
+    table = torch.tensor(levels, dtype=torch.float32, device=level.device)[level.clamp(0, len(levels) - 1)]
+    lo, hi = table[:, 0].long(), table[:, 1].long()
+    used = lo + (torch.rand(level.numel(), device=level.device) * (hi - lo + 1).float()).long().clamp_max(hi - lo)
+    return used, table[:, 2], table[:, 3]
+
+
+def traffic_levels(env: "UsvManagerEnv", env_ids) -> torch.Tensor:
+    """Per-world traffic curriculum over cfg.traffic.levels, decided as each episode ends (before the next traffic
+    is placed). Up one level after reaching the goal without touching anything, down one after any collision;
+    a time-out keeps the level. Every world starts at level 0. Returns the mean level (a tensor: skrl logs tensors).
+    The evaluation switches curricula off, so it always scores the full task (cfg.traffic.count / cpa)."""
+    top = len(env.cfg.traffic.levels) - 1
+    if getattr(env, "traffic_level", None) is None:
+        env.traffic_level = torch.zeros(env.num_envs, dtype=torch.long, device=env.device)
+        return torch.tensor(0.0, device=env.device)
+    ids = _ids(env, env_ids)
+    tm = env.termination_manager
+    reached = tm.get_term("goal_reached")[ids]
+    hit = tm.get_term("hit_obstacle")[ids] | tm.get_term("hit_traffic")[ids]
+    lv = env.traffic_level[ids] + (reached & ~hit).long() - hit.long()
+    env.traffic_level[ids] = lv.clamp(0, top)
+    return env.traffic_level.float().mean()

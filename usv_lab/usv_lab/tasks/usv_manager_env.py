@@ -264,11 +264,18 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         u = lambda lo_hi: lo_hi[0] + (lo_hi[1] - lo_hi[0]) * torch.rand(n, device=dev)
         start = self.sea_offset[env_ids, :2]                       # the ego's voyage position at reset
         ego_speed = torch.full((n,), c.ego_speed, device=dev)
-        used = torch.randint(c.count[0], c.count[1] + 1, (n,), device=dev)
+        level = getattr(self, "traffic_level", None)
+        if level is not None and c.levels:                         # traffic curriculum: each world's own level
+            from usv_lab.mdp.transit import traffic_plan
+            used, cpa_lo, cpa_hi = traffic_plan(c.levels, level[env_ids])
+        else:
+            used = torch.randint(c.count[0], c.count[1] + 1, (n,), device=dev)
+            cpa_lo, cpa_hi = torch.full((n,), c.cpa[0], device=dev), torch.full((n,), c.cpa[1], device=dev)
         for k in range(c.slots):
             kind = torch.randint(len(c.kinds), (n,), device=dev)
             t_meet, speed = u(c.t_meet), u(c.speed)
-            cpa = u(c.cpa) * torch.where(torch.rand(n, device=dev) < 0.5, -1.0, 1.0)   # sign = side
+            cpa = (cpa_lo + (cpa_hi - cpa_lo) * torch.rand(n, device=dev)) * torch.where(
+                torch.rand(n, device=dev) < 0.5, -1.0, 1.0)            # sign = side
             pos, heading = torch.zeros(n, 2, device=dev), torch.zeros(n, device=dev)
             for i, name in enumerate(c.kinds):
                 m = kind == i

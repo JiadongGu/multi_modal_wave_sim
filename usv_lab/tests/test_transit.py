@@ -5,6 +5,7 @@ near misses cost. Same scale as the reward manager (each term x weight x dt per 
 """
 
 import importlib
+import math
 import sys
 import types
 from pathlib import Path
@@ -82,3 +83,31 @@ def test_observation_works_before_the_first_reset():
     env.boat = types.SimpleNamespace(data=types.SimpleNamespace(root_link_quat_w=types.SimpleNamespace(torch=env.quat)))
     assert tr.goal_error(env).shape == (1, 3)
     tr.goal_reached(env)                                               # must not raise either
+
+
+LEVELS = ((0, 0, 0.0, 0.0), (1, 1, 15.0, 20.0), (2, 2, 8.0, 15.0), (3, 3, 4.0, 12.0), (2, 4, 0.0, 12.0))
+
+
+def test_traffic_plan_follows_each_worlds_level():
+    level = torch.tensor([0, 1, 2, 3] + [4] * 400)
+    used, lo, hi = tr.traffic_plan(LEVELS, level)
+    assert used[:4].tolist() == [0, 1, 2, 3]
+    assert lo[:4].tolist() == [0.0, 15.0, 8.0, 4.0] and hi[:4].tolist() == [0.0, 20.0, 15.0, 12.0]
+    full = used[4:]
+    assert int(full.min()) == 2 and int(full.max()) == 4 and set(full.tolist()) == {2, 3, 4}   # all of 2..4 drawn
+
+
+def test_traffic_curriculum_promotes_clean_arrivals_and_demotes_collisions():
+    env = types.SimpleNamespace(num_envs=4, device="cpu", cfg=types.SimpleNamespace(traffic=types.SimpleNamespace(levels=LEVELS)),
+                                boat=types.SimpleNamespace(_ALL_INDICES=torch.arange(4)))
+    terms = {}
+    env.termination_manager = types.SimpleNamespace(get_term=lambda n: terms[n])
+    first = tr.traffic_levels(env, None)                                   # the first reset: everyone at 0
+    assert env.traffic_level.tolist() == [0, 0, 0, 0] and isinstance(first, torch.Tensor)
+    env.traffic_level[:] = torch.tensor([0, 2, 4, 2])
+    terms.update(goal_reached=torch.tensor([True, False, True, False]),
+                 hit_obstacle=torch.tensor([False, True, False, False]),
+                 hit_traffic=torch.tensor([False, False, False, False]))  # world 3 timed out
+    mean = tr.traffic_levels(env, torch.arange(4))
+    assert env.traffic_level.tolist() == [1, 1, 4, 2]                      # up, down, capped at the top, kept
+    assert math.isclose(mean.item(), 2.0)
