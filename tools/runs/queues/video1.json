@@ -1,0 +1,34 @@
+[
+ {
+  "name": "video refuel trained sea state 3",
+  "kind": "other",
+  "task": "Usv-Refuel-v0",
+  "script": "usv_lab/scripts/video_refuel.py",
+  "args": [
+   "--sea_state",
+   "3",
+   "--out",
+   "~/videos/refuel_ss3.mp4"
+  ],
+  "timeout_s": 1800,
+  "media": [
+   "~/videos/refuel_ss3.mp4"
+  ]
+ },
+ {
+  "name": "video refuel trained sea state 5",
+  "kind": "other",
+  "task": "Usv-Refuel-v0",
+  "script": "usv_lab/scripts/video_refuel.py",
+  "args": [
+   "--sea_state",
+   "5",
+   "--out",
+   "~/videos/refuel_ss5.mp4"
+  ],
+  "timeout_s": 1800,
+  "media": [
+   "~/videos/refuel_ss5.mp4"
+  ]
+ }
+]
