@@ -1,8 +1,8 @@
 # PLAN: what Tim asked for, as a checklist
 
 Scope: tooling to run a dynamics model (Eric's ROM, or our stand-ins) on many boats in Isaac Lab,
-add sensors, and measure how far it scales. RL itself (policies, rewards, training runs) is out of
-scope here; Cody owns that. Work top to bottom inside each section; sections B and C can run in parallel.
+add sensors, and measure how far it scales. Since late Nov also a USVBench-style RL benchmark (Tim's ask): tasks,
+baselines, training and fixed-seed evaluation (section G; current state in PROGRESS.md). Work top to bottom inside each section; sections B and C can run in parallel.
 
 Legend: `[x]` done · `[ ]` to do · **blocked:** needs someone else first.
 
@@ -76,9 +76,9 @@ Legend: `[x]` done · `[ ]` to do · **blocked:** needs someone else first.
 
 ## F. Housekeeping
 
-- [ ] Verify the treadmill jump: IMU and camera readings across a recentre (untested)
-- [ ] Spawn transient in waves: at full throttle from rest, one of 16 boats dipped to -6 m and 70 deg tilt
-      in the first 4 s, then recovered (smoke.py, Hs 0.5-2 m). Likely zero spawn velocity on a moving surface.
+- [x] Verify the treadmill jump: IMU, camera and traffic across a recentre (check_tanker E3, check_traffic K2)
+- [x] Spawn transient in waves: cause was PhysX's mass-only placeholder inertia on the first step; hull inertia now
+      authored in USD before the sim starts (2026-12-02, bug_log)
 - [ ] `usv_core`/`usv_lab` section in `docs/METHODS.md`
 - [ ] Pull request: `usv-core` → `main`, after review
 
@@ -95,6 +95,13 @@ Legend: `[x]` done · `[ ]` to do · **blocked:** needs someone else first.
       generator (head-on / crossing / overtaking at a chosen CPA and time), CPA/TCPA, lidar boxes, clearance shapes.
 - [x] Sea-state presets (`usv_core/seastate.py`): WMO heights + NATO modal periods (USNA EN400 Table 8.1), spans
       for curricula, Froude scaling, code_of(), steepness check (1/15 rule of thumb).
+- [x] P0/P1 manager-based env + term library (`usv_lab/mdp/`), 7 trainable tasks + 4 check scenes; skrl PPO.
+- [x] P2c Isaac scene: physics tanker, obstacles, scripted traffic (Wigley hulls), viewer with target marker.
+- [x] T1 refuel alongside (`Usv-Refuel-v0`): SlotKeeper reference 89/80/67/25 %; PPO 94/81/45/22 % (SS3-6).
+- [~] T2 transit (`Usv-Transit-v0`): TransitPilot reference 77/75 %; PPO v4 30/20 %. Next: longer training, asymmetric critic.
+- [ ] T3 docking.
+- [ ] Sensor tiers: IMU (0.5-1 d), lidar (3-4 d incl. speed-up), camera via teacher-student (4-6 d).
+- [ ] Container image (move work off the lab machine); scenario file (YAML stage format).
 
 ## Questions for Tim
 
