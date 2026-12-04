@@ -124,7 +124,7 @@ Each task ships:
 
 These are the reference results, not tuned policies.
 
-#### T2 status (2 Dec): built; reference = TransitPilot; PPO at 30 %
+#### T2 status (3 Dec): built; reference = TransitPilot; PPO at 52 %
 
 `Usv-Transit-v0`: goal 60-100 m ahead, 2-4 scripted boats on planned encounters (they never give way), obstacles on
 the route placed off every traffic course (2.6 of 4 on average). Success = goal reached without touching anything,
@@ -136,8 +136,10 @@ before 75 s. Layout fixed 2 Dec (earlier numbers on other layouts are not compar
 | **TransitPilot (usv_core; reference)** | **77 %** | **75 %** | 23-25 % | 0 % | 42 s |
 | PPO v3 (traffic curriculum, old rewards) | 6 % | 9 % | 38 % | 53-56 % | 51-55 s |
 | PPO v4 (+ time cost, near miss 3 m, collisions -40, noise floor) | 30 % | 20 % | 48-56 % | 22-23 % | 55 s |
+| PPO v4-resume (v4 + 3,600 it; traffic level 3.1 of 4 at the end) | 52 % | 47 % | 38-39 % | 9-16 % | 37-38 s |
 
-Next: longer training so the curriculum reaches the full task (v4 ended at level ~2.3 of 4); an asymmetric critic.
+Next: the resumed run ended at traffic level 3.1 of 4 and was still improving, so more training is still open; an
+asymmetric critic (v5).
 
 #### T1 status (1 Dec): built, reference result = a plain controller
 

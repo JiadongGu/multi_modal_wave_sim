@@ -2,11 +2,11 @@
 
 ## Now
 USV benchmark harness on Isaac Lab 3.0 has 7 trained tasks with baselines and fixed-seed evaluation; T2 transit PPO
-(v4) is at 30 % vs the controller's 77 %; lab machine idle and up since the 2 Dec 12:02 self-reboot.
+(v4-resume) is at 52 / 47 % (SS3 / SS5) vs the controller's 77 / 75 %; lab idle, up since the 2 Dec 12:02 reboot.
 
 ## Next
-1. T2: resume from v4 (`~/IsaacLab/logs/skrl/usv_transit/2026-12-02_17-52-14_ppo_torch`) with longer training so the
-   traffic curriculum reaches level 4 (it ended at ~2.3); 2,048-world cap stays. Then evaluate at SS3/SS5.
+1. T2: decide between resuming again from v4-resume (`~/IsaacLab/logs/skrl/usv_transit/2026-12-03_15-49-37_ppo_torch`,
+   agent_115200.pt; it ended at traffic level 3.1 of 4, still improving) and going to v5 first.
 2. T2 v5: asymmetric critic (`critic` obs group with time left, full traffic/obstacle lists, curriculum level, sea
    state; `separate: True`). Explainer: `asymmetric_ppo.html` in the session folder.
 3. Ask Jiadong: add the dashboard to the lab's @reboot crontab (it did not come back after the 12:02 reboot).
@@ -32,9 +32,10 @@ USV benchmark harness on Isaac Lab 3.0 has 7 trained tasks with baselines and fi
 | PathFollow | 95.3 % (was 0 %) | — |
 | T1 Refuel, PPO direct v2 | SS3 94 / SS4 81 / SS5 45 / SS6 22 % | SlotKeeper 89 / 80 / 67 / 25 % |
 | T1 Refuel, residual v4/v5 | 66-69 % at SS3 (parked) | |
-| T2 Transit, PPO v4 | SS3 30 / SS5 20 % (48-56 % collisions) | TransitPilot 77 / 75 % |
+| T2 Transit, PPO v4-resume | SS3 52 / SS5 47 % (38-39 % collisions) | TransitPilot 77 / 75 % |
 
 ## Log
+- 2026-12-03: T2 v4 resumed for 3,600 it (queue transit5): 30 / 20 % -> 52 / 47 %; curriculum reached 3.1 of 4.
 - 2026-12-03: handoff. Lab up 24 h since the 2 Dec 12:02 self-reboot; nothing training; W&B sync stopped (idle).
 - 2026-12-02: spawn kick fixed (hull inertia authored in USD before sim start; verified, autopilot heading 31 -> 1 deg).
   Traffic in the scene (kinematic Wigley workboats, checks K1-K8 pass). T1 refuel: SlotKeeper baseline tuned on a Mac
