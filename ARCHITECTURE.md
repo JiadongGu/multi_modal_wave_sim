@@ -1,0 +1,361 @@
+# multi_modal_wave_sim (usv-core): architecture
+
+Wave simulation and an RL benchmark for uncrewed surface vessels (USVs) on Isaac Lab 3.0 / Isaac Sim. Vessel
+physics (waves, buoyancy, damping, thrusters, ROM socket, lidar, obstacles, scripted traffic, baseline controllers)
+is plain batched PyTorch in `usv_core` (no Isaac imports, tested on the Mac). `usv_lab` wraps it as Isaac Lab
+manager-based environments: one env class, a term library, 11 registered task ids (7 trainable with skrl PPO, 4
+check scenes), plus scripts to evaluate, view and benchmark. `tools/` runs queued jobs on the lab GPU machine and
+shows them on a dashboard. The older Isaac Sim extension (`exts/`) is legacy reference.
+
+Last updated: 2026-12-04 (branch `usv-core`; generated and untracked: `bench/report/`, `bench/train_snaps/`).
+
+**How to keep this file living** (rule also in the repo `CLAUDE.md`): any commit that changes structure, a public
+class or function, a task definition, an observation / reward / termination / curriculum term, run tooling or a
+convention updates the matching section here in the same commit, and adds a dated line to the Change log (section
+11). Edit in place; keep one line per item; cite `path:line` for code claims; write "not checked" rather than guess.
+Results live in PROGRESS.md and docs/HARNESS_PLAN.md; section 8 only mirrors them.
+
+---
+
+## 1. Repository map
+
+```
+ARCHITECTURE.md        this file
+CLAUDE.md              commands, context files, rules for agents
+PROGRESS.md            current state, next steps, results table (read first when resuming)
+PLAN.md                Tim's asks as a checklist, sections A-G
+DECISIONS.md           settled choices (date, decision, why, rejected)
+docs/
+  HARNESS_PLAN.md      task-harness design (layers, D1-D5, phases P0-P5) + T1/T2 result tables
+  ISAAC_TEST_PLAN.md   GPU checks by section (A-J); check_* / bench_core* scripts print against it
+  LAB_PROTOCOL.md      lab machine rules: health logger, hardening, runq rules, failing CPU core
+  LAB_RECOVERY.md      bringing a dead lab machine back; reading the post-mortem
+  METHODS.md           wave + hydrodynamics method of the extension era (last updated 24 Oct 2026)
+  ROM_INTERFACE.md     contract for Eric's reduced-order model (+ rom_example.py); waiting on answers
+  CORRIDOR_SPEC.md     draft spec for Usv-Corridor-v0 (4 Dec; nothing built; untracked)
+usv_core/              pip package `usv_core` (deps: torch, numpy). Physics, pure PyTorch
+  usv_core/*.py        see section 3
+  tests/               Mac tests + sim6dof.py (CPU 6-DOF sim for controller tuning)
+usv_lab/               pip package `usv_lab` (dep: usv_core); entry point `isaaclab.tasks` -> usv_lab.tasks
+  usv_lab/tasks/       env class, base cfgs, one *_cfg.py per task, agents/*.yaml, drawn water, timing, live feed
+  usv_lab/mdp/         term library (actions, observations, rewards, terminations, events, alongside, transit)
+  usv_lab/assets.py    Wigley visual hull USD, generated from the hull formula
+  scripts/             eval, viewer, residual training, checks (check_*), diagnostics (diag_*), benchmarks
+  tests/               Mac tests with stand-in envs (no Isaac)
+exts/mmws.wave_sim/    LEGACY Isaac Sim extension (spectra, FFT/flat/wake fields, pressure buoyancy, damping,
+                       thruster, hulls, USD bridge). usv_lab does not import it; see section 7
+tools/
+  runs/                runfmt.py (run folder format), runq.py (queue runner), ingest.py, queues/*.json, tests
+  dashboard/           server.py (read-only page on :8770), doctor.py (setup check), static/, tests
+  lab/                 health.py, netwatch.py, postmortem.py, watch.sh, install_user.sh, admin_hardening.sh, tests
+  wandb_sync.py        mirrors lab skrl runs to W&B from the Mac
+  analysis/            drift_vs_velocity.py (Mac: wave drift vs held velocity, SS3-5) + drift_summary_*.csv
+  *.py, run_isaac.sh   extension-era scripts (make_hull, load_hull, make_scene, selftest, sweep_run, ...)
+bench/                 plot_results.py, plots/*.png, results/<sweep>/*.csv (tracked);
+                       report/, train_snaps/ (untracked images)
+out/                   GENERATED, git-ignored: hulls, skies, run captures; out/runs/ = wandb_sync copies
+wandb/                 GENERATED, git-ignored: W&B local run folders
+usv_lab/logs/, outputs/  git-ignored (usv_lab/.gitignore)
+```
+
+Outside the repo: `~/gz_ws/bug_log.md` (every bug and result, dated); lab clones `~/dev/mmws-usv-core` (training)
+and `~/dev/mmws-next` (viewer), both pull-only; lab skrl logs `~/IsaacLab/logs/skrl/<experiment>/<run>/`; lab run
+folders `~/runs/<id>/` (`USV_RUNS`, tools/runs/runfmt.py:25).
+
+## 2. Layers and data flow
+
+```
+TASK      objective, rewards, terminations, observations, curriculum   usv_lab/tasks/*_cfg.py + usv_lab/mdp/
+SCENARIO  vessels, obstacles, traffic, sea state                       usv_lab cfgs -> usv_core fleet/world/traffic
+ENGINE    physics, sea, sensors, treadmill                             usv_core + UsvManagerEnv
+```
+(layer names from docs/HARNESS_PLAN.md "Layers").
+
+Per policy step (30 Hz; physics 120 Hz, `decimation = 4`, `sim.dt = 1/120`, usv_manager_env_cfg.py:116-118).
+Order from the env docstring (usv_lab/usv_lab/tasks/usv_manager_env.py:1-12) and mdp/actions.py:
+
+| # | Step | Owner |
+|---|---|---|
+| 1 | `process_actions` (once): clamp action, or SlotKeeper + `residual_scale` x action | mdp/actions.py:56 |
+| 2 | lidar scan if due (every `LidarCfg.update_period` = 0.1 s), before the treadmill | `UsvManagerEnv.update_lidar` :373 |
+| 3 | treadmill: worlds whose ego is > `recenter_radius` (10 m) from plot centre shift back; offset grows | `recenter` :386, `Fleet.apply_shift` |
+| 4 | traffic advance + draw (pose writes only when rendering) | `update_traffic` :321, `usv_core.Traffic.step` |
+| 5 | drawn water update (if `draw_water_envs` > 0) | tasks/water_visual.py, water_kernel.py |
+| 6 | `apply_actions` (every substep, 4x): `Actuators.step` -> `Composite` model(BodyState, ModelContext) -> world-frame force/torque at CoM via `permanent_wrench_composer` | mdp/actions.py:82 |
+| 7 | tanker (if any): Autopilot -> its actuators -> `fleet["tanker"].wrench` | mdp/actions.py:92 |
+| 8 | PhysX integrates; `sim_time += physics_dt` | Isaac / actions.py:99 |
+| 9 | terminations, rewards (x weight x dt), curriculum on reset, reset events, observations | Isaac Lab ManagerBasedRLEnv (order inside Isaac Lab: not checked here) |
+
+Force model per vessel: `ColumnBuoyancy + HydroDamping + TwinThruster` (+ `TorchModel` ROM if `cfg.rom`; mode
+`replace` drops buoyancy and damping), usv_manager_env.py:117-128. Policy sees privileged state only (no sensor
+terms in any trained task). Timing per named part: `tasks/timing.py` (`StepTimer`, wraps physics/render/forces/...).
+
+Positions: plot frame (PhysX, near the env origin) + `sea_offset` (per-world treadmill offset, `Fleet.world_offset`)
+= voyage frame, used by the sea, goals, obstacles, traffic and observations (usv_manager_env.py:191).
+
+## 3. usv_core (usv_core/usv_core/)
+
+Every tensor has a leading batch dim N (one row per env). `__init__.py` re-exports the public names.
+
+| File | Main names | What |
+|---|---|---|
+| conventions.py | `BodyState`, `Wrench`, `quat_to_matrix`, `body_to_world`, `world_to_body`, `wxyz_to_xyzw`, `xyzw_to_wxyz` | Frames, units, quaternion order (section 7); state in, wrench out |
+| constants.py | `GRAVITY`, `WATER_DENSITY_FRESH/SALT` | Same values as the extension's globals.py |
+| spectrum.py | `pierson_moskowitz`, `jonswap`, `cos2s_spreading`, `SeaCfg`, `WaveComponents`, `sample_components` | Spectrum -> K waves per env (default 32, JONSWAP gamma 3.3, band 0.6-3 omega_p) |
+| waves.py | `WaveField` (socket), `FlatWater`, `SineWaveField`, `SeaView` | height / velocity / slope at points, per env; `select(rows)` gives a `SeaView` (row j answers with world rows[j]) |
+| seastate.py | `sea_state`, `code_of`, `steepness`, `check_steepness` | WMO codes (heights) + NATO modal periods (USNA EN400 Table 8.1) -> `SeaCfg`; Froude `scale=` |
+| hull.py | `HullCfg`, `HullGeometry`, `ColumnBuoyancy` | Hull as vertical columns (shape `wigley` or `box`); mass from displacement; inertia from gyration radii; buoyancy + wave-slope force per column |
+| damping.py | `DampingCfg`, `derived_coefficients`, `HydroDamping` | Linear + quadratic body-frame damping relative to the water, scaled by wet fraction; coefficients from the bounding box; step-stable form tau = -k nu / (1 + k dt / m) |
+| propulsion.py | `ActuatorCfg`, `Actuators`, `ThrusterCfg`, `TwinThruster` | (surge, turn) in [-1, 1] with lag/rate limit; two swivelling stern screws + small differential; no thrust when a screw is out of water |
+| model.py | `ModelContext`, `HullModel`, `ZeroModel`, `Composite` | The force-model socket; `Composite` sums named parts |
+| rom.py | `RomSpec`, `RomCfg`, `TorchModel`, `make_stand_in`, `parse_size`, `ring` | TorchScript ROM (`.pt` + `.json` spec) as a HullModel; modes add / replace / cost_only; optional history |
+| adapters.py | `ConventionAdapter`, `flu_to_frd`, `split6`, `join6`, `torque_about_com`, `body_velocity_inputs` | Wrap a model written in Fossen FRD / 6-vector tau |
+| fleet.py | `VesselGroup` (`per_world`, `sea`, `voyage_state`, `wrench`), `Fleet` (`world_offset`, `apply_shift`, `reset_worlds`) | Several vessels per world share its sea and treadmill offset |
+| world.py | `WorldObjects` (circle/capsule/box/polyline; `signed_distance`, `clearance`, `collided`), `Berths`, `VesselBoxes`, `footprint_outline`, `place_outline`, `ray_ranges` | Obstacles/docks per world, SDF distances, footprint clearance, hull boxes for lidars |
+| lidar.py | `LidarCfg`, `LidarScan`, `SeaLidar.scan(state, sea, t, objects=, vessels=, rows=, self_slot=)` | Ray march vs own sea, plus exact rays vs shapes and vessel boxes. Default 16 ch x 2 deg, 100 m |
+| traffic.py | `Traffic` (`set_steady[_rows]`, `set_waypoints`, `step`, `pose`, `boxes`, `objects`, `velocity`, `cpa`), `encounter`, `course_conflicts`, `quat_from_euler` | Scripted kinematic vessels, optional wave riding; encounter planner (head-on / crossing / overtaking at a CPA and time) |
+| autopilot.py | `AutopilotCfg`, `Autopilot`, `cruise_command`, `yaw_of`, `SlotKeeper(Cfg)`, `TransitPilot(Cfg)` | Plain controllers (below) |
+
+Controllers (autopilot.py):
+- `Autopilot` :45: cruise feed-forward + PI on speed, P on heading - D on yaw rate. Drives the tanker.
+- `SlotKeeper` :94: T1 reference. Speed = leader speed + PI on along error (max 1.5 m/s closing); heading = leader
+  heading + line of sight (20 m lookahead, cross integral). Tuned in the Mac sim (tests/test_slotkeeper.py).
+- `TransitPilot` :154: T2 reference. Scores 11 heading offsets x 2 speeds (3.0 / 1.2 m/s) = 22 candidates by
+  closest approach to obstacles (still) and traffic (holding course) within 30 s, 4 m margin, plus costs for
+  deviation, slow, port turn, switching. Velocity-obstacle style; no COLREGs beyond the starboard preference.
+
+Tests (usv_core/tests): one file per module (autopilot, conventions, damping, fleet, hull, lidar, lidar_objects,
+model_and_adapters, propulsion, rom, seastate, slotkeeper, spectrum, traffic, transitpilot, waves, world).
+Some cross-check against `exts/` when it imports (test_hull, test_damping, test_propulsion, test_spectrum).
+`sim6dof.py`: CPU 6-DOF sim of the env's force model, semi-implicit Euler at 120 Hz, controller at 30 Hz.
+
+## 4. usv_lab
+
+### 4.1 Environment
+
+- `UsvManagerEnv(ManagerBasedRLEnv)`, usv_lab/usv_lab/tasks/usv_manager_env.py:42. Used by every task id.
+  - `_init_sim` :58 wraps the first `sim.reset` to create water meshes and `_author_hull_mass` :73 (mass, inertia,
+    CoM written to USD before PhysX starts; fixes the spawn kick).
+  - `load_managers` -> `_init_usv` :106: HullGeometry, mass/inertia via tensor API, sea (`SineWaveField` or
+    `FlatWater` if `cfg.sea is None`), force `Composite`, `Actuators`, lidar, `WorldObjects` (obstacles), `Traffic`,
+    `Fleet` (ego group + optional tanker group from `_init_tanker` :165).
+  - Helpers read by terms and scripts: `boat_state`, `tanker_state`, `plot_position`, `sea_offset`, `vessel_boxes`,
+    `resample_sea`, `place_traffic`, `update_traffic`, `draw_traffic`, `tanker_gap`, `obstacle_gap`, `traffic_gap`,
+    `place_obstacle_bodies`, `update_lidar`, `recenter`, `place_tanker`.
+  - `reset` :443: with `random_episode_start`, the first reset spreads episode counters.
+- Base cfg `UsvFloatManagerEnvCfg` (tasks/usv_manager_env_cfg.py:111): 16 envs, spacing 100 m, 60 s, sea Hs 0.5-2 m
+  Tp 5-9 s, thruster 1 kN per screw, lidar on, `recenter_radius` 10 m, `capsize_up_z` 0.2, drawn water off.
+  Sub-configs there: `TankerCfg` (60 m Wigley, 25 kN/screw, 3 m/s, offset 25 m to port), `TrafficCfg` (12 m
+  workboats, 4 slots, 2-4 used, kinds, t_meet, cpa, speeds, `levels` for curriculum).
+- Scene `UsvSceneCfg` (tasks/usv_env_cfg.py): ego hull `HULL` (Wigley 6.10 x 2.72 m, draft 0.60, freeboard 0.40,
+  columns 8x4), `TANKER`, `TRAFFIC` hulls; IMU at the deck; `top_cam` 128x96 rgb + depth; dome + sun; backdrop.
+  Hull bodies have no collision shape; `USV_HULL_VISUAL=box|wigley` (default wigley) changes only the picture.
+  Obstacle slots: tasks/obstacles_cfg.py `SLOTS` (4 pillars, 2 pontoons, kinematic, parked at z = -100 when unused).
+
+### 4.2 Registered task ids (tasks/__init__.py)
+
+All use entry point `usv_manager_env:UsvManagerEnv`. Base policy obs for every task: `body_lin_vel` (3),
+`body_ang_vel` (3), `gravity_in_body` (3), `actuator_state` (2); the extra term is listed. Base terminations:
+`capsized`, `not_finite`, `time_out` (truncation). Trained tasks turn lidar, IMU and camera off.
+
+| Task id | Cfg | Ep. | Extra obs | Rewards (weight) | Extra terminations | Curriculum | Agent YAML |
+|---|---|---|---|---|---|---|---|
+| Usv-Float-v0 (check) | usv_manager_env_cfg:UsvFloatManagerEnvCfg | 60 s | - | zero_reward (1) | - | - | - |
+| Usv-Float-Tanker-v0 (check) | float_tanker_cfg:FloatTankerEnvCfg | 60 s | - | zero | touched_tanker, lost_tanker (80 m) | - | - |
+| Usv-Float-Obstacles-v0 (check) | obstacles_cfg:FloatObstaclesEnvCfg | 60 s | - | zero | hit_obstacle | - | - |
+| Usv-Float-Traffic-v0 (check) | traffic_cfg:FloatTrafficEnvCfg | 60 s | nearest_traffic k=2 (10) | zero | hit_traffic | - | - |
+| Usv-HoldCourse-v0 | hold_course_cfg:HoldCourseEnvCfg | 30 s | course_error (3) | track_speed (1), track_heading (1), action_rate (-0.05) | - | - | skrl_hold_course_ppo |
+| Usv-StationKeep-v0 | station_keep_cfg:StationKeepEnvCfg | 40 s | station_error (5) | station_progress (1), track_station (1), station_heading (0.5), action_rate (-0.05) | left_station (40 m) | - | skrl_station_keep_ppo |
+| Usv-Waypoints-v0 | waypoints_cfg:WaypointsEnvCfg | 60 s | waypoint_targets (5) | waypoint_progress (10; bonus 10, radius 4 m), action_rate (-0.05) | done = all_waypoints_reached | - | skrl_waypoints_ppo |
+| Usv-PathFollow-v0 | waypoints_cfg:PathFollowEnvCfg | 60 s | waypoint_targets (5) | as Waypoints + off_line (-0.1, deadband 1 m) | done | - | skrl_path_follow_ppo |
+| Usv-Refuel-v0 (T1) | refuel_cfg:RefuelEnvCfg | 90 s | alongside_error (7) | slot_progress (10), slot_position (1), slot_heading (0.3), slot_speed (0.3), slot_hold (0.5), ended_badly (-50), ended_by touched_tanker (-150), action_rate (-0.05) | touched_tanker, lost_tanker (60 m) | sea_state_levels (3-6, promote 0.6, demote 0.2) | skrl_refuel_ppo |
+| Usv-Refuel-Residual-v0 | refuel_cfg:RefuelResidualEnvCfg | 90 s | + base_command (2) | as Refuel + residual_size (-0.1) | as Refuel | promote 0.8 | skrl_refuel_residual_ppo |
+| Usv-Transit-v0 (T2) | transit_cfg:TransitEnvCfg | 75 s | goal_error (3), nearest_obstacles k=3 (9), nearest_traffic k=2 (10) | goal_progress (10), time_spent (-0.2), near_miss (-0.5), ended_by goal_reached (300), hit_obstacle (-1200), hit_traffic (-1200), action_rate (-0.05) | hit_obstacle, hit_traffic, goal_reached | traffic_levels (TRAFFIC_LEVELS, 5 rows) | skrl_transit_ppo |
+
+Task goals and set-up (from each cfg's docstring):
+- HoldCourse: target speed 0.5-3 m/s and any heading per episode (`sample_course`); 1,024 envs; all seas drawn.
+  StationKeep, Waypoints, PathFollow inherit HoldCourse's settings (1,024 envs, `draw_water_envs = 100_000`).
+- StationKeep: station 2-10 m away with a heading (`sample_station`).
+- Waypoints / PathFollow: chain of 4 waypoints, legs 15-25 m, turns up to +-1 rad (`sample_waypoints`).
+- Refuel: tanker 60 m Wigley, physics-driven, 3 m/s, starts 25 m to port (+-10 m along, +-5 m across); slot
+  `AlongsideCfg.slot = (0, -25)` in the tanker frame (25 m to starboard), tol 2 m / 10 deg; ego starts at
+  2-3.5 m/s (`reset_alongside`); sea `sea_state(3)` then curriculum. Residual: `residual_scale = 0.5` on SlotKeeper.
+- Transit: goal 60-100 m within +-20 deg of start heading, reach radius 5 m; 2-6 obstacles along the route (up to
+  12 m off the line, >= 15 m from start and goal, re-drawn off traffic courses, `obstacle_tries` 8); traffic
+  planned for ego 2.5 m/s, t_meet 10-30 s; env spacing 150 m; sea `sea_state(3)`. TRAFFIC_LEVELS: 0 = no boats,
+  1 = one wide, 2 = two, 3 = three closer, 4 = full task (2-4 boats, CPA 0-12 m).
+
+Curricula: `sea_state_levels` (mdp/alongside.py:157) up one level after a timed-out episode held >= promote,
+down after an early end or held < demote. `traffic_levels` (mdp/transit.py:195) up after goal without contact,
+down after any collision, time-out keeps. Both return the mean level as a tensor. Eval and viewer set
+`cfg.curriculum = None` (eval scores the full task).
+
+Termination names read by other code (rename = update these): `goal_reached`, `hit_obstacle`, `hit_traffic`
+(transit.traffic_levels, eval_task.py:163, Transit rewards via `ended_by`); `touched_tanker` (Refuel reward
+`ended_by`); `time_out` (curricula via `termination_manager.time_outs`).
+
+Agent YAMLs (tasks/agents/): all skrl PPO, seed 42, shared policy/value (`separate: False`), [128, 128] layers,
+32 rollouts, 5 epochs, 4 mini-batches, lambda 0.95, lr 3e-4 (residual: 1e-4 fixed, `initial_log_std` -1),
+`discount_factor` 0.998 except HoldCourse 0.99. Timesteps: HoldCourse 9,600 (300 it); StationKeep, Waypoints,
+PathFollow 19,200 (600 it); Refuel, Refuel-Residual, Transit 38,400 (1,200 it). Log dir `usv_<task>`.
+
+### 4.3 mdp term library (usv_lab/usv_lab/mdp/)
+
+Rule: nothing in mdp/ may import `isaaclab.envs` (settings files import mdp before Isaac starts; mdp/__init__.py).
+
+- actions.py: `UsvThrustAction` / `UsvThrustActionCfg(residual_scale=None)`; action dim 2 (surge, turn).
+- observations.py: `body_lin_vel`, `body_ang_vel`, `gravity_in_body`, `actuator_state`, `yaw`, `course`,
+  `course_error`, `to_body_xy`, `station`, `station_error`, `waypoints`, `waypoint_targets`, `nearest_obstacles(k)`,
+  `nearest_traffic(k)`. Distances scaled (/10 m, /20 m); no noise.
+- rewards.py: `zero_reward`, `track_speed`, `track_heading`, `action_rate`, `track_station`, `station_heading`,
+  `waypoint_progress` (stateful), `line_distance`, `cross_track` (do not use as positive per-step pay), `off_line`
+  (cost), `station_progress`.
+- terminations.py: `capsized`, `not_finite`, `time_out`, `touched_vessel`, `vessel_too_far`,
+  `all_waypoints_reached`, `left_station`, `hit_obstacle`, `hit_traffic` (all distance checks, no contact physics).
+- events.py: `create_water`, `reset_boats` (new sea, offset 0, ego on the wave surface, places tanker and traffic),
+  `sample_course`, `sample_station`, `sample_waypoints`, `place_obstacles`.
+- alongside.py (T1): `slot`, `slot_errors`, `in_slot`, `alongside_error`, `base_command`, `slot_progress`,
+  `slot_position`, `slot_heading`, `slot_speed`, `slot_hold` (keeps `env.slot_time`), `residual_size`,
+  `ended_badly`, `ended_by(term)`, `reset_alongside`, `sea_state_levels`.
+- transit.py (T2): `goal_distance`, `nearest_gap`, `sample_goal`, `place_obstacles_on_route`, `replace_traffic`
+  (exported, not used by any cfg), `time_spent`, `goal_error`, `goal_progress`, `near_miss`, `goal_reached`,
+  `traffic_plan`, `traffic_levels`.
+
+Other usv_lab modules: tasks/water_visual.py (one water mesh per env, from usv_core's sea, written into Fabric via
+usdrt), tasks/water_kernel.py (Warp kernel for that on the GPU), tasks/live_feed.py (feed for scripts/live_view.py),
+tasks/timing.py, assets.py (`wigley_usd`).
+
+### 4.4 Scripts (usv_lab/scripts/, run with `./isaaclab.sh -p <repo>/usv_lab/scripts/<x>.py`)
+
+- eval_task.py: fixed-seed eval, one episode per boat; `--task --policy trained|zero|random|autopilot --run
+  --checkpoint --sea_state --num_envs 64 --seed 11 --out`. Prints `EVAL RESULT <task> <policy>: success X % ...`,
+  writes JSON to `<run>/eval`. `autopilot` = SlotKeeper (Refuel) or TransitPilot (Transit). Success rules: its
+  docstring (eval_task.py:6-17).
+- watch_policy.py: viewer playing the newest checkpoint, reloads every `--reload_s`; keys C (free camera), N (next
+  world); `--traffic_level`, `--no_marker`, `--free`; treadmill off unless `--treadmill` (`recenter_radius` 400).
+- train_residual.py: Isaac Lab skrl train with the action head zeroed (residual tasks).
+- video_refuel.py, eval_course.py, snapshot.py, view.py, live_view.py (plain python3), smoke.py.
+- check_*.py (lidar, objects, sensors, tanker, traffic, water) and bench_core*.py: ISAAC_TEST_PLAN.md sections.
+- diag_*.py (line, refuel, spawn, torque): one-off investigations.
+- bench.py (one benchmark row to CSV), sweep.py (grid of bench.py runs).
+
+Tests (usv_lab/tests, no Isaac): test_alongside, test_rewards, test_transit (scripted episodes on stand-in envs:
+good > lazy > wait > crash), test_assets, test_water_kernel (Warp on CPU).
+
+## 5. Tooling
+
+- Run queue `tools/runs/runq.py run|check <queue.json>`; `touch ~/runs/STOP` stops after the current job. Jobs
+  may only run repo scripts or `isaaclab:train` / `isaaclab:play`. Rules (runq.py:33-40, 223-260):
+  health logger must have written within 180 s (else refuse; `USV_ALLOW_NO_HEALTH=1` overrides); jobs with
+  `--num_envs` > `USV_MAX_ENVS` (default 2048) are skipped; GPU >= 83 C waits for < 75 C (max 30 min); 12 s gap
+  between jobs (`USV_QUEUE_GAP`); a segfault within 90 s with no results is retried once; `USV_AVOID_CPUS=10,11`
+  runs jobs under `taskset` off those CPUs. Run folders: `tools/runs/runfmt.py` (`~/runs/<id>/run.json`, log.txt,
+  checks.jsonl); `queue_state.json` in the root.
+- Queues: `tools/runs/queues/*.json` (one per batch: refuel1-8, transit1-6, wpt4, path3/4, ...).
+- Lab workflow (docs/LAB_PROTOCOL.md): pull-only clones, never push from the lab; queues run in tmux with
+  `USV_AVOID_CPUS=10,11 python3 tools/runs/runq.py run <queue>`; after an outage run postmortem.py and
+  `install_user.sh --at-boot`; admin hardening applied 2 Dec (CPUs 10/11 offline, panic reboot, watchdog, 350 W).
+- Dashboard: `python3 tools/dashboard/server.py` on the lab (127.0.0.1:8770, read-only; launch off by default);
+  tunnel from the Mac (command in LAB_PROTOCOL.md D). `doctor.py` = setup check.
+- W&B: `~/.venvs/wandb/bin/python tools/wandb_sync.py --recent 12 [--watch 300]` on the Mac; copies lab logs into
+  `out/runs/`, key from `WANDB_API_KEY` or Keychain service `wandb`; project astra-rl/usv-benchmark.
+- Analysis (Mac): `PYTHONPATH=usv_core python3 tools/analysis/drift_vs_velocity.py [--quick]` (~19 min full,
+  ~3 min quick); results in docs/CORRIDOR_SPEC.md "Wave drift".
+- Viewer on the lab: `bash tools/lab/watch.sh <task> [args]` from `~/dev/mmws-next` (tmux session `watch`).
+- Tests (Mac): `PYTHONPATH=usv_core python3 -m pytest usv_core/tests usv_lab/tests tools/runs/test_runs.py -q`;
+  also `tools/lab/test_lab_tools.py`, `tools/dashboard/test_dashboard.py`. All five together: 229 passed, ~4 min
+  (Mac, 2026-12-04). GPU checks: ISAAC_TEST_PLAN.md.
+
+## 6. Conventions and invariants
+
+- Batches: leading dim N, one row per env (usv_core/usv_core/conventions.py:1-7).
+- Units: SI only, radians; deg/s from USD converted at the env boundary (conventions.py:9-12).
+- Frames: world z up; env-local = world minus `scene.env_origins`; body FLU at the CoM: x bow, y port, z up
+  (conventions.py:14-28). Fossen FRD only through `adapters.py`. Pitch bow-up is negative
+  (usv_manager_env.py:426). Hull frame: origin midship on the design waterline; `HullCfg.com` measured from it
+  (hull.py:65); the rigid body origin is the CoM = bounding-box centre (usv_env_cfg.py docstring).
+- Quaternions: (x, y, z, w) in usv_core and Isaac Lab 3.0; (w, x, y, z) in USD and `exts/`; convert only with
+  `wxyz_to_xyzw` / `xyzw_to_wxyz` (conventions.py:30-35).
+- Actions: (surge, turn) in [-1, 1]; turn +1 = full helm to port (propulsion.py:13-15).
+- Wrench: world frame, torque about the CoM (conventions.py:129).
+- Timing: physics 120 Hz, policy 30 Hz (decimation 4), lidar 10 Hz, camera 30 Hz.
+- Discount 0.998 (~17 s horizon at 30 Hz) for multi-second tasks; 0.99 is ~3 s (DECISIONS.md, 2026-12-01).
+- Reward manager multiplies each term by weight x dt: a one-off bonus of B needs weight ~30 B (transit_cfg.py
+  RewardsCfg comments). skrl logs only tensors from `extras["log"]` (alongside.py:161-163).
+- Every reward change is checked on the Mac with scripted episodes before GPU time (DECISIONS.md; usv_lab/tests).
+- A per-step payment in a task that ends on success makes waiting optimal; use progress + costs (waypoints_cfg.py).
+- Collisions are distance checks on usv_core tables (`WorldObjects`, `Traffic`, footprint outline); hulls have no
+  collision shapes; obstacles and traffic bodies are kinematic and drawn only.
+- Treadmill: voyage position = plot position + `sea_offset`; one offset per world shared by all its vessels.
+- Hull mass/inertia must be authored in USD before the sim starts (`_author_hull_mass`); else first-step spin.
+- Terms that read per-episode buffers create them lazily: Isaac Lab calls every observation once while building
+  the managers, before the first reset (transit.py:36-38).
+- mdp/ must not import `isaaclab.envs`.
+- Plain controllers are the reference result for hard tasks; a policy counts only if it beats one (DECISIONS.md).
+- Lab: 2,048-world cap; jobs off CPUs 10/11; training headless, viewer separate.
+
+## 7. Legacy and outside pieces
+
+- `exts/mmws.wave_sim`: earlier Isaac Sim extension (spectra PM/JONSWAP/ECKV, FFT/flat/wake fields, pressure
+  buoyancy, damping, twin-screw thruster, hulls, USD bridge, UI). `usv_core` and `usv_lab` packages do not import
+  it (grep, 2026-12-04); usv_core damping/thruster/spectrum follow its formulas; some usv_core tests and
+  tools/make_hull.py, tools/selftest.py, tools/run_isaac.sh use it. METHODS.md documents it.
+- `~/gz_ws/src/asv_wave_sim` (gz-waves, Gazebo/ROS side): outside this repo; legacy for this work (per the
+  architecture session; not checked).
+
+## 8. Current results (copied from PROGRESS.md "Results", 2026-12-04)
+
+eval_task.py, 64 boats, seed 11.
+
+| Task | Result | Reference |
+|---|---|---|
+| HoldCourse | 89 % | - |
+| StationKeep | 87.5 % (was 28 %) | - |
+| Waypoints | 73.4 % (3.61 of 4) | - |
+| PathFollow | 95.3 % (was 0 %) | - |
+| T1 Refuel, PPO direct v2 | SS3 94 / SS4 81 / SS5 45 / SS6 22 % | SlotKeeper 89 / 80 / 67 / 25 % |
+| T1 Refuel, residual v4/v5 | 66-69 % at SS3 (parked) | |
+| T2 Transit, PPO v4-resume | SS3 52 / SS5 47 % (38-39 % collisions) | TransitPilot 77 / 75 % |
+
+Where results live: docs/HARNESS_PLAN.md (T1/T2 tables with all versions), `~/gz_ws/bug_log.md`, W&B
+astra-rl/usv-benchmark, lab `~/IsaacLab/logs/skrl/usv_<task>/<run>/` (checkpoints, `eval/*.json`), lab `~/runs/`
+(dashboard), scaling sweeps in `bench/results/<sweep>/` with plots in `bench/plots/`.
+
+## 9. Known limitations and open issues
+
+From PROGRESS.md / PLAN.md / docs, 2026-12-04:
+- T2 PPO (52 / 47 %) below TransitPilot (77 / 75 %); next: resume again or v5 asymmetric critic.
+- Isaac vs Mac TransitPilot gap (77 vs 81 %) not explained; 2 Dec 12:01 lab crash cause unknown; drift realism
+  unverified (ask Eric).
+- Dashboard not in the lab's @reboot crontab.
+- Residual RL on SlotKeeper parked (DECISIONS 2026-12-02).
+- usv_core forces ~16 ms/step from many small GPU launches (torch.compile / CUDA graphs untried); lidar on waves
+  77 ms/step and camera read-out 63 ms/step at 1,024 boats (PLAN.md D).
+- 80 m water patch edge visible to ~0.3 % of cameras in Hs 1.5-2 m (PLAN.md C).
+- Not built: plain-Fossen switch, BEM model, added mass, radar, BlueBoat mesh hull, T3 docking, sensor tiers,
+  container image, Usv-Corridor-v0 (docs/CORRIDOR_SPEC.md). ROM interface blocked on Eric/Tim answers.
+- Traffic never gives way; TransitPilot has no COLREGs beyond a starboard preference.
+- Linear wave theory: no breaking; `check_steepness` warns on steep seas (seastate.py:103).
+- No code TODO/FIXME markers found in usv_core, usv_lab or tools (grep, 2026-12-04).
+
+## 10. Architecture notes from the ASV Wave Sim architecture session
+
+Received 2026-12-04 and merged into sections 2, 3, 6 and 7 after checking against the code. Kept here: design
+choices and rejected alternatives not stated elsewhere in this file.
+- Physics in pure torch: testable without Isaac, one batched model for all worlds, a ROM swaps in as another
+  `HullModel`. Cost: the ~16 ms/step of small kernel launches (future: torch.compile / CUDA graphs or a Warp
+  rewrite).
+- Drawn water: one mesh per world following its boat, heights from the same sea object, written straight into
+  Fabric via usdrt, because Fabric is filled from USD only at sim reset (water_visual.py:19-24). Meshes must exist
+  before the first `sim.reset`, hence `_init_sim` wraps it; "prestartup" events are refused with replicated scenes.
+- Per-world sea queries: `sea.height(xy [W, P, 2], t)`; `VesselGroup` rows read their world's sea through `SeaView`.
+- Stateful reward terms (progress) keep previous-step tensors on the env; the session flagged inference-mode vs
+  in-place pitfalls there (not found in code comments; not checked).
+- Rejected: direct env (manager-based chosen, D1); prestartup events; rendering training worlds (separate viewer).
+- Mac 6-DOF sim (`usv_core/tests/sim6dof.py`) is the controller-tuning tool; with the old
+  refuel-autopilot settings it gives 3.87 m RMS slot error, exactly Isaac's 3.87 m (~/gz_ws/bug_log.md, 1 Dec).
+
+## 11. Change log
+
+- 2026-12-04: tools/analysis/drift_vs_velocity.py + drift summary; corridor spec draft (docs/CORRIDOR_SPEC.md).
+- 2026-12-04: created (85532f7); merged the architecture session's notes (section 10).
