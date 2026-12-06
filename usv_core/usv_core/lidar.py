@@ -42,6 +42,8 @@ class LidarCfg:
     march_steps: int = 32
     refine_steps: int = 10
     wave_bound: float = 15.0                            # [m] height limit for a sea that does not report one
+    backend: str = "auto"                               # wave search: "torch", "warp" (one GPU kernel per ray,
+                                                        # lidar_warp.py) or "auto" (warp when it can run here)
 
 
 @dataclass
@@ -66,6 +68,34 @@ class SeaLidar:
     @property
     def num_rays(self) -> int:
         return self.directions.shape[0]
+
+    def _torch_sea_ranges(self, above_water, start, end, n, r, o):
+        c = self.cfg
+        submerged = above_water(torch.zeros(n, r, device=o.device, dtype=o.dtype)) <= 0.0
+        searching = (end > start) & ~submerged
+        low = start.clone()
+        high = end.clone()
+        found = torch.zeros_like(searching)
+        previous = start.clone()
+        for step in range(1, c.march_steps + 1):
+            s = start + (end - start) * step / c.march_steps
+            crossed = searching & ~found & (above_water(s) <= 0.0)
+            low = torch.where(crossed, previous, low)
+            high = torch.where(crossed, s, high)
+            found |= crossed
+            previous = s
+            if not bool((searching & ~found).any()):
+                break
+
+        for _ in range(c.refine_steps):
+            middle = 0.5 * (low + high)
+            below = above_water(middle) <= 0.0
+            high = torch.where(below, middle, high)
+            low = torch.where(below, low, middle)
+
+        ranges = torch.where(found, high, torch.full_like(high, math.inf))
+        ranges = torch.where(submerged, torch.zeros_like(ranges), ranges)
+        return ranges
 
     def scan(self, state: BodyState, sea, t, objects=None, vessels=None, rows=None, self_slot=None) -> LidarScan:
         """One scan for every row of `state`. Rays stop at the first thing they hit: the sea and, if given,
@@ -97,30 +127,15 @@ class SeaLidar:
         start = torch.where(level, torch.zeros_like(start), start)
         end = torch.where(level, torch.where(inside, torch.full_like(end, c.max_range), torch.full_like(end, -1.0)), end)
 
-        submerged = above_water(torch.zeros(n, r, device=o.device, dtype=o.dtype)) <= 0.0
-        searching = (end > start) & ~submerged
-        low = start.clone()
-        high = end.clone()
-        found = torch.zeros_like(searching)
-        previous = start.clone()
-        for step in range(1, c.march_steps + 1):
-            s = start + (end - start) * step / c.march_steps
-            crossed = searching & ~found & (above_water(s) <= 0.0)
-            low = torch.where(crossed, previous, low)
-            high = torch.where(crossed, s, high)
-            found |= crossed
-            previous = s
-            if not bool((searching & ~found).any()):
-                break
-
-        for _ in range(c.refine_steps):
-            middle = 0.5 * (low + high)
-            below = above_water(middle) <= 0.0
-            high = torch.where(below, middle, high)
-            low = torch.where(below, low, middle)
-
-        ranges = torch.where(found, high, torch.full_like(high, math.inf))
-        ranges = torch.where(submerged, torch.zeros_like(ranges), ranges)
+        ranges = None
+        if c.backend in ("warp", "auto"):
+            from . import lidar_warp
+            if lidar_warp.available(o.device):
+                ranges = lidar_warp.sea_ranges(origin, d, sea, t, start, end, c.march_steps, c.refine_steps)
+            elif c.backend == "warp":
+                raise RuntimeError("LidarCfg.backend='warp' needs the warp package and a CUDA device")
+        if ranges is None:                                  # torch reference path (also seas the kernel lacks)
+            ranges = self._torch_sea_ranges(above_water, start, end, n, r, o)
         if objects is not None or vessels is not None:
             from .world import BOX, ray_ranges
 

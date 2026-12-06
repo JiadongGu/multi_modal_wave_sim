@@ -1,0 +1,16 @@
+[
+ {
+  "name": "check lidar warp vs torch 2048 boats SS3/SS5",
+  "kind": "check",
+  "task": "none",
+  "script": "usv_lab/scripts/check_lidar_warp.py",
+  "args": [
+   "--boats",
+   "2048",
+   "--seas",
+   "3",
+   "5"
+  ],
+  "timeout_s": 1800
+ }
+]

@@ -1,0 +1,19 @@
+[
+ {
+  "name": "profile lidar (auto = warp) and labels 2048 boats SS0/3/5 (after v5)",
+  "kind": "other",
+  "task": "none",
+  "script": "usv_lab/scripts/profile_sensing.py",
+  "args": [
+   "--boats",
+   "2048",
+   "--repeat",
+   "5",
+   "--seas",
+   "0",
+   "3",
+   "5"
+  ],
+  "timeout_s": 2400
+ }
+]
