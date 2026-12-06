@@ -49,7 +49,8 @@ tools/
   dashboard/           server.py (read-only page on :8770), doctor.py (setup check), static/, tests
   lab/                 health.py, netwatch.py, postmortem.py, watch.sh, install_user.sh, admin_hardening.sh, tests
   wandb_sync.py        mirrors lab skrl runs to W&B from the Mac
-  analysis/            drift_vs_velocity.py (Mac: wave drift vs held velocity, SS3-5) + drift_summary_*.csv
+  analysis/            drift_vs_velocity.py (Mac: wave drift vs held velocity, SS3-5) + drift_summary_*.csv;
+                       encounter_fairness.py (Mac: unavoidable T2 traffic encounters) + encounter_summary_*.csv
   *.py, run_isaac.sh   extension-era scripts (make_hull, load_hull, make_scene, selftest, sweep_run, ...)
 bench/                 plot_results.py, plots/*.png, results/<sweep>/*.csv (tracked);
                        report/, train_snaps/ (untracked images)
@@ -327,6 +328,10 @@ astra-rl/usv-benchmark, lab `~/IsaacLab/logs/skrl/usv_<task>/<run>/` (checkpoint
 
 ## 9. Known limitations and open issues
 
+- T2 traffic placement can make unwinnable scenes: 5.3-5.4 % of full-task scenes hold an overtaking boat no escape
+  avoids (planned for an ego already at 2.5 m/s; placement never checks traffic against the ego). Fix proposed
+  (overtaking t_meet floor for >= 50 m closing distance), not applied (tools/analysis/encounter_fairness.py).
+- Thruster model is symmetric: full astern reaches the same 5.3 m/s as ahead.
 From PROGRESS.md / PLAN.md / docs, 2026-12-04:
 - T2 PPO (52 / 47 %) below TransitPilot (77 / 75 %); next: resume again or v5 asymmetric critic.
 - Isaac vs Mac TransitPilot gap (77 vs 81 %) not explained; 2 Dec 12:01 lab crash cause unknown; drift realism
@@ -361,6 +366,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-05: tools/analysis/encounter_fairness.py (+ summaries): 5.3 % of T2 full-task scenes unwinnable (overtaking).
 - 2026-12-05: Usv-Transit-Critic-v0 (T2 v5, privileged critic); mdp.time_left / traffic_level_obs / sea_hs; usv_lab/scripts/profile_sensing.py (GPU timing of lidar and labels); viewer stopped on the lab.
 - 2026-12-05: usv_core/safe_speed.py (safe-speed labels) + tests/test_safe_speed.py.
 - 2026-12-05: usv_lab/scripts/video_transit.py (T2 videos).

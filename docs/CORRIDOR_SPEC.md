@@ -65,6 +65,9 @@ reward; exact labels are a fair first step.
 - Traffic: kinematic workboats on lanes along the channel in both directions, turning back at the ends; a few
   crossing. Count and speed set by the curriculum level. They never give way (as in T2).
 - Ego: our full boat model (thrusters, 6-DOF in waves), 30 control steps/s. Start at one end, goal at the other.
+- Fair placement (from the T2 encounter check, 5 Dec): never place a boat that no escape can avoid. Check each
+  placed boat against the ego (start gap, closing distance; T2 needed >= ~50 m for overtakers), not only against
+  other traffic and obstacles. Note the thruster model gives full astern the same 5.3 m/s as ahead (unrealistic).
 - Episode ends on: goal reached, any contact, capsize, time-out (set from channel length and cruise speed).
 
 ## Sensors and policy input
@@ -226,7 +229,9 @@ Status in brackets.
 3a. T2 v5, privileged critic (`Usv-Transit-Critic-v0`: critic sees every obstacle and boat, time left, traffic
    level, Hs; separate value net). Tests the critic idea the corridor will use in every stage. [built 5 Dec,
    c7376ba; queued transit_critic1: smoke, 2,048 x 2,400 it, eval SS3/SS5]
-3b. T2 encounter fairness (are some encounters unavoidable?). [running, Mac]
+3b. T2 encounter fairness. [done 5 Dec: 5.3-5.4 % of full-task scenes hold an unavoidable overtaking boat
+   (planned for an ego already at speed, starting 5-20 m behind); fix proposed, not applied. Corridor rule: every
+   traffic boat must be avoidable by some escape when placed (minimum closing distance ~50 m for overtakers).]
 3c. Full lidar: profile, speed up, policy input, detection rate (section "Sensors"). [profiling on the lab]
 4. Corridor world, flat scan, task config; Mac reward check; baselines.
 5. Stage 1 and the shortcut in the corridor on the lab (2,048 worlds).
