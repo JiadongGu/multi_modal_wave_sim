@@ -234,6 +234,8 @@ tasks/timing.py, assets.py (`wigley_usd`).
 - watch_policy.py: viewer playing the newest checkpoint, reloads every `--reload_s`; keys C (free camera), N (next
   world); `--traffic_level`, `--no_marker`, `--free`; treadmill off unless `--treadmill` (`recenter_radius` 400).
 - train_residual.py: Isaac Lab skrl train with the action head zeroed (residual tasks).
+- video_transit.py: T2 clip of one checkpoint (--checkpoint, --label), one clip per world + a grid, goal ring,
+  outcome frozen per world (queue video4).
 - video_refuel.py, eval_course.py, snapshot.py, view.py, live_view.py (plain python3), smoke.py.
 - check_*.py (lidar, objects, sensors, tanker, traffic, water) and bench_core*.py: ISAAC_TEST_PLAN.md sections.
 - diag_*.py (line, refuel, spawn, torque): one-off investigations.
@@ -357,5 +359,6 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-05: usv_lab/scripts/video_transit.py (T2 videos).
 - 2026-12-04: tools/analysis/drift_vs_velocity.py + drift summary; corridor spec draft (docs/CORRIDOR_SPEC.md).
 - 2026-12-04: created (85532f7); merged the architecture session's notes (section 10).

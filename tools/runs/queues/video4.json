@@ -1,0 +1,46 @@
+[
+ {
+  "name": "video Usv-Transit-v0 PPO v4 sea state 3",
+  "kind": "other",
+  "task": "Usv-Transit-v0",
+  "script": "usv_lab/scripts/video_transit.py",
+  "args": [
+   "--checkpoint",
+   "/home/multy-surya/IsaacLab/logs/skrl/usv_transit/2026-12-02_17-52-14_ppo_torch/checkpoints/agent_76800.pt",
+   "--label",
+   "PPO v4",
+   "--sea_state",
+   "3",
+   "--worlds",
+   "6",
+   "--out",
+   "~/videos/transit_v4_ss3.mp4"
+  ],
+  "timeout_s": 1800,
+  "media": [
+   "~/videos/transit_v4_ss3.mp4"
+  ]
+ },
+ {
+  "name": "video Usv-Transit-v0 PPO v4-resume sea state 3",
+  "kind": "other",
+  "task": "Usv-Transit-v0",
+  "script": "usv_lab/scripts/video_transit.py",
+  "args": [
+   "--checkpoint",
+   "/home/multy-surya/IsaacLab/logs/skrl/usv_transit/2026-12-03_15-49-37_ppo_torch/checkpoints/agent_115200.pt",
+   "--label",
+   "PPO v4-resume",
+   "--sea_state",
+   "3",
+   "--worlds",
+   "6",
+   "--out",
+   "~/videos/transit_v4resume_ss3.mp4"
+  ],
+  "timeout_s": 1800,
+  "media": [
+   "~/videos/transit_v4resume_ss3.mp4"
+  ]
+ }
+]

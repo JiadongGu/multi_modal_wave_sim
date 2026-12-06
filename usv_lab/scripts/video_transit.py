@@ -1,0 +1,200 @@
+"""Video of a trained Usv-Transit-v0 (T2) policy: the boat crosses to its goal past obstacles and traffic, in waves.
+
+    ./isaaclab.sh -p <repo>/usv_lab/scripts/video_transit.py --checkpoint <skrl run>/checkpoints/agent_N.pt
+        [--label "PPO v4"] [--sea_state 3] [--worlds 6] [--seconds 75] [--res 640 360] [--seed 11]
+        [--out ~/videos/transit.mp4] [--eye -30 -18 28] [--aim 20 0 0] [--speedup 1]
+
+Full task, as eval_task.py scores it: curriculum off, same seed, deterministic mean actions. One camera per world,
+behind and above the boat, framed along that world's start-to-goal direction (--eye / --aim in that frame,
+relative to the boat; smoothed in the voyage frame so the treadmill's jumps do not show). The goal is drawn as an
+orange ring at its reach radius. When a world's first episode ends (goal, collision or time-out) its picture
+freezes with the outcome; the clip ends when every world has ended or after --seconds.
+Writes one clip per world (<out stem>_world<i>.mp4) and a grid of all worlds (--out), and prints each outcome.
+"""
+
+import argparse
+import math
+import os
+import sys
+
+from isaaclab.app import add_launcher_args, launch_simulation
+
+ours = argparse.ArgumentParser(add_help=False)
+ours.add_argument("--checkpoint", required=True, help="skrl checkpoint file (agent_N.pt)")
+ours.add_argument("--label", default="")
+ours.add_argument("--sea_state", type=int, default=3)
+ours.add_argument("--worlds", type=int, default=6)
+ours.add_argument("--seconds", type=float, default=75.0)
+ours.add_argument("--res", type=int, nargs=2, default=[640, 360])
+ours.add_argument("--seed", type=int, default=11)
+ours.add_argument("--out", default=os.path.expanduser("~/videos/transit.mp4"))
+ours.add_argument("--eye", type=float, nargs=3, default=[-30.0, -18.0, 28.0])
+ours.add_argument("--aim", type=float, nargs=3, default=[20.0, 0.0, 0.0])
+ours.add_argument("--speedup", type=int, default=1)
+mine, rest = ours.parse_known_args()
+parser = argparse.ArgumentParser(parents=[ours])
+add_launcher_args(parser)
+args = parser.parse_args()
+sys.argv = [sys.argv[0], *rest]
+for k, v in vars(mine).items():
+    setattr(args, k, v)
+
+import gymnasium as gym  # noqa: E402
+import torch  # noqa: E402
+
+import isaaclab.sim as sim_utils  # noqa: E402
+import usv_lab.tasks  # noqa: E402,F401
+from isaaclab.sensors import CameraCfg  # noqa: E402
+from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
+
+TASK = "Usv-Transit-v0"
+launcher_argv, sys.argv = sys.argv, sys.argv[:1]
+cfg, agent_cfg = resolve_task_config(TASK, "skrl_cfg_entry_point")
+sys.argv = launcher_argv
+cfg.scene.num_envs = args.worlds
+cfg.draw_water_envs = args.worlds
+cfg.seed = cfg.sea_seed = args.seed
+cfg.random_episode_start = False
+cfg.curriculum = None                                        # the full task, as the evaluation
+from usv_core import sea_state  # noqa: E402
+cfg.sea = sea_state(args.sea_state)
+cfg.scene.shot = CameraCfg(
+    prim_path="{ENV_REGEX_NS}/Shot", update_period=0.0, width=args.res[0], height=args.res[1], data_types=["rgb"],
+    spawn=sim_utils.PinholeCameraCfg(focal_length=16.0, clipping_range=(0.1, 2000.0)),
+    offset=CameraCfg.OffsetCfg(pos=(-30.0, -18.0, 28.0), rot=(0.0, 0.0, 0.0, 1.0), convention="world"),
+)
+EYE = torch.tensor(args.eye)                                 # start-to-goal frame, relative to the boat
+AIM = torch.tensor(args.aim)
+OUTCOME = {1: ("GOAL REACHED", (90, 220, 90)), 2: ("COLLISION", (240, 80, 70)), 3: ("TIME OUT", (240, 200, 60))}
+
+with launch_simulation(cfg, args):
+    import imageio
+    import numpy as np
+    from PIL import Image, ImageDraw
+
+    from isaaclab.markers import VisualizationMarkers, VisualizationMarkersCfg
+    from isaaclab_rl.skrl import SkrlVecEnvWrapper
+    from skrl.utils.runner.torch import Runner
+
+    from usv_lab import mdp
+
+    env = gym.make(TASK, cfg=cfg)
+    u = env.unwrapped
+    n, dev = u.num_envs, u.device
+    ckpt = os.path.expanduser(args.checkpoint)
+    run = os.path.dirname(os.path.dirname(ckpt))
+    wrapped = SkrlVecEnvWrapper(env, ml_framework="torch")
+    agent_cfg["trainer"]["close_environment_at_exit"] = False
+    agent_cfg["agent"]["experiment"].update(write_interval=0, checkpoint_interval=0, directory=os.path.join(run, "video"))
+    runner = Runner(wrapped, agent_cfg)
+    runner.agent.load(ckpt)
+    runner.agent.enable_training_mode(False, apply_to_models=True)
+    print(f"VIDEO policy {ckpt}", flush=True)
+    obs, _ = wrapped.reset()
+    shot = u.scene["shot"]
+
+    orange = sim_utils.PreviewSurfaceCfg(diffuse_color=(1.0, 0.45, 0.0), emissive_color=(0.6, 0.25, 0.0))
+    marker = VisualizationMarkers(VisualizationMarkersCfg(prim_path="/Visuals/task_target", markers={
+        "bead": sim_utils.SphereCfg(radius=0.35, visual_material=orange),
+        "pole": sim_utils.CylinderCfg(radius=0.12, height=6.0, axis="Z", visual_material=orange)}))
+    BEADS = 16
+    ring = torch.stack([torch.cos(torch.arange(BEADS) * 2 * math.pi / BEADS),
+                        torch.sin(torch.arange(BEADS) * 2 * math.pi / BEADS)], -1).to(dev)
+    kinds = torch.tensor([0] * BEADS + [1], device=dev).repeat(n)
+    radius = cfg.transit.reach_radius
+
+    def draw_goal():
+        plot = u.scene.env_origins[:, :2] + u.goal_xy - u.sea_offset[:, :2]
+        z0 = u.scene.env_origins[:, 2:3]
+        beads = torch.cat([plot[:, None] + radius * ring[None], (z0 + 1.0)[:, None].expand(-1, BEADS, 1)], -1)
+        pole = torch.cat([plot, z0 + 3.0], -1)[:, None]
+        marker.visualize(translations=torch.cat([beads, pole], 1).reshape(-1, 3), marker_indices=kinds)
+
+    mdp.goal_distance(u)                                     # goal buffers exist
+    d0 = u.goal_xy - u.boat_state().pos[:, :2]
+    psi = torch.atan2(d0[:, 1], d0[:, 0])                    # start-to-goal heading per world: the shot's frame
+    c, s = torch.cos(psi), torch.sin(psi)
+    rot = lambda v: torch.stack([c * v[0] - s * v[1], s * v[0] + c * v[1], torch.full_like(c, float(v[2]))], -1)
+
+    os.makedirs(os.path.dirname(os.path.expanduser(args.out)), exist_ok=True)
+    out = os.path.expanduser(args.out)
+    stem = os.path.splitext(out)[0]
+    fps = round(1 / u.step_dt)
+    writers = [imageio.get_writer(f"{stem}_world{i}.mp4", fps=fps, codec="libx264", quality=8, macro_block_size=4)
+               for i in range(n)]
+    grid_w = imageio.get_writer(out, fps=fps, codec="libx264", quality=8, macro_block_size=4)
+    cols = min(3, n)
+    rows = math.ceil(n / cols)
+    live = torch.ones(n, dtype=torch.bool, device=dev)
+    outcome = [0] * n
+    frozen = [None] * n                                      # last picture before the episode ended
+    last = [None] * n
+    held = [0] * n
+    gap =torch.full((n,), float("inf"), device=dev)
+    focus = None
+    steps = int(args.seconds / u.step_dt)
+    for k in range(steps):
+        with torch.inference_mode():
+            pre_goal = mdp.goal_distance(u).clone()
+            pre_gap = mdp.nearest_gap(u).clone()
+            act = runner.agent.act(obs, wrapped.state(), timestep=0, timesteps=0)
+            obs, _, term, trunc, _ = wrapped.step(act[-1].get("mean_actions", act[0]))
+            ended = live & (term.reshape(-1).bool() | trunc.reshape(-1).bool())
+            if bool(ended.any()):
+                tm = u.termination_manager
+                hit = tm.get_term("hit_obstacle") | tm.get_term("hit_traffic")
+                for i in ended.nonzero().flatten().tolist():
+                    outcome[i] = 2 if bool(hit[i]) else (1 if bool(tm.get_term("goal_reached")[i]) else 3)
+                    frozen[i] = last[i]
+                live &= ~ended
+            gap = torch.where(live, pre_gap, gap)
+            draw_goal()
+            ego = u.boat_state()
+            mid = ego.pos.clone()
+            mid[:, 2] = 0.0
+            focus = mid if focus is None else torch.where(live[:, None], focus + 0.05 * (mid - focus), focus)
+            plot = focus - u.sea_offset
+            origin = u.scene.env_origins
+            shot.set_world_poses_from_view(origin + plot + rot(EYE.to(dev)), origin + plot + rot(AIM.to(dev)))
+        if k % args.speedup and bool(live.any()):
+            continue
+        u.sim.render()
+        shot.update(u.step_dt, force_recompute=True)
+        rgb = shot.data.output["rgb"]
+        rgb = (rgb.torch if hasattr(rgb, "torch") else rgb)[..., :3].to(torch.uint8).cpu().numpy()
+        tiles = []
+        for i in range(n):
+            if outcome[i] and frozen[i] is not None:
+                img = frozen[i].copy()
+                text, colour = OUTCOME[outcome[i]]
+                draw = ImageDraw.Draw(img)
+                draw.rectangle([0, img.height - 40, img.width, img.height], fill=(0, 0, 0))
+                draw.text((12, img.height - 28), text, fill=colour)
+            else:
+                img = Image.fromarray(rgb[i])
+                draw = ImageDraw.Draw(img)
+                draw.rectangle([0, 0, img.width, 34], fill=(0, 0, 0))
+                draw.text((10, 4), f"{args.label}   world {i}   sea state {args.sea_state}"
+                                   f"{f'   {args.speedup}x' if args.speedup > 1 else ''}", fill=(255, 255, 255))
+                draw.text((10, 19), f"t = {k * u.step_dt:5.1f} s   to goal {float(pre_goal[i]):5.1f} m   "
+                                    f"nearest {float(gap[i]):5.1f} m", fill=(255, 255, 255))
+                last[i] = img
+            if live[i] or held[i] < fps * 2:                 # each world's clip ends 2 s after its outcome
+                writers[i].append_data(np.asarray(img))
+                held[i] += 0 if live[i] else 1
+            tiles.append(img)
+        sheet = Image.new("RGB", (cols * args.res[0], rows * args.res[1]))
+        for i, img in enumerate(tiles):
+            sheet.paste(img, ((i % cols) * args.res[0], (i // cols) * args.res[1]))
+        grid_w.append_data(np.asarray(sheet))
+        if not bool(live.any()):
+            for _ in range(fps * 2):                         # hold the final sheet for 2 s
+                grid_w.append_data(np.asarray(sheet))
+            break
+    for w in writers:
+        w.close()
+    grid_w.close()
+    names = {0: "still running", 1: "goal", 2: "collision", 3: "time-out"}
+    print(f"VIDEO saved {out} ({args.label}, sea state {args.sea_state}, seed {args.seed}); outcomes "
+          f"{[names[o] for o in outcome]}", flush=True)
+    env.close()
