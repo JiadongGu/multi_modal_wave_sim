@@ -14,12 +14,12 @@ import time
 
 import torch
 
-from usv_core import BodyState, LidarCfg, SeaLidar, SineWaveField, sea_state
+from usv_core import BodyState, FlatWater, LidarCfg, SeaLidar, SineWaveField, sea_state
 from usv_core.waves import SeaView
 
 p = argparse.ArgumentParser()
 p.add_argument("--boats", type=int, default=2048)
-p.add_argument("--seas", type=int, nargs="+", default=[3, 5])
+p.add_argument("--seas", type=int, nargs="+", default=[0, 3, 5])
 args = p.parse_args()
 dev = torch.device("cuda")
 n = args.boats
@@ -49,7 +49,7 @@ def timed(fn, repeat=5):
 
 ok = True
 for code in args.seas:
-    world = SineWaveField(sea_state(code), num_envs=n, device=dev, seed=5)
+    world = FlatWater(n, device=dev) if code == 0 else SineWaveField(sea_state(code), num_envs=n, device=dev, seed=5)
     view = SeaView(world, torch.randperm(n, generator=torch.Generator().manual_seed(1)).to(dev))
     cases = {"shared t": (world, 12.5), "per-boat t": (world, rnd(0, 60, n)), "SeaView": (view, rnd(0, 60, n))}
     for name, (sea, t) in cases.items():

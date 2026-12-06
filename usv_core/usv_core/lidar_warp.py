@@ -4,7 +4,7 @@ step with the ray at or below the surface brackets the hit, `refine_steps` bisec
 float32 rounding. Optional: used only when warp imports and the tensors are on a CUDA device (SeaLidar backend
 "auto"); the torch path stays the reference and the Mac default.
 
-Sea: usv_core.SineWaveField (eta = sum a_i sin(k_i (x cos th_i + y sin th_i) - w_i t + phi_i)) or a SeaView of one.
+Sea: usv_core.SineWaveField (eta = sum a_i sin(k_i (x cos th_i + y sin th_i) - w_i t + phi_i)), FlatWater, or a SeaView.
 """
 
 from __future__ import annotations
@@ -98,9 +98,12 @@ def waves_of(sea, t, n: int, device, dtype):
     if hasattr(sea, "_current") and hasattr(sea, "_t"):                 # SeaView: the rows' own copy, per-row time
         field, tt = sea._current(), sea._t(t)
     w = getattr(field, "waves", None)
-    if w is None or not hasattr(w, "amp"):
-        return None
     f = lambda x: x.to(device=device, dtype=torch.float32).contiguous()
+    if w is None or not hasattr(w, "amp"):
+        if type(field).__name__ != "FlatWater":
+            return None
+        z = torch.zeros(n, 1, device=device, dtype=torch.float32)       # flat water: one wave of zero height
+        return z, z, z, z, z, torch.zeros(n, device=device, dtype=torch.float32)
     amp, k = f(w.amp), f(w.k)
     times = (tt.to(device=device, dtype=torch.float32).reshape(-1) if torch.is_tensor(tt) else
              torch.full((n,), float(tt), device=device, dtype=torch.float32))
