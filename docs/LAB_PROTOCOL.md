@@ -74,7 +74,8 @@ system half-broken and it is what preceded trouble on 11 Nov.
 3. **Size cap: 2,048 worlds.** Jobs above it are skipped with a note on the dashboard. Raise it on purpose:
    `USV_MAX_ENVS=4096 python3 tools/runs/runq.py run ...`. Lifted on 2 Dec for one T2 run; the machine reset
    itself at 12:01 during it, the second full crash during a 4,096-world run (30 Nov, 2 Dec) with the failing
-   core already off. Keep the cap until that is explained.
+   core already off. Keep the cap until that is explained. 5 Dec 21:26: a third silent reset, at 2,048 worlds and
+   moderate load (GPU 39 C, ~70 W): the cap does not prevent it. Cause still unknown (`sudo ls /sys/fs/pstore`).
 4. **A gap between Isaac runs** (12 s): Isaac sometimes segfaults when started right after another one.
 5. **Overnight batches report progress in the dashboard**, so an outage shows exactly which job it hit.
 

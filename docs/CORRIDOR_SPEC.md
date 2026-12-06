@@ -94,6 +94,9 @@ looser than real crests, so at SS5 even sky rays search. Speed-up plan, in order
 rays still searching; (b) one fused Warp kernel per ray (no [boats x rays x waves] tensors); (c) shape hits by kind
 only (today every slot computes circle, capsule and box tests). Target: full lidar <= ~30 ms per scan at 2,048.
 
+Done 5 Dec: (b) Warp kernel (`usv_core/lidar_warp.py`, default on CUDA): wave search 606 -> 11 ms (SS3) / 16 ms (SS5),
+identical hits, ranges within 1 cm. (c) shape tests by kind only. (a) not needed so far. Re-profile: below.
+
 The cheaper rungs stay as fallbacks and comparisons: exact lists (T2 today, not transferable); a horizon-level ring
 (the paper's choice); a few horizon-level rows.
 
@@ -228,11 +231,12 @@ Status in brackets.
 3. Shortcut on T2 (exact safe sets as input + reward; Mac reward check first). [next after GPU timing]
 3a. T2 v5, privileged critic (`Usv-Transit-Critic-v0`: critic sees every obstacle and boat, time left, traffic
    level, Hs; separate value net). Tests the critic idea the corridor will use in every stage. [built 5 Dec,
-   c7376ba; queued transit_critic1: smoke, 2,048 x 2,400 it, eval SS3/SS5]
+   c7376ba; smoke passed; full run lost at 58 % in the lab's 5 Dec 21:26 reset; restart on Jiadong's word]
 3b. T2 encounter fairness. [done 5 Dec: 5.3-5.4 % of full-task scenes hold an unavoidable overtaking boat
    (planned for an ego already at speed, starting 5-20 m behind); fix proposed, not applied. Corridor rule: every
    traffic boat must be avoidable by some escape when placed (minimum closing distance ~50 m for overtakers).]
-3c. Full lidar: profile, speed up, policy input, detection rate (section "Sensors"). [profiling on the lab]
+3c. Full lidar: profile, speed up, policy input, detection rate (section "Sensors"). [wave search 37-56x faster
+   with Warp, 5 Dec; shape hits next; policy input and detection rate after]
 4. Corridor world, flat scan, task config; Mac reward check; baselines.
 5. Stage 1 and the shortcut in the corridor on the lab (2,048 worlds).
 6. VOP-Net (stage 2), then stage 3. Compare against the acceptance test.
