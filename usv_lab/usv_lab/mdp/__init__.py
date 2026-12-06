@@ -16,5 +16,5 @@ from .terminations import (all_waypoints_reached, capsized, hit_obstacle, hit_tr
 from .alongside import (alongside_error, base_command, ended_badly, ended_by, residual_size, in_slot, reset_alongside, sea_state_levels, slot, slot_errors,
                         slot_heading, slot_hold, slot_position, slot_progress, slot_speed)
 from .transit import (goal_distance, goal_error, goal_progress, goal_reached, near_miss, nearest_gap,
-                      place_obstacles_on_route, replace_traffic, sample_goal, time_spent, traffic_levels,
-                      traffic_plan)
+                      place_obstacles_on_route, replace_traffic, sample_goal, sea_hs, time_left, time_spent,
+                      traffic_level_obs, traffic_levels, traffic_plan)

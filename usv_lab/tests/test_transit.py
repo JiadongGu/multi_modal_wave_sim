@@ -112,3 +112,18 @@ def test_traffic_curriculum_promotes_clean_arrivals_and_demotes_collisions():
     mean = tr.traffic_levels(env, torch.arange(4))
     assert env.traffic_level.tolist() == [1, 1, 4, 2]                      # up, down, capped at the top, kept
     assert math.isclose(mean.item(), 2.0)
+
+
+def test_critic_only_terms():
+    """T2 v5's privileged critic inputs: time left, traffic level, wave height ([N, 1] each, scaled to ~0..1)."""
+    from usv_core import FlatWater, SeaCfg, SineWaveField
+    env = types.SimpleNamespace(num_envs=3, device="cpu", max_episode_length=2250,
+                                episode_length_buf=torch.tensor([0, 1125, 2250]),
+                                traffic_level=torch.tensor([0, 2, 4]),
+                                cfg=types.SimpleNamespace(traffic=types.SimpleNamespace(levels=tuple(range(5)))),
+                                sea=SineWaveField(SeaCfg(hs=(2.0, 2.0)), num_envs=3, seed=1))
+    assert torch.allclose(tr.time_left(env), torch.tensor([[1.0], [0.5], [0.0]]))
+    assert torch.allclose(tr.traffic_level_obs(env), torch.tensor([[0.0], [0.5], [1.0]]))
+    assert torch.allclose(tr.sea_hs(env), torch.full((3, 1), 0.4), atol=1e-6)
+    env.sea, env.traffic_level = FlatWater(3), None                          # flat water, no curriculum: zeros
+    assert torch.equal(tr.sea_hs(env), torch.zeros(3, 1)) and torch.equal(tr.traffic_level_obs(env), torch.zeros(3, 1))

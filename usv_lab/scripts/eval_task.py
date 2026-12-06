@@ -55,7 +55,8 @@ from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
 
 EXPERIMENT = {"Usv-HoldCourse-v0": "usv_hold_course", "Usv-StationKeep-v0": "usv_station_keep",
               "Usv-Waypoints-v0": "usv_waypoints", "Usv-PathFollow-v0": "usv_path_follow", "Usv-Refuel-v0": "usv_refuel",
-              "Usv-Refuel-Residual-v0": "usv_refuel_residual", "Usv-Transit-v0": "usv_transit"}
+              "Usv-Refuel-Residual-v0": "usv_refuel_residual", "Usv-Transit-v0": "usv_transit",
+              "Usv-Transit-Critic-v0": "usv_transit_critic"}
 launcher_argv, sys.argv = sys.argv, sys.argv[:1]
 cfg, agent_cfg = resolve_task_config(args.task, "skrl_cfg_entry_point")
 sys.argv = launcher_argv
@@ -106,7 +107,7 @@ with launch_simulation(cfg, args):
         env.reset()
         gen = torch.Generator(device=dev).manual_seed(args.seed)
     refuel = args.task.startswith("Usv-Refuel")
-    transit = args.task == "Usv-Transit-v0"
+    transit = args.task in ("Usv-Transit-v0", "Usv-Transit-Critic-v0")
     if transit:
         live = torch.ones(n, dtype=torch.bool, device=dev)          # still in its first episode
         outcome = torch.zeros(n, dtype=torch.long, device=dev)      # 0 time out, 1 reached the goal, 2 collision

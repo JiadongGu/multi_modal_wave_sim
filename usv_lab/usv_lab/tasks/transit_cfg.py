@@ -142,3 +142,40 @@ class TransitEnvCfg(UsvFloatManagerEnvCfg):
         self.lidar = None
         self.scene.top_cam = None
         self.scene.imu = None
+
+
+# ---------------------------------------------------------------- v5: asymmetric critic
+
+@configclass
+class CriticObservationsCfg:
+    """The policy sees exactly what T2's policy sees; the critic (value network) also sees what a real boat could
+    not: every obstacle and boat, time left, the traffic level and the wave height. Training-only (skrl feeds the
+    'critic' group to a value network with input STATES; agents/skrl_transit_critic_ppo.yaml)."""
+
+    policy: ObservationsCfg.PolicyCfg = ObservationsCfg.PolicyCfg()
+
+    @configclass
+    class CriticCfg(ObsGroup):
+        lin_vel = ObsTerm(func=mdp.body_lin_vel)
+        ang_vel = ObsTerm(func=mdp.body_ang_vel)
+        gravity = ObsTerm(func=mdp.gravity_in_body)
+        actuators = ObsTerm(func=mdp.actuator_state)
+        goal = ObsTerm(func=mdp.goal_error)                                   # 3
+        obstacles = ObsTerm(func=mdp.nearest_obstacles, params={"k": 6})     # 18: every obstacle slot
+        traffic = ObsTerm(func=mdp.nearest_traffic, params={"k": 4})         # 20: every traffic slot
+        time_left = ObsTerm(func=mdp.time_left)                               # 1
+        level = ObsTerm(func=mdp.traffic_level_obs)                           # 1
+        hs = ObsTerm(func=mdp.sea_hs)                                         # 1
+
+        def __post_init__(self):
+            self.enable_corruption = False
+            self.concatenate_terms = True
+
+    critic: CriticCfg = CriticCfg()
+
+
+@configclass
+class TransitCriticEnvCfg(TransitEnvCfg):
+    """Usv-Transit-Critic-v0: T2 unchanged except a privileged critic (T2 v5)."""
+
+    observations: CriticObservationsCfg = CriticObservationsCfg()

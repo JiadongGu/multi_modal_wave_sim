@@ -142,6 +142,30 @@ def time_spent(env: "UsvManagerEnv") -> torch.Tensor:
 
 # ---------------------------------------------------------------- observation
 
+def time_left(env: "UsvManagerEnv") -> torch.Tensor:
+    """[N, 1] share of the episode still to run (1 at the start, 0 at the time-out). Critic only: a real boat's
+    policy has no episode clock."""
+    left = (env.max_episode_length - env.episode_length_buf).float() / float(env.max_episode_length)
+    return left.clamp(0.0, 1.0)[:, None]
+
+
+def traffic_level_obs(env: "UsvManagerEnv") -> torch.Tensor:
+    """[N, 1] each world's traffic curriculum level / top level (0 without a curriculum). Critic only."""
+    level = getattr(env, "traffic_level", None)
+    levels = getattr(getattr(env.cfg, "traffic", None), "levels", ()) or ()
+    if level is None or len(levels) < 2:
+        return torch.zeros(env.num_envs, 1, device=env.device)
+    return (level.float() / (len(levels) - 1))[:, None]
+
+
+def sea_hs(env: "UsvManagerEnv") -> torch.Tensor:
+    """[N, 1] each world's significant wave height / 5 m (0 in flat water). Critic only."""
+    state = getattr(env.sea, "sea_state", None)
+    if state is None:
+        return torch.zeros(env.num_envs, 1, device=env.device)
+    return (state()["hs"].float().to(env.device) / 5.0).reshape(env.num_envs, 1)
+
+
 def goal_error(env: "UsvManagerEnv") -> torch.Tensor:
     """[N, 3] the goal seen from the boat: (ahead, to port) / 50 m, distance / 50 m."""
     _goal_buffers(env)
