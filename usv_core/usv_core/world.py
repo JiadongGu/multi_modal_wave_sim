@@ -317,15 +317,21 @@ def ray_ranges(o, d, kind, a, b, radius, yaw, top, active, max_range: float) -> 
         col = lambda t: t[:, k, None]                            # [B, 1] -> broadcasts over rays
         kk, on, h = kind[:, k, None], active[:, k, None], col(top)
         ax, ay, bx, by, r = a[:, k, 0, None], a[:, k, 1, None], b[:, k, 0, None], b[:, k, 1, None], col(radius)
-        # circle (also each end of a capsule)
-        hit_c = _first_hit(*_interval_circle(ox, oy, dx, dy, ax, ay, r), oz, dz, h, max_range)
-        hit_e = _first_hit(*_interval_circle(ox, oy, dx, dy, bx, by, r), oz, dz, h, max_range)
-        # box, and the middle of a capsule as a box along its segment
-        seg_len = torch.sqrt((bx - ax) ** 2 + (by - ay) ** 2)
-        seg_yaw = torch.atan2(by - ay, bx - ax)
-        hit_m = _first_hit(*_interval_box(ox, oy, dx, dy, 0.5 * (ax + bx), 0.5 * (ay + by), 0.5 * seg_len, r, seg_yaw),
-                           oz, dz, h, max_range)
-        hit_b = _first_hit(*_interval_box(ox, oy, dx, dy, ax, ay, bx, by, col(yaw)), oz, dz, h, max_range)
+        # only the tests for the kinds this slot holds (slots usually hold one kind in every world: a 1-4x saving)
+        k_on = kind[:, k][active[:, k]]
+        has_circle, has_capsule, has_box = (bool((k_on == x).any()) for x in (CIRCLE, CAPSULE, BOX))
+        inf = torch.full_like(ox, math.inf)
+        hit_c = hit_e = hit_m = hit_b = inf
+        if has_circle or has_capsule:                    # circle (also each end of a capsule)
+            hit_c = _first_hit(*_interval_circle(ox, oy, dx, dy, ax, ay, r), oz, dz, h, max_range)
+        if has_capsule:                                  # the other end, and the middle as a box along the segment
+            hit_e = _first_hit(*_interval_circle(ox, oy, dx, dy, bx, by, r), oz, dz, h, max_range)
+            seg_len = torch.sqrt((bx - ax) ** 2 + (by - ay) ** 2)
+            seg_yaw = torch.atan2(by - ay, bx - ax)
+            hit_m = _first_hit(*_interval_box(ox, oy, dx, dy, 0.5 * (ax + bx), 0.5 * (ay + by), 0.5 * seg_len, r,
+                                              seg_yaw), oz, dz, h, max_range)
+        if has_box:
+            hit_b = _first_hit(*_interval_box(ox, oy, dx, dy, ax, ay, bx, by, col(yaw)), oz, dz, h, max_range)
         hit = torch.where(kk == CIRCLE, hit_c, torch.where(kk == BOX, hit_b, torch.minimum(hit_m, torch.minimum(hit_c, hit_e))))
         best = torch.minimum(best, torch.where(on, hit, torch.full_like(hit, math.inf)))
     return best
