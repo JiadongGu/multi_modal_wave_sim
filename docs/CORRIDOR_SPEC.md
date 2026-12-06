@@ -95,7 +95,9 @@ rays still searching; (b) one fused Warp kernel per ray (no [boats x rays x wave
 only (today every slot computes circle, capsule and box tests). Target: full lidar <= ~30 ms per scan at 2,048.
 
 Done 5 Dec: (b) Warp kernel (`usv_core/lidar_warp.py`, default on CUDA): wave search 606 -> 11 ms (SS3) / 16 ms (SS5),
-identical hits, ranges within 1 cm. (c) shape tests by kind only. (a) not needed so far. Re-profile: below.
+identical hits, ranges within 1 cm; flat water 36 -> 3 ms. (c) shape tests by kind only: obstacles 75 -> 20 ms, hulls
+50 -> 14.5 ms. Full lidar now ~38 / 45 / 50 ms per scan at SS0 / 3 / 5 (was 161 / 731 / 731): ~+17 % training time
+at 10 Hz. (a) not needed. Remaining option if needed: shapes in the Warp kernel too (~35 ms of the 45-50).
 
 The cheaper rungs stay as fallbacks and comparisons: exact lists (T2 today, not transferable); a horizon-level ring
 (the paper's choice); a few horizon-level rows.
@@ -110,7 +112,8 @@ filtering a real GPS/IMU would give.
 
 Status (5 Dec): implemented in `usv_core/safe_speed.py`, 11 Mac tests incl. two brute-force cross-checks
 (instant and acceleration-limited). GPU (RTX 4090, 2,048 boats, 6 shapes + 4 boats): 72 x 16 grid 237 ms per
-update (0.33 GB), 180 x 24 1.9 s, 360 x 32 5.9 s. Plan: 72 x 16 every 0.5 s for the T2 shortcut (~16 ms per step);
+update (0.33 GB), 180 x 24 1.9 s, 360 x 32 5.9 s; after skipping unused transition pieces, instant labels: 72 x 16
+48 ms, 180 x 24 371 ms, 360 x 32 1.17 s. Plan: 72 x 16 every 0.5 s for the T2 shortcut (~3 ms per step);
 the paper's 360 x 32 needs a faster method (closed form for static shapes, culling far shapes). Defaults: 10 s look-ahead, ego bounding circle 3.05 m + 0.5 m margin.
 
 For each of 360 directions, the slowest and fastest speed that does not lead to contact within a look-ahead time,
@@ -235,8 +238,9 @@ Status in brackets.
 3b. T2 encounter fairness. [done 5 Dec: 5.3-5.4 % of full-task scenes hold an unavoidable overtaking boat
    (planned for an ego already at speed, starting 5-20 m behind); fix proposed, not applied. Corridor rule: every
    traffic boat must be avoidable by some escape when placed (minimum closing distance ~50 m for overtakers).]
-3c. Full lidar: profile, speed up, policy input, detection rate (section "Sensors"). [wave search 37-56x faster
-   with Warp, 5 Dec; shape hits next; policy input and detection rate after]
+3c. Full lidar: profile, speed up, policy input, detection rate (section "Sensors"). [speed-up done 5 Dec: 731 ->
+   45-50 ms per scan in waves at 2,048 boats; next: policy input (sector x row reduction, stacking, noise, water /
+   object tags), then detection rate per sea state]
 4. Corridor world, flat scan, task config; Mac reward check; baselines.
 5. Stage 1 and the shortcut in the corridor on the lab (2,048 worlds).
 6. VOP-Net (stage 2), then stage 3. Compare against the acceptance test.

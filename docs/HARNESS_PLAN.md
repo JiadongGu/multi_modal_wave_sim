@@ -137,9 +137,11 @@ before 75 s. Layout fixed 2 Dec (earlier numbers on other layouts are not compar
 | PPO v3 (traffic curriculum, old rewards) | 6 % | 9 % | 38 % | 53-56 % | 51-55 s |
 | PPO v4 (+ time cost, near miss 3 m, collisions -40, noise floor) | 30 % | 20 % | 48-56 % | 22-23 % | 55 s |
 | PPO v4-resume (v4 + 3,600 it; traffic level 3.1 of 4 at the end) | 52 % | 47 % | 38-39 % | 9-16 % | 37-38 s |
+| PPO v4-resume2 (+3,600 it more; plateau at level ~3, final checkpoint in a late dip) | 41 % | 31 % | 44-45 % | 16-23 % | 40-44 s |
 
-Next: the resumed run ended at traffic level 3.1 of 4 and was still improving, so more training is still open; an
-asymmetric critic (v5).
+Note (5 Dec): 5.3 % of full-task scenes hold an unavoidable overtaking boat (tools/analysis/encounter_fairness.py),
+for every policy in this table. Next: T2 v5 (privileged critic, Usv-Transit-Critic-v0; first run lost in the 5 Dec lab
+reset), the overtaking fix, the safe-speed shortcut. More training alone plateaued (v4-resume2).
 
 #### T1 status (1 Dec): built, reference result = a plain controller
 
