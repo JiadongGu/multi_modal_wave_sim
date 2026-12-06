@@ -86,6 +86,10 @@ filtering a real GPS/IMU would give.
 
 ## Safe-speed labels
 
+Status (5 Dec): implemented in `usv_core/safe_speed.py`, 11 Mac tests incl. two brute-force cross-checks
+(instant and acceleration-limited). Mac CPU cost: ~11 ms per boat at 72 directions x 16 speeds, 160-330 ms per boat
+at 360 x 32; GPU cost not measured yet. Defaults: 10 s look-ahead, ego bounding circle 3.05 m + 0.5 m margin.
+
 For each of 360 directions, the slowest and fastest speed that does not lead to contact within a look-ahead time,
 from the exact positions and velocities of every boat, obstacle and wall (paper's Algorithm 1). Computed in
 `usv_core`, pure torch, tested on the Mac against hand-built cases (head-on boat, crossing boat, wall).

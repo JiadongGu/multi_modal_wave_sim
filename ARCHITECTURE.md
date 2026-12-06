@@ -114,6 +114,7 @@ Every tensor has a leading batch dim N (one row per env). `__init__.py` re-expor
 | world.py | `WorldObjects` (circle/capsule/box/polyline; `signed_distance`, `clearance`, `collided`), `Berths`, `VesselBoxes`, `footprint_outline`, `place_outline`, `ray_ranges` | Obstacles/docks per world, SDF distances, footprint clearance, hull boxes for lidars |
 | lidar.py | `LidarCfg`, `LidarScan`, `SeaLidar.scan(state, sea, t, objects=, vessels=, rows=, self_slot=)` | Ray march vs own sea, plus exact rays vs shapes and vessel boxes. Default 16 ch x 2 deg, 100 m |
 | traffic.py | `Traffic` (`set_steady[_rows]`, `set_waypoints`, `step`, `pose`, `boxes`, `objects`, `velocity`, `cpa`), `encounter`, `course_conflicts`, `quat_from_euler` | Scripted kinematic vessels, optional wave riding; encounter planner (head-on / crossing / overtaking at a CPA and time) |
+| safe_speed.py | `SafeSpeedCfg`, `SafeSpeeds`, `safe_speeds(cfg, ego_pos, ego_vel, ego_heading, objects=, traffic=, rows=, drift=, margin=)`, `bounds`, `vo_penalty` | Velocity-obstacle labels: per direction x speed, contact within a look-ahead (exact segment-vs-shape, shapes grown by the ego's bounding circle), reachability (accel / turn rate, curved transition path), wave drift; paper bounds [lo, hi] and Eq. 12-15 penalty. Tests: brute-force cross-checks |
 | autopilot.py | `AutopilotCfg`, `Autopilot`, `cruise_command`, `yaw_of`, `SlotKeeper(Cfg)`, `TransitPilot(Cfg)` | Plain controllers (below) |
 
 Controllers (autopilot.py):
@@ -359,6 +360,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-05: usv_core/safe_speed.py (safe-speed labels) + tests/test_safe_speed.py.
 - 2026-12-05: usv_lab/scripts/video_transit.py (T2 videos).
 - 2026-12-04: tools/analysis/drift_vs_velocity.py + drift summary; corridor spec draft (docs/CORRIDOR_SPEC.md).
 - 2026-12-04: created (85532f7); merged the architecture session's notes (section 10).
