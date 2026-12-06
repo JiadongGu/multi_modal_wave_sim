@@ -159,7 +159,8 @@ def safe_speeds(cfg: SafeSpeedCfg, ego_pos: torch.Tensor, ego_vel: torch.Tensor,
         turn = (dpsi / cfg.turn_rate)[:, :, None].expand(n, D, K)
         turn = torch.where(speeds[None, None, :] > 0, turn, torch.zeros_like(turn))  # stopping needs no turn
         td = torch.maximum(td, turn)
-    if cfg.accel is not None or cfg.turn_rate is not None:
+    limited = cfg.accel is not None or cfg.turn_rate is not None    # else no transition path to follow
+    if limited:
         reachable = td <= cfg.horizon
 
     grow = torch.full((n,), cfg.ego_radius + cfg.margin, device=dev, dtype=dt)
@@ -179,7 +180,7 @@ def safe_speeds(cfg: SafeSpeedCfg, ego_pos: torch.Tensor, ego_vel: torch.Tensor,
             shape = (col(kind), col(a[..., 0]), col(a[..., 1]), col(b[..., 0]), col(b[..., 1]), col(radius),
                      col(yaw), zero if vel is None else col(vel[..., 0]), zero if vel is None else col(vel[..., 1]))
             p0 = ego_pos[:, None, None, :2].expand(n, D, K, 2)
-            hit = _legs_contact(p0, v0, v, td, cfg.horizon, shape, g, cfg.pieces)
+            hit = _legs_contact(p0, v0, v, td, cfg.horizon, shape, g, cfg.pieces if limited else 0)
             contact = contact | (hit & on[:, None, None])
 
     if objects is not None:

@@ -83,6 +83,14 @@ What it needs before training with it:
    stacked; noise and dropouts; each return tagged water / object (simulator truth) to measure clutter.
 3. Detection rate per sea state (objects in range that the scan sees, vs truth), SS0-6.
 
+Profile (5 Dec, RTX 4090, 2,048 boats, ms per scan): full lidar SS0 161 (wave search 36, obstacles 75, hulls 50);
+SS3 / SS5 731 (wave search 606). At 10 Hz that is ~244 ms per training step on top of T2's ~91 ms (~3.7x slower).
+Where the time goes: every march step evaluates all 2,880 rays x 32 wave components even where a ray is outside
+the wave band or already found (masked after the fact), and the band (sum of amplitudes, 6.18 m at SS5) is far
+looser than real crests, so at SS5 even sky rays search. Speed-up plan, in order: (a) tighter band and work only on
+rays still searching; (b) one fused Warp kernel per ray (no [boats x rays x waves] tensors); (c) shape hits by kind
+only (today every slot computes circle, capsule and box tests). Target: full lidar <= ~30 ms per scan at 2,048.
+
 The cheaper rungs stay as fallbacks and comparisons: exact lists (T2 today, not transferable); a horizon-level ring
 (the paper's choice); a few horizon-level rows.
 
@@ -95,8 +103,9 @@ filtering a real GPS/IMU would give.
 ## Safe-speed labels
 
 Status (5 Dec): implemented in `usv_core/safe_speed.py`, 11 Mac tests incl. two brute-force cross-checks
-(instant and acceleration-limited). Mac CPU cost: ~11 ms per boat at 72 directions x 16 speeds, 160-330 ms per boat
-at 360 x 32; GPU cost not measured yet. Defaults: 10 s look-ahead, ego bounding circle 3.05 m + 0.5 m margin.
+(instant and acceleration-limited). GPU (RTX 4090, 2,048 boats, 6 shapes + 4 boats): 72 x 16 grid 237 ms per
+update (0.33 GB), 180 x 24 1.9 s, 360 x 32 5.9 s. Plan: 72 x 16 every 0.5 s for the T2 shortcut (~16 ms per step);
+the paper's 360 x 32 needs a faster method (closed form for static shapes, culling far shapes). Defaults: 10 s look-ahead, ego bounding circle 3.05 m + 0.5 m margin.
 
 For each of 360 directions, the slowest and fastest speed that does not lead to contact within a look-ahead time,
 from the exact positions and velocities of every boat, obstacle and wall (paper's Algorithm 1). Computed in
