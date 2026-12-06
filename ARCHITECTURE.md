@@ -172,6 +172,7 @@ All use entry point `usv_manager_env:UsvManagerEnv`. Base policy obs for every t
 | Usv-Refuel-v0 (T1) | refuel_cfg:RefuelEnvCfg | 90 s | alongside_error (7) | slot_progress (10), slot_position (1), slot_heading (0.3), slot_speed (0.3), slot_hold (0.5), ended_badly (-50), ended_by touched_tanker (-150), action_rate (-0.05) | touched_tanker, lost_tanker (60 m) | sea_state_levels (3-6, promote 0.6, demote 0.2) | skrl_refuel_ppo |
 | Usv-Refuel-Residual-v0 | refuel_cfg:RefuelResidualEnvCfg | 90 s | + base_command (2) | as Refuel + residual_size (-0.1) | as Refuel | promote 0.8 | skrl_refuel_residual_ppo |
 | Usv-Transit-v0 (T2) | transit_cfg:TransitEnvCfg | 75 s | goal_error (3), nearest_obstacles k=3 (9), nearest_traffic k=2 (10) | goal_progress (10), time_spent (-0.2), near_miss (-0.5), ended_by goal_reached (300), hit_obstacle (-1200), hit_traffic (-1200), action_rate (-0.05) | hit_obstacle, hit_traffic, goal_reached | traffic_levels (TRAFFIC_LEVELS, 5 rows) | skrl_transit_ppo |
+| Usv-Transit-Critic-v0 (T2 v5) | transit_cfg:TransitCriticEnvCfg | 75 s | policy as T2; critic group: own state, goal, nearest_obstacles k=6 (18), nearest_traffic k=4 (20), time_left, traffic_level_obs, sea_hs (1 each) | as T2 | as T2 | as T2 | skrl_transit_critic_ppo (separate: True, value input STATES; log folder usv_transit_critic) |
 
 Task goals and set-up (from each cfg's docstring):
 - HoldCourse: target speed 0.5-3 m/s and any heading per episode (`sample_course`); 1,024 envs; all seas drawn.
@@ -360,6 +361,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-05: Usv-Transit-Critic-v0 (T2 v5, privileged critic); mdp.time_left / traffic_level_obs / sea_hs; usv_lab/scripts/profile_sensing.py (GPU timing of lidar and labels); viewer stopped on the lab.
 - 2026-12-05: usv_core/safe_speed.py (safe-speed labels) + tests/test_safe_speed.py.
 - 2026-12-05: usv_lab/scripts/video_transit.py (T2 videos).
 - 2026-12-04: tools/analysis/drift_vs_velocity.py + drift summary; corridor spec draft (docs/CORRIDOR_SPEC.md).

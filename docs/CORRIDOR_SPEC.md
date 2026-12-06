@@ -69,14 +69,22 @@ reward; exact labels are a fair first step.
 
 ## Sensors and policy input
 
-The question is the smallest input that still transfers to a real vessel. A ladder, cheapest first:
+**Decision (Jiadong, 5 Dec): the policy's sensor is the full 3D lidar** (`usv_core.SeaLidar`: 16 rows x 180
+directions, hull-mounted so it rolls and pitches, hits the real waves, obstacles and other hulls; geometry checks
+exact to 1 cm). Why not the paper's flat 40-sector ring: in higher sea states a single ring tilts into the water or
+the sky (roll, pitch), sweeps over low objects as the boat heaves, and a flat-water shortcut would train on a cleaner
+picture than a real sensor gives (wave occlusion, sea clutter). The full lidar has none of these compromises.
 
-1. Exact lists (T2 today): reference only, not transferable.
-2. Flat 40-sector scan, horizon-level, last 5 scans (the paper's choice). In the simulator: 40 horizontal rays
-   against simple shapes, no wave search. On a real boat: take a 3D lidar's points near the horizon using the
-   boat's roll and pitch, keep the nearest return per 9 deg sector.
-3. A few horizon-level rows instead of one (for low or tall objects).
-4. The full wave lidar we have now (16 rows, hits the sea): sensor studies only; too slow to train with.
+What it needs before training with it:
+1. Speed: ~77 ms per step at 1,024 worlds today (the largest single cost). Profile by part and sea state
+   (`usv_lab/scripts/profile_sensing.py`, queue profile1), then speed up the slow part (likely the wave search: one
+   fused GPU kernel per ray with Warp; skip rays that cannot reach the wave band).
+2. A policy input: 2,880 ranges reduced to per-sector, per-row nearest returns, or a small encoder; last few scans
+   stacked; noise and dropouts; each return tagged water / object (simulator truth) to measure clutter.
+3. Detection rate per sea state (objects in range that the scan sees, vs truth), SS0-6.
+
+The cheaper rungs stay as fallbacks and comparisons: exact lists (T2 today, not transferable); a horizon-level ring
+(the paper's choice); a few horizon-level rows.
 
 Optional: a 22 x 40 forward depth image computed from the same simple geometry (not Isaac's camera rendering, too
 slow at 2,048 worlds). Off at first; switched on to match the paper exactly.
@@ -200,9 +208,17 @@ Needs new code:
 
 ## Order of work
 
-1. This spec, agreed with Tim.
-2. Safe-speed labels in `usv_core` with tests (calm, then reachability, then waves).
-3. Shortcut on T2 (exact safe sets as input + reward; Mac reward check first).
+Status in brackets.
+
+1. This spec, agreed with Tim. [draft sent to Jiadong; not yet to Tim]
+2. Safe-speed labels in `usv_core` with tests (calm, then reachability, then waves). [done 5 Dec, c2596af; GPU
+   cost being measured]
+3. Shortcut on T2 (exact safe sets as input + reward; Mac reward check first). [next after GPU timing]
+3a. T2 v5, privileged critic (`Usv-Transit-Critic-v0`: critic sees every obstacle and boat, time left, traffic
+   level, Hs; separate value net). Tests the critic idea the corridor will use in every stage. [built 5 Dec,
+   c7376ba; queued transit_critic1: smoke, 2,048 x 2,400 it, eval SS3/SS5]
+3b. T2 encounter fairness (are some encounters unavoidable?). [running, Mac]
+3c. Full lidar: profile, speed up, policy input, detection rate (section "Sensors"). [profiling on the lab]
 4. Corridor world, flat scan, task config; Mac reward check; baselines.
 5. Stage 1 and the shortcut in the corridor on the lab (2,048 worlds).
 6. VOP-Net (stage 2), then stage 3. Compare against the acceptance test.
