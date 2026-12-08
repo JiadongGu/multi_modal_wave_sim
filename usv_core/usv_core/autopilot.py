@@ -140,6 +140,7 @@ class SlotKeeper:
 class TransitPilotCfg:
     speed: float = 3.0               # cruise speed [m/s]
     slow_speed: float = 1.2          # the other speed it may choose (to let a crossing boat pass ahead)
+    extra_speeds: tuple[float, ...] = ()   # more speeds to choose from (e.g. 0.0: hold back), each costing slow_cost
     headings: tuple[float, ...] = (-1.31, -1.05, -0.79, -0.52, -0.26, 0.0, 0.26, 0.52, 0.79, 1.05, 1.31)
     horizon: float = 30.0            # [s] closest approaches further ahead than this are ignored
     margin: float = 4.0              # [m] wanted between the hulls' bounding circles at the closest approach
@@ -147,6 +148,13 @@ class TransitPilotCfg:
     slow_cost: float = 0.3           # for choosing slow_speed
     port_cost: float = 0.15          # for turning to port: ties go to starboard (rule of the road)
     switch_cost: float = 0.2         # per rad of change from the last choice: no dithering
+    # Static obstacles by their exact shapes (world.WorldObjects signed distance at points along each candidate's
+    # path) instead of circles at their reference point: needed for walls, jetties and long moored hulls (a 200 m
+    # quay seen as a circle at one end is invisible). Off by default so T2's measured reference is unchanged.
+    exact_obstacles: bool = False
+    obstacle_horizon: float = 15.0   # [s] how far along each candidate path the obstacles are checked
+    obstacle_samples: int = 15       # points along it (1 s apart at the default: 3 m at cruise, < 2 x the margin)
+    obstacle_margin: float = 1.0     # [m] wanted beyond the hull's bounding circle
     pilot: AutopilotCfg = field(default_factory=lambda: AutopilotCfg(speed_gain=0.5, speed_integral=0.05,
                                                                      heading_gain=3.0, yaw_rate_gain=1.0))
 
@@ -174,8 +182,9 @@ class TransitPilot:
         self._radius = 0.5 * math.hypot(geometry.cfg.length, geometry.cfg.beam)
         kw = {"device": device, "dtype": dtype}
         off = torch.tensor(self.cfg.headings, **kw)
-        self._offset = torch.cat([off, off])                                           # [C]
-        self._speed = torch.cat([torch.full_like(off, self.cfg.speed), torch.full_like(off, self.cfg.slow_speed)])
+        speeds = (self.cfg.speed, self.cfg.slow_speed, *self.cfg.extra_speeds)
+        self._offset = torch.cat([off] * len(speeds))                                  # [C]
+        self._speed = torch.cat([torch.full_like(off, v) for v in speeds])
         self._last = torch.zeros(num, **kw)
 
     def reset(self, ids=None) -> None:
@@ -186,9 +195,10 @@ class TransitPilot:
             self._last[ids] = 0.0
 
     def _threats(self, objects, traffic, like):
-        """(position [N, T, 2], velocity [N, T, 2], radius [N, T], active [N, T]) of everything to avoid."""
+        """(position [N, T, 2], velocity [N, T, 2], radius [N, T], active [N, T]) of everything to avoid as circles
+        (traffic always; static objects only without exact_obstacles)."""
         parts = []
-        if objects is not None:
+        if objects is not None and not self.cfg.exact_obstacles:
             ext = torch.where(objects.radius > 0, objects.radius, objects.b.norm(dim=-1)).to(like)
             parts.append((objects.a.to(like), torch.zeros_like(objects.a, dtype=like.dtype), ext, objects.active))
         if traffic is not None:
@@ -219,6 +229,16 @@ class TransitPilot:
             need = (ext + self._radius + c.margin)[:, None]                         # [N, 1, T]
             inside = ((need - dcpa) / need).clamp_min(0.0) * (1.0 - tcpa / c.horizon)
             cost = cost + 10.0 * (inside * act[:, None].to(like)).pow(2).sum(-1)
+        if objects is not None and c.exact_obstacles:
+            n, k = vel.shape[:2]
+            taus = torch.linspace(c.obstacle_horizon / c.obstacle_samples, c.obstacle_horizon, c.obstacle_samples,
+                                  device=like.device, dtype=like.dtype)
+            pts = pos[:, None, None, :] + vel[:, :, None, :] * taus[None, None, :, None]        # [N, C, S, 2]
+            sdf = objects.signed_distance(pts.reshape(n, k * c.obstacle_samples, 2).to(objects.a.dtype))[0]
+            sdf = sdf.reshape(n, k, c.obstacle_samples).to(like)
+            need = self._radius + c.obstacle_margin
+            inside = ((need - sdf) / need).clamp_min(0.0) * (1.0 - taus / c.obstacle_horizon)
+            cost = cost + 10.0 * inside.pow(2).sum(-1)
         best = cost.argmin(-1)
         self._last = self._offset[best]
         return bearing + self._last, self._speed[best]

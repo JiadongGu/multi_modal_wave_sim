@@ -25,6 +25,7 @@ from .traffic import Traffic, course_conflicts, encounter, quat_from_euler
 from .world import (Berths, Shape, VesselBoxes, WorldObjects, box, capsule, circle, footprint_outline, place_outline,
                     polyline, ray_ranges)
 from .safe_speed import SafeSpeedCfg, SafeSpeeds, safe_speeds, vo_penalty
+from .safe_pilot import SafeSpeedPilot, SafeSpeedPilotCfg
 from .corridor import (CorridorCfg, CorridorTrafficCfg, build_corridor, corridor_ends, corridor_lanes, corridor_slots,
                        place_corridor_traffic)
 from .hull import ColumnBuoyancy, HullCfg, HullGeometry
@@ -57,6 +58,8 @@ __all__ = [
     "CorridorCfg",
     "CorridorTrafficCfg",
     "SafeSpeedCfg",
+    "SafeSpeedPilot",
+    "SafeSpeedPilotCfg",
     "SafeSpeeds",
     "Traffic",
     "VesselBoxes",

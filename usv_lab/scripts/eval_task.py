@@ -13,7 +13,9 @@ Success per boat:
                         and the episode not ended early (touched or lost the tanker, capsized); also RMS slot error
   Usv-Transit-v0        the goal reached in the first episode without touching an obstacle or a boat; also the
                         smallest clearance, closest distance to a traffic boat, path efficiency, time to the goal
---policy autopilot (Usv-Transit-v0): usv_core.TransitPilot, scoring candidate headings and speeds by closest approach.
+--policy autopilot (Usv-Transit-v0): usv_core.TransitPilot, scoring candidate headings and speeds by closest approach
+                     (on Usv-Corridor-v0 with exact obstacle shapes, TransitPilotCfg.exact_obstacles).
+--policy vo (Usv-Corridor-v0): usv_core.SafeSpeedPilot, the velocity-obstacle controller on the safe-speed labels.
 --policy autopilot (Usv-Refuel-v0): a plain controller baseline, usv_core.SlotKeeper: speed = tanker speed + PI
   on the along error, heading = tanker heading + line of sight to the slot's track (20 m lookahead, small integral).
 The sea-state curriculum is switched off; the sea is the task's (Usv-Refuel-v0: state 3) or --sea_state.
@@ -32,7 +34,7 @@ from isaaclab.app import add_launcher_args, launch_simulation
 
 ours = argparse.ArgumentParser(add_help=False)
 ours.add_argument("--task", default="Usv-StationKeep-v0")
-ours.add_argument("--policy", choices=["trained", "zero", "random", "autopilot"], default="trained")
+ours.add_argument("--policy", choices=["trained", "zero", "random", "autopilot", "vo"], default="trained")
 ours.add_argument("--run", default=None, help="skrl run folder (default: newest for the task)")
 ours.add_argument("--checkpoint", default=None, help="file in <run>/checkpoints, e.g. agent_7680.pt (default: newest)")
 ours.add_argument("--sea_state", type=int, default=None)
@@ -116,9 +118,15 @@ with launch_simulation(cfg, args):
         sailed = torch.zeros(n, device=dev)
         straight = mdp.goal_distance(u).clone()
         t_goal = torch.full((n,), float("nan"), device=dev)
-    if args.policy == "autopilot" and transit:
-        from usv_core import TransitPilot
-        pilot = TransitPilot(n, u.geo, cfg.damping, cfg.thruster, device=dev)
+    if args.policy == "vo":
+        if not transit:
+            sys.exit("--policy vo is for the transit / corridor tasks")
+        from usv_core.safe_pilot import SafeSpeedPilot
+        pilot = SafeSpeedPilot(n, u.geo, cfg.damping, cfg.thruster, device=dev)
+    elif args.policy == "autopilot" and transit:
+        from usv_core import TransitPilot, TransitPilotCfg
+        exact = args.task == "Usv-Corridor-v0"                 # walls and jetties need their real shapes
+        pilot = TransitPilot(n, u.geo, cfg.damping, cfg.thruster, TransitPilotCfg(exact_obstacles=exact), device=dev)
     elif args.policy == "autopilot":
         if args.task != "Usv-Refuel-v0":
             sys.exit("--policy autopilot is for Usv-Refuel-v0 (on Usv-Refuel-Residual-v0, --policy zero is the baseline)")
@@ -142,7 +150,7 @@ with launch_simulation(cfg, args):
                 obs, _, term, _, _ = wrapped.step(actions)
                 failed |= term.reshape(-1).bool()
                 states = wrapped.state()
-            elif args.policy == "autopilot" and transit:
+            elif args.policy in ("autopilot", "vo") and transit:
                 _, _, term, _, _ = env.step(pilot(u.boat_state(), u.goal_xy, u.objects, u.traffic, u.step_dt))
                 if bool(term.any()):
                     pilot.reset(term.nonzero(as_tuple=False).squeeze(-1))
