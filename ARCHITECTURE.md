@@ -115,7 +115,8 @@ Every tensor has a leading batch dim N (one row per env). `__init__.py` re-expor
 | world.py | `WorldObjects` (circle/capsule/box/polyline; `signed_distance`, `clearance`, `collided`), `Berths`, `VesselBoxes`, `footprint_outline`, `place_outline`, `ray_ranges` | Obstacles/docks per world, SDF distances, footprint clearance, hull boxes for lidars |
 | lidar.py | `LidarCfg` (backend auto/torch/warp), `LidarScan`, `SeaLidar.scan(state, sea, t, objects=, vessels=, rows=, self_slot=)` | Ray march vs own sea, plus exact rays vs shapes and vessel boxes. Default 16 ch x 2 deg, 100 m. Wave search on CUDA via lidar_warp.py |
 | lidar_warp.py | `available(device)`, `sea_ranges(...)`, `waves_of(sea, t, ...)` | The wave search as one Warp kernel per ray (SineWaveField / SeaView); matches the torch loop to float32 (check: usv_lab/scripts/check_lidar_warp.py); 37-56x faster at 2,048 boats |
-| traffic.py | `Traffic` (`set_steady[_rows]`, `set_waypoints`, `step`, `pose`, `boxes`, `objects`, `velocity`, `cpa`), `encounter`, `course_conflicts`, `quat_from_euler` | Scripted kinematic vessels, optional wave riding; encounter planner (head-on / crossing / overtaking at a CPA and time) |
+| traffic.py | `Traffic` (`set_steady[_rows]`, `set_waypoints[_rows]`, `step`, `pose`, `boxes`, `objects`, `velocity`, `cpa`), `encounter`, `course_conflicts`, `quat_from_euler` | Scripted kinematic vessels, optional wave riding; encounter planner (head-on / crossing / overtaking at a CPA and time) |
+| corridor.py | `CorridorCfg`, `build_corridor(cfg, objects, world_ids, origin, heading, gen)`, `corridor_ends`, `corridor_slots`, `CorridorTrafficCfg`, `place_corridor_traffic(...)`, `corridor_lanes` | Harbour channel per world, batched: quay walls (capsules), clutter (moored boxes, piles, buoys) outside a clear fairway and the end zones, min gaps; lane traffic (starboard lanes, turn-backs past the ends) and ferries crossing; fair placement (start gap, spacing, no contact with a still ego for 10 s). Tests: test_corridor.py |
 | safe_speed.py | `SafeSpeedCfg`, `SafeSpeeds`, `safe_speeds(cfg, ego_pos, ego_vel, ego_heading, objects=, traffic=, rows=, drift=, margin=)`, `bounds`, `vo_penalty` | Velocity-obstacle labels: per direction x speed, contact within a look-ahead (exact segment-vs-shape, shapes grown by the ego's bounding circle), reachability (accel / turn rate, curved transition path), wave drift; paper bounds [lo, hi] and Eq. 12-15 penalty. Tests: brute-force cross-checks |
 | autopilot.py | `AutopilotCfg`, `Autopilot`, `cruise_command`, `yaw_of`, `SlotKeeper(Cfg)`, `TransitPilot(Cfg)` | Plain controllers (below) |
 
@@ -250,7 +251,7 @@ good > lazy > wait > crash), test_assets, test_water_kernel (Warp on CPU).
 
 ## 5. Tooling
 
-- Run queue `tools/runs/runq.py run|check <queue.json>`; `touch ~/runs/STOP` stops after the current job. Jobs
+- Run queue `tools/runs/runq.py run|check <queue.json> [--wait]` (one queue at a time per machine via runq.lock; `--wait` chains after the running one); `touch ~/runs/STOP` stops after the current job. Jobs
   may only run repo scripts or `isaaclab:train` / `isaaclab:play`. Rules (runq.py:33-40, 223-260):
   health logger must have written within 180 s (else refuse; `USV_ALLOW_NO_HEALTH=1` overrides); jobs with
   `--num_envs` > `USV_MAX_ENVS` (default 2048) are skipped; GPU >= 83 C waits for < 75 C (max 30 min); 12 s gap
@@ -367,6 +368,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-08: usv_core/corridor.py (channel builder, lane traffic, fair placement); WorldObjects.set_rows; Traffic.set_waypoints_rows; runq lock + --wait.
 - 2026-12-05: lidar_warp.py (Warp wave search, LidarCfg.backend); world.ray_ranges tests only present kinds; check_lidar_warp.py.
 - 2026-12-05: tools/analysis/encounter_fairness.py (+ summaries): 5.3 % of T2 full-task scenes unwinnable (overtaking).
 - 2026-12-05: Usv-Transit-Critic-v0 (T2 v5, privileged critic); mdp.time_left / traffic_level_obs / sea_hs; usv_lab/scripts/profile_sensing.py (GPU timing of lidar and labels); viewer stopped on the lab.

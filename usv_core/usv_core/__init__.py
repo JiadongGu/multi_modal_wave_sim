@@ -25,6 +25,8 @@ from .traffic import Traffic, course_conflicts, encounter, quat_from_euler
 from .world import (Berths, Shape, VesselBoxes, WorldObjects, box, capsule, circle, footprint_outline, place_outline,
                     polyline, ray_ranges)
 from .safe_speed import SafeSpeedCfg, SafeSpeeds, safe_speeds, vo_penalty
+from .corridor import (CorridorCfg, CorridorTrafficCfg, build_corridor, corridor_ends, corridor_lanes, corridor_slots,
+                       place_corridor_traffic)
 from .hull import ColumnBuoyancy, HullCfg, HullGeometry
 from .damping import DampingCfg, HydroDamping
 from .autopilot import (Autopilot, AutopilotCfg, SlotKeeper, SlotKeeperCfg, TransitPilot, TransitPilotCfg,
@@ -52,10 +54,17 @@ __all__ = [
     "Berths",
     "Fleet",
     "Shape",
+    "CorridorCfg",
+    "CorridorTrafficCfg",
     "SafeSpeedCfg",
     "SafeSpeeds",
     "Traffic",
     "VesselBoxes",
+    "build_corridor",
+    "corridor_ends",
+    "corridor_lanes",
+    "corridor_slots",
+    "place_corridor_traffic",
     "safe_speeds",
     "vo_penalty",
     "WorldObjects",

@@ -1,0 +1,167 @@
+"""The corridor builder (usv_core.corridor): walls, a clear fairway, clutter rules, frames, subset resets.
+
+    PYTHONPATH=usv_core python3 -m pytest usv_core/tests/test_corridor.py -q
+"""
+
+import math
+
+import torch
+
+from usv_core import WorldObjects
+from usv_core.corridor import CorridorCfg, build_corridor, corridor_ends, corridor_slots
+from usv_core.world import BOX
+
+DT = torch.float64
+
+
+def build(n=64, cfg=None, origin=None, heading=None, seed=0):
+    cfg = cfg or CorridorCfg()
+    objs = WorldObjects(n, corridor_slots(cfg), dtype=DT)
+    origin = torch.zeros(n, 2, dtype=DT) if origin is None else origin
+    heading = torch.zeros(n, dtype=DT) if heading is None else heading
+    build_corridor(cfg, objs, torch.arange(n), origin, heading, torch.Generator().manual_seed(seed))
+    return cfg, objs, origin, heading
+
+
+def local(p, origin, heading):
+    """Voyage-frame points [n, ..., 2] -> channel (s, t)."""
+    rel = p - origin.reshape(origin.shape[0], *([1] * (p.dim() - 2)), 2)
+    c, s = torch.cos(heading), torch.sin(heading)
+    c, s = c.reshape(-1, *([1] * (p.dim() - 2))), s.reshape(-1, *([1] * (p.dim() - 2)))
+    return torch.stack([c * rel[..., 0] + s * rel[..., 1], -s * rel[..., 0] + c * rel[..., 1]], -1)
+
+
+def grid(cfg, s_range, t_range, ns=80, nt=25):
+    s = torch.linspace(*s_range, ns, dtype=DT)
+    t = torch.linspace(*t_range, nt, dtype=DT)
+    S, T = torch.meshgrid(s, t, indexing="ij")
+    return torch.stack([S.reshape(-1), T.reshape(-1)], -1)
+
+
+def clutter_only(objs):
+    o = WorldObjects(objs.num_worlds, objs.max_shapes, dtype=DT)
+    for name in ("kind", "a", "b", "radius", "yaw", "top", "active"):
+        setattr(o, name, getattr(objs, name).clone())
+    o.active[:, :2] = False
+    return o
+
+
+def to_world(pts_local, origin, heading):
+    c, s = torch.cos(heading)[:, None], torch.sin(heading)[:, None]
+    x, y = pts_local[None, :, 0], pts_local[None, :, 1]
+    return origin[:, None, :] + torch.stack([c * x - s * y, s * x + c * y], -1)
+
+
+def test_walls_bound_the_channel_and_the_fairway_is_always_clear():
+    cfg, objs, origin, heading = build()
+    # points just inside the quay faces are free; just beyond them is inside a wall
+    inner = to_world(torch.tensor([[100.0, cfg.width / 2 - 0.05], [100.0, -cfg.width / 2 + 0.05]], dtype=DT), origin, heading)
+    outer = to_world(torch.tensor([[100.0, cfg.width / 2 + 0.2], [100.0, -cfg.width / 2 - 0.2]], dtype=DT), origin, heading)
+    walls = WorldObjects(objs.num_worlds, 2, dtype=DT)
+    for name in ("kind", "a", "b", "radius", "yaw", "top", "active"):
+        setattr(walls, name, getattr(objs, name)[:, :2].clone())
+    assert bool((walls.signed_distance(inner)[0] > 0).all()) and bool((walls.signed_distance(outer)[0] < 0).all())
+    # every point of the fairway, the whole length, is outside all clutter
+    fair = to_world(grid(cfg, (0.0, cfg.length), (-cfg.fairway / 2, cfg.fairway / 2)), origin, heading)
+    assert float(clutter_only(objs).signed_distance(fair)[0].min()) >= -1e-9
+
+
+def test_ends_clear_counts_gaps_and_everything_inside_the_quays():
+    cfg, objs, origin, heading = build(n=128)
+    c = clutter_only(objs)
+    for s_range in ((0.0, cfg.end_clear), (cfg.length - cfg.end_clear, cfg.length)):
+        pts = to_world(grid(cfg, s_range, (-cfg.width / 2, cfg.width / 2), ns=20, nt=40), origin, heading)
+        assert float(c.signed_distance(pts)[0].min()) >= -1e-9
+    on = objs.active[:, 2:]
+    count = on.sum(-1)
+    assert int(count.max()) <= cfg.clutter[1] and float(count.double().mean()) >= cfg.clutter[0]
+    # footprints inside the quays: sample each item's outline and check |t| <= width / 2
+    half = objs.b[:, 2:]
+    rad = objs.radius[:, 2:]
+    ang = torch.linspace(0, 2 * math.pi, 33, dtype=DT)[:-1]
+    for k in range(cfg.clutter[1]):
+        box = objs.kind[:, 2 + k] == BOX
+        ex = torch.where(box[:, None], half[:, k, 0:1] * torch.sign(torch.cos(ang))[None], rad[:, k, None] * torch.cos(ang)[None])
+        ey = torch.where(box[:, None], half[:, k, 1:2] * torch.sign(torch.sin(ang))[None], rad[:, k, None] * torch.sin(ang)[None])
+        pts = objs.a[:, 2 + k, None, :] + torch.stack([ex, ey], -1)                  # heading 0: local = world axes
+        t = local(pts, origin, heading)[..., 1]
+        assert bool(((t.abs() <= cfg.width / 2 + 1e-9) | ~on[:, k, None]).all())
+    # bounding-circle gaps
+    bound = torch.where(objs.kind[:, 2:] == BOX, half.norm(dim=-1), rad)
+    for i in range(cfg.clutter[1]):
+        for j in range(i + 1, cfg.clutter[1]):
+            gap = (objs.a[:, 2 + i] - objs.a[:, 2 + j]).norm(dim=-1) - bound[:, i] - bound[:, j]
+            both = on[:, i] & on[:, j]
+            assert bool(((gap >= cfg.min_gap - 1e-9) | ~both).all())
+
+
+def test_rotated_and_moved_channel_keeps_its_shape():
+    n = 16
+    origin = torch.tensor([[100.0, -50.0]], dtype=DT).repeat(n, 1)
+    heading = torch.full((n,), math.pi / 2, dtype=DT)
+    cfg, objs, _, _ = build(n=n, origin=origin, heading=heading, seed=3)
+    _, ref, _, _ = build(n=n, seed=3)                                   # same draws, unrotated
+    assert torch.allclose(local(objs.a, origin, heading), ref.a, atol=1e-9)
+    start, goal = corridor_ends(cfg, origin, heading)
+    assert torch.allclose(start, torch.tensor([[100.0, -50.0 + cfg.end_clear / 2]], dtype=DT).repeat(n, 1))
+    assert torch.allclose(goal, torch.tensor([[100.0, -50.0 + cfg.length - cfg.end_clear / 2]], dtype=DT).repeat(n, 1))
+    fair = to_world(grid(cfg, (0.0, cfg.length), (-cfg.fairway / 2, cfg.fairway / 2)), origin, heading)
+    assert float(clutter_only(objs).signed_distance(fair)[0].min()) >= -1e-9
+
+
+def test_resetting_some_worlds_leaves_the_others_alone():
+    cfg, objs, origin, heading = build(n=8, seed=1)
+    before = objs.a.clone(), objs.active.clone()
+    build_corridor(cfg, objs, torch.tensor([2, 5]), origin[[2, 5]], heading[[2, 5]], torch.Generator().manual_seed(9))
+    keep = torch.tensor([0, 1, 3, 4, 6, 7])
+    assert torch.equal(objs.a[keep], before[0][keep]) and torch.equal(objs.active[keep], before[1][keep])
+    assert not torch.equal(objs.a[[2, 5]], before[0][[2, 5]])
+
+
+def traffic_scene(n=96, seed=0, tcfg=None):
+    from usv_core import Traffic, footprint_outline
+    from usv_core.corridor import CorridorTrafficCfg, place_corridor_traffic
+    cfg = CorridorCfg()
+    tcfg = tcfg or CorridorTrafficCfg()
+    origin, heading = torch.zeros(n, 2, dtype=DT), torch.zeros(n, dtype=DT)
+    start, goal = corridor_ends(cfg, origin, heading)
+    outline = footprint_outline(6.10, 2.72).to(DT)
+    tr = Traffic(n, max_vessels=8, max_waypoints=8, dtype=DT)
+    count = place_corridor_traffic(cfg, tcfg, tr, torch.arange(n), origin, heading, start, heading, outline,
+                                   torch.Generator().manual_seed(seed))
+    return cfg, tcfg, tr, start, outline, count
+
+
+def test_traffic_is_fair_to_a_still_ego_and_keeps_its_distances():
+    cfg, tcfg, tr, start, outline, count = traffic_scene()
+    assert int(count.max()) <= tcfg.count[1] and float(count.double().mean()) >= tcfg.count[0]
+    on = tr.active
+    d_ego = (tr.pos - start[:, None]).norm(dim=-1)
+    assert bool(((d_ego >= tcfg.start_gap + tcfg.length / 2 - 1e-9) | ~on).all())
+    for i in range(8):
+        for j in range(i + 1, 8):
+            both = on[:, i] & on[:, j]
+            assert bool((((tr.pos[:, i] - tr.pos[:, j]).norm(dim=-1) >= tcfg.spacing - 1e-9) | ~both).all())
+    # a still ego is not touched for still_ttc seconds (checked here at 10 Hz, finer than the placement check)
+    z = torch.zeros(start.shape[0], dtype=DT)
+    quat = torch.stack([z, z, z, z + 1], -1)
+    ego3 = torch.cat([start, z[:, None]], -1)
+    for _ in range(int(tcfg.still_ttc * 10)):
+        assert float(tr.objects().clearance(ego3, quat, outline)[0].min()) > 0.0
+        tr.step(0.1)
+
+
+def test_lanes_keep_to_starboard_and_hulls_stay_inside_the_quays():
+    cfg, tcfg, tr, start, outline, count = traffic_scene(seed=4)
+    on = tr.active
+    vx = torch.cos(tr.heading)
+    lane = on & (tr.pos[..., 0] > 0) & (tr.pos[..., 0] < cfg.length) & (vx.abs() > 0.99)     # lane boats on a straight
+    assert bool(((tr.pos[..., 1] < 0) == (vx > 0))[lane].all())                             # +s on t < 0
+    for _ in range(1200):                                                                   # 2 minutes
+        tr.step(0.1)
+        c, s = torch.cos(tr.heading), torch.sin(tr.heading)
+        for sx, sy in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+            corner_x = tr.pos[..., 0] + sx * tr.half_length * c - sy * tr.half_beam * s
+            corner_y = tr.pos[..., 1] + sx * tr.half_length * s + sy * tr.half_beam * c
+            inside = (corner_x > 0) & (corner_x < cfg.length) & on
+            assert bool((corner_y[inside].abs() <= cfg.width / 2).all()), float(corner_y[inside].abs().max())

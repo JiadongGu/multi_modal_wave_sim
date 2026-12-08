@@ -101,6 +101,48 @@ class Traffic:
         self.mode[world, slot] = WAYPOINTS
         self._common(world, slot, length, beam, deck, ride, asset)
 
+    def set_waypoints_rows(self, world_ids, slot: int, points, n_points, speed, loop=False, start=None, next_wp=None,
+                           turn_rate=0.2, arrive_radius=3.0, length=20.0, beam=5.0, deck=2.0, ride=False,
+                           active=True) -> None:
+        """set_waypoints for many worlds at once (one slot), for resets of thousands of worlds.
+
+        points [n, K, 2] (K <= max_waypoints; rows use their first n_points), n_points int or [n]; speed, turn_rate,
+        arrive_radius, sizes, loop, active: numbers or [n]. start [n, 2] and next_wp [n] place each boat anywhere on its
+        path heading for waypoint next_wp (default: at the first point, heading for the second, as set_waypoints)."""
+        w = torch.as_tensor(world_ids, dtype=torch.long, device=self.pos.device)
+        n = w.numel()
+        kw = {"device": self.pos.device, "dtype": self.pos.dtype}
+        val = lambda x: torch.as_tensor(x, **kw).expand(n)
+        pts = torch.as_tensor(points, **kw)
+        k = pts.shape[1]
+        if not 1 <= k <= self.max_waypoints:
+            raise ValueError(f"need 1..{self.max_waypoints} waypoints, got {k}")
+        npts = torch.as_tensor(n_points, dtype=torch.long, device=self.pos.device).expand(n)
+        self.waypoints[w, slot] = 0.0
+        self.waypoints[w, slot, :k] = pts
+        self.n_waypoints[w, slot] = npts
+        rows = torch.arange(n, device=self.pos.device)
+        if start is None:
+            p0 = pts[:, 0]
+            nxt = torch.where(npts > 1, torch.ones_like(npts), torch.zeros_like(npts))
+        else:
+            p0 = torch.as_tensor(start, **kw)
+            nxt = torch.zeros_like(npts) if next_wp is None else torch.as_tensor(next_wp, dtype=torch.long,
+                                                                                    device=self.pos.device).expand(n)
+        target = pts[rows, nxt.clamp(max=k - 1)]
+        d = target - p0
+        same = d.norm(dim=-1) < 1e-12
+        self.pos[w, slot] = p0
+        self.heading[w, slot] = torch.where(same, torch.zeros(n, **kw), torch.atan2(d[:, 1], d[:, 0]))
+        self.next_wp[w, slot] = nxt
+        self.speed[w, slot], self.turn_rate[w, slot] = val(speed), val(turn_rate)
+        self.arrive_radius[w, slot] = val(arrive_radius)
+        self.loop[w, slot] = torch.as_tensor(loop, dtype=torch.bool, device=self.pos.device).expand(n)
+        self.mode[w, slot] = WAYPOINTS
+        self.half_length[w, slot], self.half_beam[w, slot], self.deck[w, slot] = 0.5 * val(length), 0.5 * val(beam), val(deck)
+        self.ride[w, slot] = torch.as_tensor(ride, dtype=torch.bool, device=self.pos.device).expand(n)
+        self.active[w, slot] = torch.as_tensor(active, dtype=torch.bool, device=self.pos.device).expand(n)
+
     def set_steady_rows(self, world_ids, slot: int, pos, heading, speed, length=20.0, beam=5.0, deck=2.0,
                         ride=False, active=True) -> None:
         """set_steady for many worlds at once (one slot): pos [n, 2], heading [n], speed [n]; sizes and `active` are

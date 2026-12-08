@@ -193,3 +193,26 @@ def test_course_conflicts_with_obstacles_and_other_boats():
              torch.tensor([[6.0], [6.0], [6.0]]), torch.tensor([[True], [True], [False]]))
     hit = course_conflicts(start, vel, 30.0, 6.0, others=other)
     assert hit.tolist() == [True, False, False]                 # crossing paths at the same time; apart; inactive
+
+
+def test_waypoints_rows_matches_the_one_world_version():
+    """set_waypoints_rows (batched, for resets) gives the same boats and the same paths as set_waypoints per world."""
+    import torch as _t
+    from usv_core import Traffic
+    pts = [[(0.0, 0.0), (40.0, 5.0), (40.0, -20.0)], [(10.0, 10.0), (-30.0, 10.0), (-30.0, 40.0)]]
+    a, b = Traffic(2, max_vessels=2, dtype=_t.float64), Traffic(2, max_vessels=2, dtype=_t.float64)
+    for w in range(2):
+        a.set_waypoints(w, 1, pts[w], speed=3.0 + w, loop=True, turn_rate=0.3, length=12.0, beam=4.0)
+    b.set_waypoints_rows(_t.arange(2), 1, _t.tensor(pts, dtype=_t.float64), 3, speed=_t.tensor([3.0, 4.0]), loop=True,
+                         turn_rate=0.3, length=12.0, beam=4.0)
+    for name in ("pos", "heading", "speed", "next_wp", "n_waypoints", "mode", "loop", "half_length", "half_beam", "active"):
+        assert _t.equal(getattr(a, name), getattr(b, name)), name
+    for _ in range(600):                                                   # 60 s, through the loop
+        a.step(0.1)
+        b.step(0.1)
+    assert _t.allclose(a.pos, b.pos) and _t.equal(a.next_wp, b.next_wp)
+    # a start part-way along the path, heading for waypoint 2
+    c = Traffic(1, max_vessels=1, dtype=_t.float64)
+    c.set_waypoints_rows([0], 0, _t.tensor([pts[0]], dtype=_t.float64), 3, speed=2.0, start=_t.tensor([[40.0, 0.0]]),
+                         next_wp=_t.tensor([2]))
+    assert abs(float(c.heading[0, 0]) + math.pi / 2) < 1e-12 and int(c.next_wp[0, 0]) == 2

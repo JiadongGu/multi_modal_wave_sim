@@ -1,6 +1,7 @@
 # Corridor task (`Usv-Corridor-v0`): spec draft
 
-Status: draft for Jiadong and Tim, 4 Dec 2026. Nothing built yet.
+Status: draft for Jiadong and Tim, 4 Dec 2026; direction updated 8 Dec (environment first, Wigley, 2D lidar). Build
+started 8 Dec.
 
 ## Goal
 
@@ -59,12 +60,13 @@ reward; exact labels are a fair first step.
 
 ## World
 
-- Straight channel with quay walls on both sides (boxes). Proposed default size: to be set with Tim (open
-  question 1).
-- Static clutter along the quays: moored boats (boxes), piles and buoys (cylinders).
-- Traffic: kinematic workboats on lanes along the channel in both directions, turning back at the ends; a few
-  crossing. Count and speed set by the curriculum level. They never give way (as in T2).
-- Ego: our full boat model (thrusters, 6-DOF in waves), 30 control steps/s. Start at one end, goal at the other.
+- Straight channel with quay walls on both sides (capsules). Defaults (8 Dec, until Tim gives sizes): 200 m long,
+  60 m between the walls; goal at the far end; a clear fairway kept open through the clutter.
+- Static clutter along the quays: 4-10 items (moored boats as boxes, piles and buoys as circles).
+- Traffic: 2-6 workboats (20 x 5 m), 2-4 m/s, on lanes both ways with turn-backs at the ends, plus a few crossing.
+- Traffic is kinematic, never gives way (as in T2); count and speed set by the curriculum level.
+- Ego: the 6 m Wigley (decided 8 Dec) through the force-model socket, so the GPPH or a ROM replaces it later;
+  thrusters, 6-DOF in waves, 30 control steps/s. Start at one end, goal at the other.
 - Fair placement (from the T2 encounter check, 5 Dec): never place a boat that no escape can avoid. Check each
   placed boat against the ego (start gap, closing distance; T2 needed >= ~50 m for overtakers), not only against
   other traffic and obstacles. Note the thruster model gives full astern the same 5.3 m/s as ahead (unrealistic).
@@ -72,11 +74,12 @@ reward; exact labels are a fair first step.
 
 ## Sensors and policy input
 
-**Decision (Jiadong, 5 Dec): the policy's sensor is the full 3D lidar** (`usv_core.SeaLidar`: 16 rows x 180
-directions, hull-mounted so it rolls and pitches, hits the real waves, obstacles and other hulls; geometry checks
-exact to 1 cm). Why not the paper's flat 40-sector ring: in higher sea states a single ring tilts into the water or
-the sky (roll, pitch), sweeps over low objects as the boat heaves, and a flat-water shortcut would train on a cleaner
-picture than a real sensor gives (wave occlusion, sea clutter). The full lidar has none of these compromises.
+**Decision (8 Dec, Tim's view): a 2D lidar for ranging / obstacle detection only.** Horizon-level (heading only, so
+roll and pitch do not tilt it), 40 sectors over 360 deg, nearest return per sector, last 5 scans stacked; optional
+2.5D: 2-3 rows a few degrees apart for low objects. Noise and dropouts in training; each return tagged water or
+object (simulator truth). Tim: the hull works in plane, near-surface vegetation can be ignored for now, and RGBD /
+radar are the field trend; lidar stays because the real vessel has one. This replaces the 5 Dec "full 3D lidar"
+choice; the full lidar stays for sensor studies (after the speed-up below it is affordable too).
 
 What it needs before training with it:
 1. Speed: ~77 ms per step at 1,024 worlds today (the largest single cost). Profile by part and sea state
@@ -241,7 +244,9 @@ Status in brackets.
 3c. Full lidar: profile, speed up, policy input, detection rate (section "Sensors"). [speed-up done 5 Dec: 731 ->
    45-50 ms per scan in waves at 2,048 boats; next: policy input (sector x row reduction, stacking, noise, water /
    object tags), then detection rate per sea state]
-4. Corridor world, flat scan, task config; Mac reward check; baselines.
+4. Corridor world, flat scan, task config; Mac reward check; baselines. [world pieces done 8 Dec in
+   `usv_core/corridor.py`: channel builder, lane traffic + ferries, fair placement; 6 tests. Next: 2D lidar mode,
+   then the Isaac task]
 5. Stage 1 and the shortcut in the corridor on the lab (2,048 worlds).
 6. VOP-Net (stage 2), then stage 3. Compare against the acceptance test.
 

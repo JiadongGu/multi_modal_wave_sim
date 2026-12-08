@@ -77,6 +77,8 @@ system half-broken and it is what preceded trouble on 11 Nov.
    core already off. Keep the cap until that is explained. 5 Dec 21:26: a third silent reset, at 2,048 worlds and
    moderate load (GPU 39 C, ~70 W): the cap does not prevent it. Cause still unknown (`sudo ls /sys/fs/pstore`).
 4. **A gap between Isaac runs** (12 s): Isaac sometimes segfaults when started right after another one.
+4a. **One queue at a time** (8 Dec): runq holds `~/runs/runq.lock`; a second queue is refused. Chain with
+   `runq.py run next.json --wait`, never with a tmux loop (on 7 Dec a waiter loop ran a queue twice).
 5. **Overnight batches report progress in the dashboard**, so an outage shows exactly which job it hit.
 
 ## D. Watching it from the Mac

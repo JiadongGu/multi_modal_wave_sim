@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import textwrap
+import time
 from pathlib import Path
 
 import pytest
@@ -234,3 +235,30 @@ def test_same_second_names_that_share_a_stem_get_separate_folders(tmp_path):
     a = runfmt.Run.create("eval Usv-Refuel-Residual-v0 run 1 agent_3840 sea state 3", "eval", root=tmp_path)
     b = runfmt.Run.create("eval Usv-Refuel-Residual-v0 run 1 agent_3840 sea state 5", "eval", root=tmp_path)
     assert a.path != b.path and a.path.exists() and b.path.exists()
+
+
+def test_one_queue_at_a_time_and_wait_chains(tmp_path):
+    """A second queue is refused while one runs (no run folders made); with --wait it runs after the first ends."""
+    repo, lab = fake_lab(tmp_path)
+    slow = tmp_path / "slow.json"
+    slow.write_text(json.dumps([{"name": "slow", "kind": "check", "script": "usv_lab/scripts/fake.py", "args": ["--sleep"],
+                                 "timeout_s": 4}]))
+    quick = tmp_path / "quick.json"
+    quick.write_text(json.dumps([{"name": "quick", "kind": "check", "script": "usv_lab/scripts/fake.py"}]))
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", USV_QUEUE_GAP="0", USV_ALLOW_NO_HEALTH="1")
+    base = [sys.executable, str(HERE / "runq.py"), "run"]
+    tail = ["--repo", str(repo), "--isaaclab", str(lab), "--root", str(tmp_path / "runs")]
+    first = subprocess.Popen(base + [str(slow)] + tail, env=env, stdout=subprocess.PIPE, text=True)
+    deadline = time.time() + 30
+    while not list((tmp_path / "runs").glob("*slow*")) and time.time() < deadline:
+        time.sleep(0.1)
+    time.sleep(0.5)
+    refused = subprocess.run(base + [str(quick)] + tail, env=env, capture_output=True, text=True, timeout=60)
+    assert refused.returncode == 2 and "another queue is running" in refused.stdout
+    assert not list((tmp_path / "runs").glob("*quick*"))                    # refused before making any run folder
+    chained = subprocess.run(base + [str(quick), "--wait"] + tail, env=env, capture_output=True, text=True, timeout=120)
+    first.wait(timeout=60)
+    assert chained.returncode == 0 and "waiting for the queue ahead" in chained.stdout
+    runs = {r.meta["name"]: r.meta for r in runfmt.list_runs(tmp_path / "runs")}
+    assert runs["slow"]["status"] == "timeout" and runs["quick"]["status"] == "passed"
+    assert runs["quick"]["started"] >= runs["slow"]["ended"]                 # ran after the first queue, not beside it

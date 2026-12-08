@@ -150,6 +150,23 @@ class WorldObjects:
         self.top[:, slot] = col(top)
         self.active[:, slot] = True if active is None else active.to(self.active.device)
 
+    def set_rows(self, world_ids, slot: int, kind, a: torch.Tensor, b: torch.Tensor | None = None, radius=0.0,
+                 yaw=0.0, top=2.0, active=True) -> None:
+        """Slot `slot` of the worlds `world_ids` [n] in one batched write (resets of a subset of worlds): kind is a
+        name ("circle" / "capsule" / "box") or [n] kind codes; a, b [n, 2]; radius, yaw, top, active numbers or [n]."""
+        w = torch.as_tensor(world_ids, dtype=torch.long, device=self.active.device)
+        n = w.numel()
+        kw = {"dtype": self.top.dtype, "device": self.top.device}
+        col = lambda v: torch.as_tensor(v, **kw).expand(n)
+        k = (torch.full((n,), _KINDS[kind], dtype=torch.long, device=w.device) if isinstance(kind, str)
+             else torch.as_tensor(kind, dtype=torch.long, device=w.device).expand(n))
+        self.kind[w, slot] = k
+        self.a[w, slot] = a.to(self.a)
+        self.b[w, slot] = torch.zeros(n, 2, **kw) if b is None else b.to(self.b)
+        self.radius[w, slot], self.yaw[w, slot], self.top[w, slot] = col(radius), col(yaw), col(top)
+        self.active[w, slot] = torch.as_tensor(active, dtype=torch.bool, device=w.device).expand(n)
+        self.asset_id[w, slot] = -1
+
     def set_boxes(self, slot: int, centre: torch.Tensor, half: torch.Tensor, yaw: torch.Tensor, top) -> None:
         """Every world's slot `slot` becomes a box, in one batched write: centre [W, 2], half-sizes [W, 2]
         (along its x, its y), yaw [W], top [W] or a number. For moving things updated each step (a hull as an

@@ -1,6 +1,7 @@
 """Run a queue of jobs one after another, each into its own run folder (runfmt.py). The dashboard reads the folders.
 
     python3 tools/runs/runq.py run   queues/night.json            # on the lab, in tmux, after `conda deactivate`
+    python3 tools/runs/runq.py run   queues/next.json --wait      # one queue at a time: this one runs after it
     python3 tools/runs/runq.py check queues/night.json            # validate only: print the commands, run nothing
     touch ~/runs/STOP                                              # finish the current job, then stop
 
@@ -16,6 +17,7 @@ Every output line goes to the run's log.txt and through runfmt.parse_line, so ch
 from __future__ import annotations
 
 import argparse
+import fcntl
 import glob
 import json
 import os
@@ -198,6 +200,8 @@ def main() -> int:
     p.add_argument("--repo", default=str(Path(__file__).resolve().parents[2]))
     p.add_argument("--isaaclab", default="~/IsaacLab")
     p.add_argument("--root", default=str(runfmt.ROOT))
+    p.add_argument("--wait", action="store_true",
+                   help="if another queue is running, wait for it to finish, then run (the way to chain queues)")
     args = p.parse_args()
     repo, isaaclab, root = Path(args.repo).expanduser(), Path(args.isaaclab).expanduser(), Path(args.root).expanduser()
     jobs = json.loads(Path(args.queue).read_text())
@@ -207,6 +211,18 @@ def main() -> int:
             print(f"OK  {j['kind']:6s} {j['name']}: {' '.join(c)}")
         return 0
     root.mkdir(parents=True, exist_ok=True)
+    # One queue at a time on this machine (two queues sharing the GPU halve both; 7 Dec a queue ran twice). The lock
+    # is held until this process exits, whatever ends it. --wait queues behind the running one instead of refusing.
+    lock = open(root / "runq.lock", "a+")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        if not args.wait:
+            print("refusing to run: another queue is running on this machine (runq.lock); add --wait to run after it",
+                  flush=True)
+            return 2
+        print(f"{runfmt.now()} waiting for the queue ahead to finish (runq.lock)", flush=True)
+        fcntl.flock(lock, fcntl.LOCK_EX)
     runs = [runfmt.Run.create(j["name"], j["kind"], j.get("task", ""), c, j.get("settings", {}), root=root, repo=repo)
             for j, c in zip(jobs, cmds)]
     state = {"queue": str(Path(args.queue).resolve()), "pid": os.getpid(), "started": runfmt.now(),
