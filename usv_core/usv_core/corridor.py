@@ -347,59 +347,67 @@ def place_corridor_traffic(cfg: CorridorCfg, tcfg: CorridorTrafficCfg, traffic: 
     z = torch.zeros(n, device=dev, dtype=dt)
     ego_quat = torch.stack([z, z, torch.sin(ego_heading / 2), torch.cos(ego_heading / 2)], -1)   # (x, y, z, w), level
     ego3 = torch.cat([ego_pos, torch.zeros(n, 1, device=dev, dtype=dt)], -1)
-    placed = []                                                   # centres [n, 2] and active [n] of earlier slots
-    probe = Traffic(n, max_vessels=1, max_waypoints=8, device=dev, dtype=dt)
+    # Every (slot, try) draw of every world is drawn and checked at once (m = n x S x T candidate rows, ordered world,
+    # slot, try): the per-boat checks (start gap, path clear of objects, no contact with a still ego for still_ttc) do
+    # not depend on the other boats, so one look-ahead rollout covers them all. Then slot by slot each world takes its
+    # first passing draw that is also spaced from the boats it already took. (One rollout per slot and try made a reset
+    # ~0.85 s of tiny GPU launches; with crashes ending episodes at random times that hit almost every step; 8 Dec.)
+    S, T = slots, max(1, tcfg.tries)
+    if S == 0:
+        return torch.zeros(n, dtype=torch.long, device=dev)
+    m = n * S * T
+    rep = lambda t: t.repeat_interleave(S * T, 0)
     pf = torch.full((n,), tcfg.p_ferry, device=dev, dtype=dt) if p_ferry is None else torch.as_tensor(p_ferry, device=dev, dtype=dt)
     pj = torch.full((n,), tcfg.p_jog, device=dev, dtype=dt) if p_jog is None else torch.as_tensor(p_jog, device=dev, dtype=dt)
-    pad = lambda t: torch.cat([t, t[:, -1:].expand(n, 8 - t.shape[1], 2)], 1)
+    origin_m, heading_m = rep(origin), rep(heading)
+    ferry = rnd(m) < rep(pf)
+    jog = ~ferry & (rnd(m) < rep(pj))
+    pad = lambda t: torch.cat([t, t[:, -1:].expand(m, 8 - t.shape[1], 2)], 1)
+    lt, ls, ln = _lane_paths(cfg, tcfg, m, dev, dt, rnd)
+    ft, fs, fn = _ferry_paths(cfg, tcfg, m, dev, dt, rnd)
+    jt, js, jn = _jog_paths(cfg, tcfg, m, dev, dt, rnd)
+    track = torch.where(ferry[:, None, None], pad(ft), torch.where(jog[:, None, None], jt, pad(lt)))
+    start_l = torch.where(ferry[:, None], fs, torch.where(jog[:, None], js, ls))
+    nxt = torch.where(ferry, fn, torch.where(jog, jn, ln))
+    npts = torch.where(jog, torch.full_like(nxt, 8), torch.full_like(nxt, 4))
+    pts = corridor_point(origin_m[:, None].expand(m, 8, 2).reshape(-1, 2), heading_m[:, None].expand(m, 8).reshape(-1),
+                         track[..., 0].reshape(-1), track[..., 1].reshape(-1)).reshape(m, 8, 2)
+    start = corridor_point(origin_m, heading_m, start_l[:, 0], start_l[:, 1])
+    speed = tcfg.speed[0] + (tcfg.speed[1] - tcfg.speed[0]) * rnd(m)
+    radius = torch.where(ferry, torch.full_like(speed, tcfg.ferry_width / 2),
+                         torch.full_like(speed, abs(corridor_lanes(cfg, tcfg)[0])))
+    turn_rate = 1.3 * speed / radius.clamp_min(1.0)
+    # fairness: away from the ego, no path through an object, and no contact with a still ego for still_ttc
+    good = (start - rep(ego_pos)).norm(dim=-1) >= tcfg.start_gap + tcfg.length / 2
+    if objects is not None:                      # turning hulls sweep wider than their beam: ferries turn 90 deg
+        legs = torch.arange(8, device=dev)[None]                             # on every leg; jogs ~13 deg on legs 1-3
+        need = torch.full((m, 8), tcfg.beam / 2 + tcfg.path_clear, device=dev, dtype=dt)
+        need = torch.where(ferry[:, None], torch.full_like(need, tcfg.length / 2 + tcfg.beam / 2 + tcfg.path_clear), need)
+        need = torch.where(jog[:, None] & (legs >= 1) & (legs <= 3), need + 1.5, need)
+        good &= (_path_clearance(objects, rep(w), pts, npts) >= need).all(-1)
+    probe = Traffic(m, max_vessels=1, max_waypoints=8, device=dev, dtype=dt)
+    probe.set_waypoints_rows(torch.arange(m, device=dev), 0, pts, npts, speed, loop=True, start=start, next_wp=nxt,
+                             turn_rate=turn_rate, arrive_radius=3.0, length=tcfg.length, beam=tcfg.beam, deck=tcfg.deck)
+    ego3_m, ego_quat_m = rep(ego3), rep(ego_quat)
+    for _step in range(int(round(tcfg.still_ttc / tcfg.check_dt)) + 1):
+        good &= probe.objects().clearance(ego3_m, ego_quat_m, ego_outline)[0] > 0.0
+        probe.step(tcfg.check_dt)
+    good = good.reshape(n, S, T)
+    start = start.reshape(n, S, T, 2)
     rows = torch.arange(n, device=dev)
-    for k in range(slots):
-        want = k < count
-        ok = torch.zeros(n, dtype=torch.bool, device=dev)
-        for _ in range(tcfg.tries):
-            todo = want & ~ok
-            if not bool(todo.any()):
-                break
-            ferry = rnd(n) < pf
-            jog = ~ferry & (rnd(n) < pj)
-            lt, ls, ln = _lane_paths(cfg, tcfg, n, dev, dt, rnd)
-            ft, fs, fn = _ferry_paths(cfg, tcfg, n, dev, dt, rnd)
-            jt, js, jn = _jog_paths(cfg, tcfg, n, dev, dt, rnd)
-            track = torch.where(ferry[:, None, None], pad(ft), torch.where(jog[:, None, None], jt, pad(lt)))
-            start_l = torch.where(ferry[:, None], fs, torch.where(jog[:, None], js, ls))
-            nxt = torch.where(ferry, fn, torch.where(jog, jn, ln))
-            npts = torch.where(jog, torch.full_like(nxt, 8), torch.full_like(nxt, 4))
-            pts = corridor_point(origin[:, None].expand(n, 8, 2).reshape(-1, 2), heading[:, None].expand(n, 8).reshape(-1),
-                                 track[..., 0].reshape(-1), track[..., 1].reshape(-1)).reshape(n, 8, 2)
-            start = corridor_point(origin, heading, start_l[:, 0], start_l[:, 1])
-            speed = tcfg.speed[0] + (tcfg.speed[1] - tcfg.speed[0]) * rnd(n)
-            radius = torch.where(ferry, torch.full_like(speed, tcfg.ferry_width / 2),
-                                 torch.full_like(speed, abs(corridor_lanes(cfg, tcfg)[0])))
-            turn_rate = 1.3 * speed / radius.clamp_min(1.0)
-            # fairness: away from the ego, spaced from other boats, and no contact with a still ego for still_ttc
-            fits = (start - ego_pos).norm(dim=-1) >= tcfg.start_gap + tcfg.length / 2
-            if objects is not None:              # turning hulls sweep wider than their beam: ferries turn 90 deg
-                legs = torch.arange(8, device=dev)[None]                     # on every leg; jogs ~13 deg on legs 1-3
-                base = tcfg.beam / 2 + tcfg.path_clear
-                need = torch.full((n, 8), base, device=dev, dtype=dt)
-                need = torch.where(ferry[:, None], torch.full_like(need, tcfg.length / 2 + tcfg.beam / 2 + tcfg.path_clear), need)
-                need = torch.where(jog[:, None] & (legs >= 1) & (legs <= 3), need + 1.5, need)
-                fits &= (_path_clearance(objects, w, pts, npts) >= need).all(-1)
-            for c_prev, on_prev in placed:
-                fits &= ~on_prev | ((start - c_prev).norm(dim=-1) >= tcfg.spacing)
-            probe.set_waypoints_rows(rows, 0, pts, npts, speed, loop=True, start=start, next_wp=nxt, turn_rate=turn_rate,
-                                     arrive_radius=3.0, length=tcfg.length, beam=tcfg.beam, deck=tcfg.deck)
-            clear = torch.ones(n, dtype=torch.bool, device=dev)
-            for _step in range(int(round(tcfg.still_ttc / tcfg.check_dt)) + 1):
-                gap = probe.objects().clearance(ego3, ego_quat, ego_outline)[0]
-                clear &= gap > 0.0
-                probe.step(tcfg.check_dt)
-            take = todo & fits & clear
-            if bool(take.any()):
-                sel = take.nonzero().squeeze(-1)
-                traffic.set_waypoints_rows(w[sel], k, pts[sel], npts[sel], speed[sel], loop=True, start=start[sel],
-                                           next_wp=nxt[sel], turn_rate=turn_rate[sel], arrive_radius=3.0,
-                                           length=tcfg.length, beam=tcfg.beam, deck=tcfg.deck)
-            ok |= take
-        placed.append((traffic.pos[w, k].clone(), ok.clone()))
+    taken = []                                    # (start [n, 2], placed [n]) of earlier slots
+    for k in range(S):
+        ok = good[:, k]                                                            # [n, T]
+        for c_prev, on_prev in taken:
+            ok = ok & (~on_prev[:, None] | ((start[:, k] - c_prev[:, None]).norm(dim=-1) >= tcfg.spacing))
+        take = (k < count) & ok.any(-1)
+        t_pick = ok.to(torch.int8).argmax(-1)                                      # each world's first passing draw
+        c = (rows * S + k) * T + t_pick                                            # its candidate row
+        sel = take.nonzero().squeeze(-1)
+        if sel.numel():
+            cs = c[sel]
+            traffic.set_waypoints_rows(w[sel], k, pts[cs], npts[cs], speed[cs], loop=True, start=start[sel, k, t_pick[sel]],
+                                       next_wp=nxt[cs], turn_rate=turn_rate[cs], arrive_radius=3.0,
+                                       length=tcfg.length, beam=tcfg.beam, deck=tcfg.deck)
+        taken.append((start[rows, k, t_pick], take))
     return traffic.active[w, :slots].sum(-1)
