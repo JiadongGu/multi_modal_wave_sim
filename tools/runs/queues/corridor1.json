@@ -1,0 +1,49 @@
+[
+ {
+  "name": "smoke Usv-Corridor-v0 64 worlds 5 it (first run of the corridor task)",
+  "kind": "smoke",
+  "task": "Usv-Corridor-v0",
+  "script": "isaaclab:train",
+  "args": [
+   "--rl_library",
+   "skrl",
+   "--task",
+   "Usv-Corridor-v0",
+   "--num_envs",
+   "64",
+   "--max_iterations",
+   "5"
+  ],
+  "timeout_s": 1500
+ },
+ {
+  "name": "eval Usv-Corridor-v0 zero policy (baseline, full task)",
+  "kind": "eval",
+  "task": "Usv-Corridor-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Corridor-v0",
+   "--policy",
+   "zero",
+   "--sea_state",
+   "2"
+  ],
+  "timeout_s": 1500
+ },
+ {
+  "name": "eval Usv-Corridor-v0 TransitPilot (baseline; walls as circles: known weak, fix is step 4)",
+  "kind": "eval",
+  "task": "Usv-Corridor-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Corridor-v0",
+   "--policy",
+   "autopilot",
+   "--sea_state",
+   "2"
+  ],
+  "timeout_s": 1500
+ }
+]

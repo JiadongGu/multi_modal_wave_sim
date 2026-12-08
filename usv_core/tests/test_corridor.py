@@ -165,3 +165,22 @@ def test_lanes_keep_to_starboard_and_hulls_stay_inside_the_quays():
             corner_y = tr.pos[..., 1] + sx * tr.half_length * s + sy * tr.half_beam * c
             inside = (corner_x > 0) & (corner_x < cfg.length) & on
             assert bool((corner_y[inside].abs() <= cfg.width / 2).all()), float(corner_y[inside].abs().max())
+
+
+def test_per_world_counts_override_the_drawn_ones():
+    """A curriculum sets each world's clutter and traffic count: worlds asked for 0 get none, the rest get theirs."""
+    from usv_core import Traffic, footprint_outline
+    from usv_core.corridor import CorridorTrafficCfg, place_corridor_traffic
+    n = 32
+    cfg, tcfg = CorridorCfg(), CorridorTrafficCfg()
+    objs = WorldObjects(n, corridor_slots(cfg), dtype=DT)
+    origin, heading = torch.zeros(n, 2, dtype=DT), torch.zeros(n, dtype=DT)
+    want = torch.arange(n) % 3                                           # 0, 1, 2 clutter items
+    build_corridor(cfg, objs, torch.arange(n), origin, heading, torch.Generator().manual_seed(0), count=want)
+    assert torch.equal(objs.active[:, 2:].sum(-1), want)
+    tr = Traffic(n, max_vessels=8, max_waypoints=8, dtype=DT)
+    start, _ = corridor_ends(cfg, origin, heading)
+    boats = torch.tensor([0, 2] * (n // 2))
+    got = place_corridor_traffic(cfg, tcfg, tr, torch.arange(n), origin, heading, start, heading,
+                                 footprint_outline(6.1, 2.72).to(DT), torch.Generator().manual_seed(0), count=boats)
+    assert bool((got[boats == 0] == 0).all()) and bool((got <= boats).all()) and float(got[boats == 2].double().mean()) > 1.5

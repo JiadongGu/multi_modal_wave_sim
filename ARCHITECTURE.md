@@ -176,6 +176,7 @@ All use entry point `usv_manager_env:UsvManagerEnv`. Base policy obs for every t
 | Usv-Refuel-Residual-v0 | refuel_cfg:RefuelResidualEnvCfg | 90 s | + base_command (2) | as Refuel + residual_size (-0.1) | as Refuel | promote 0.8 | skrl_refuel_residual_ppo |
 | Usv-Transit-v0 (T2) | transit_cfg:TransitEnvCfg | 75 s | goal_error (3), nearest_obstacles k=3 (9), nearest_traffic k=2 (10) | goal_progress (10), time_spent (-0.2), near_miss (-0.5), ended_by goal_reached (300), hit_obstacle (-1200), hit_traffic (-1200), action_rate (-0.05) | hit_obstacle, hit_traffic, goal_reached | traffic_levels (TRAFFIC_LEVELS, 5 rows) | skrl_transit_ppo |
 | Usv-Transit-Critic-v0 (T2 v5) | transit_cfg:TransitCriticEnvCfg | 75 s | policy as T2; critic group: own state, goal, nearest_obstacles k=6 (18), nearest_traffic k=4 (20), time_left, traffic_level_obs, sea_hs (1 each) | as T2 | as T2 | as T2 | skrl_transit_critic_ppo (separate: True, value input STATES; log folder usv_transit_critic) |
+| Usv-Corridor-v0 | corridor_cfg:CorridorEnvCfg | 100 s | policy: own state (11), goal_error (3), previous_action (2), lidar_stack (5 x 40, 2D level lidar, 60 m); critic adds nearest_clutter k=6 (18), nearest_traffic k=6 (30), channel_pose (4), time_left, sea_hs | as T2 (transit_cfg.RewardsCfg) | as T2 | corridor_levels (CORRIDOR_LEVELS: clutter / traffic counts, 5 rows) | skrl_corridor_ppo (separate, STATES, [256, 128]; log folder usv_corridor) |
 
 Task goals and set-up (from each cfg's docstring):
 - HoldCourse: target speed 0.5-3 m/s and any heading per episode (`sample_course`); 1,024 envs; all seas drawn.
@@ -368,6 +369,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-08: Usv-Corridor-v0 (tasks/corridor_cfg.py, mdp/corridor.py: place_corridor, corridor_levels, lidar_stack, previous_action, nearest_clutter, channel_pose); env: corridor object table, env.lidar_stack, corridor skips T2's encounter planner; tests/test_corridor_task.py.
 - 2026-12-08: lidar 2D/2.5D mode (LidarCfg.level: heading-only rays), per-return source tags, noise/dropouts, sectors(); tests/test_lidar_2d.py.
 - 2026-12-08: usv_core/corridor.py (channel builder, lane traffic, fair placement); WorldObjects.set_rows; Traffic.set_waypoints_rows; runq lock + --wait.
 - 2026-12-05: lidar_warp.py (Warp wave search, LidarCfg.backend); world.ray_ranges tests only present kinds; check_lidar_warp.py.

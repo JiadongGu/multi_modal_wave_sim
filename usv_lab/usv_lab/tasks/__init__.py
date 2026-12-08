@@ -81,3 +81,11 @@ gym.register(
     kwargs={"env_cfg_entry_point": f"{__name__}.transit_cfg:TransitCriticEnvCfg",
             "skrl_cfg_entry_point": f"{__name__}.agents:skrl_transit_critic_ppo.yaml"},
 )
+
+gym.register(
+    id="Usv-Corridor-v0",
+    entry_point=f"{__name__}.usv_manager_env:UsvManagerEnv",
+    disable_env_checker=True,
+    kwargs={"env_cfg_entry_point": f"{__name__}.corridor_cfg:CorridorEnvCfg",
+            "skrl_cfg_entry_point": f"{__name__}.agents:skrl_corridor_ppo.yaml"},
+)

@@ -74,8 +74,9 @@ def corridor_ends(cfg: CorridorCfg, origin, heading, inset: float | None = None)
 
 
 def build_corridor(cfg: CorridorCfg, objects: WorldObjects, world_ids, origin: torch.Tensor, heading: torch.Tensor,
-                   generator: torch.Generator | None = None) -> None:
-    """Write the channel of worlds `world_ids` [n] into `objects` (origin [n, 2], heading [n], voyage frame)."""
+                   generator: torch.Generator | None = None, count: torch.Tensor | None = None) -> None:
+    """Write the channel of worlds `world_ids` [n] into `objects` (origin [n, 2], heading [n], voyage frame).
+    count [n]: clutter items per world (default: drawn from cfg.clutter), e.g. from a curriculum level."""
     w = torch.as_tensor(world_ids, dtype=torch.long, device=objects.active.device)
     n = w.numel()
     if n == 0:
@@ -95,7 +96,9 @@ def build_corridor(cfg: CorridorCfg, objects: WorldObjects, world_ids, origin: t
         b = corridor_point(origin, heading, zero + cfg.length, zero + side * off)
         objects.set_rows(w, slot, "capsule", a, b, radius=cfg.wall_half_thickness, top=cfg.wall_top)
 
-    count = torch.randint(cfg.clutter[0], cfg.clutter[1] + 1, (n,), generator=generator, device=dev)
+    if count is None:
+        count = torch.randint(cfg.clutter[0], cfg.clutter[1] + 1, (n,), generator=generator, device=dev)
+    count = torch.as_tensor(count, device=dev).clamp(0, cfg.clutter[1])
     placed_c = []                                     # (centre [n, 2] local (s, t), bounding radius [n], active [n])
     half_band = cfg.width / 2
     for k in range(cfg.clutter[1]):
@@ -207,8 +210,10 @@ def _ferry_paths(cfg: CorridorCfg, tcfg: CorridorTrafficCfg, n, dev, dt, rnd):
 
 
 def place_corridor_traffic(cfg: CorridorCfg, tcfg: CorridorTrafficCfg, traffic: Traffic, world_ids, origin, heading,
-                           ego_pos, ego_heading, ego_outline, generator: torch.Generator | None = None) -> torch.Tensor:
+                           ego_pos, ego_heading, ego_outline, generator: torch.Generator | None = None,
+                           count: torch.Tensor | None = None) -> torch.Tensor:
     """Fill traffic slots 0.. of worlds `world_ids` [n] with fair lane boats and ferries; returns [n] boats placed.
+    count [n]: boats wanted per world (default: drawn from tcfg.count), e.g. from a curriculum level.
 
     ego_pos [n, 2] and ego_heading [n]: where the ego starts; ego_outline [P, 2]: its footprint (world.footprint_outline).
     A slot whose draws all fail the fairness checks within `tries` stays empty."""
@@ -222,8 +227,10 @@ def place_corridor_traffic(cfg: CorridorCfg, tcfg: CorridorTrafficCfg, traffic: 
     origin, heading = origin.to(device=dev, dtype=dt), heading.to(device=dev, dtype=dt)
     ego_pos, ego_heading = ego_pos.to(device=dev, dtype=dt), ego_heading.to(device=dev, dtype=dt)
     rnd = lambda *shape: torch.rand(*shape, generator=generator, device=dev, dtype=dt)
-    count = torch.randint(tcfg.count[0], tcfg.count[1] + 1, (n,), generator=generator, device=dev)
     slots = min(tcfg.count[1], traffic.max_vessels)
+    if count is None:
+        count = torch.randint(tcfg.count[0], tcfg.count[1] + 1, (n,), generator=generator, device=dev)
+    count = torch.as_tensor(count, device=dev).clamp(0, slots)
     traffic.active[w, :slots] = False
     z = torch.zeros(n, device=dev, dtype=dt)
     ego_quat = torch.stack([z, z, torch.sin(ego_heading / 2), torch.cos(ego_heading / 2)], -1)   # (x, y, z, w), level

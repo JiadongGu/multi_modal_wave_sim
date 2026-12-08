@@ -145,6 +145,13 @@ class UsvManagerEnv(ManagerBasedRLEnv):
             self.obstacle_slots = SLOTS
             self.objects = WorldObjects(self.num_envs, len(SLOTS), device=dev)
             self.obstacle_bodies = [self.scene[f"obstacle_{k}"] for k in range(len(SLOTS))]
+        if getattr(cfg, "corridor", None) is not None:      # a harbour channel: walls + clutter, no per-slot bodies
+            from usv_core import corridor_slots
+            self.obstacle_slots = []
+            self.objects = WorldObjects(self.num_envs, corridor_slots(cfg.corridor.channel), device=dev)
+            if self.lidar is not None and cfg.corridor.lidar_history > 0:
+                sectors = self.lidar.num_rays // cfg.lidar.channels
+                self.lidar_stack = torch.full((self.num_envs, cfg.corridor.lidar_history, sectors), float("inf"), device=dev)
         self.traffic, self.traffic_bodies = None, []
         if getattr(cfg, "traffic", None) is not None:
             self.traffic = Traffic(self.num_envs, cfg.traffic.slots, device=dev)
@@ -260,6 +267,8 @@ class UsvManagerEnv(ManagerBasedRLEnv):
     def place_traffic(self, env_ids: torch.Tensor, ego_yaw: torch.Tensor) -> None:
         """Reset: the first `count` slots (drawn per world) each on an encounter with the ego, which starts at its
         plot centre heading ego_yaw. Kind, meeting time, passing distance and side, and speed drawn per boat."""
+        if getattr(self.cfg, "corridor", None) is not None:   # corridor traffic is placed by mdp.place_corridor
+            return
         c, tr, dev, n = self.cfg.traffic, self.traffic, self.device, env_ids.numel()
         u = lambda lo_hi: lo_hi[0] + (lo_hi[1] - lo_hi[0]) * torch.rand(n, device=dev)
         start = self.sea_offset[env_ids, :2]                       # the ego's voyage position at reset
@@ -381,6 +390,10 @@ class UsvManagerEnv(ManagerBasedRLEnv):
             scan = self.lidar.scan(self.boat_state(), self.sea, self.sim_time, objects=self.objects, vessels=boxes,
                                    rows=torch.arange(self.num_envs, device=self.device), self_slot=own)
         self.lidar_ranges, self.lidar_hits = scan.ranges, scan.hits
+        self.lidar_source = scan.source
+        if getattr(self, "lidar_stack", None) is not None:   # keep the last scans as sector ranges (oldest first)
+            from usv_core.lidar import sectors
+            self.lidar_stack = torch.cat([self.lidar_stack[:, 1:], sectors(scan.ranges, self.cfg.lidar)[:, None]], 1)
         self._next_lidar_time = self.sim_time + self.cfg.lidar.update_period
 
     def recenter(self) -> None:
