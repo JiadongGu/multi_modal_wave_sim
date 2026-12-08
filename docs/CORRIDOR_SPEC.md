@@ -249,7 +249,8 @@ Status in brackets.
    8 Dec (`LidarCfg(level=True, channels=1 or 2-3)`, `lidar.sectors()`, source tags, noise / dropouts; 5 tests).
    Isaac task `Usv-Corridor-v0` built 8 Dec (tasks/corridor_cfg.py, mdp/corridor.py); Mac reward order: drive
    58.0 > pass a buoy 1.6 m off 56.6 > hug a quay 2 m off 30.0 > dawdle 6.7 > wait -20 > crash -26 / -28.
-   Next: lab smoke + baselines (queue corridor1), then step 4 (TransitPilot with walls, a VO controller)]
+   Lab 8 Dec: smoke passes (policy 216 / critic 270 inputs). Baselines (64 boats, SS2): zero 0 % (95 % time-outs);
+   TransitPilot 64 % success, 34 % collisions, 72 s. Next: step 4 (TransitPilot with walls, a VO controller)]
 5. Stage 1 and the shortcut in the corridor on the lab (2,048 worlds).
 6. VOP-Net (stage 2), then stage 3. Compare against the acceptance test.
 
