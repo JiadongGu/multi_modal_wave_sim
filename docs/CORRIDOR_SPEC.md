@@ -259,7 +259,11 @@ Status in brackets.
    (60 scenes): 2.7 boats per scene, 8 % overtakers, 12 % ferries (below the nominal 30 / 20 %: boats failing the
    fairness or clearance checks are re-drawn and lane boats pass most); axis blocked in 42 of 60. Collision cost
    raised to -100 for the corridor (a crash late in the 185 m run scored above waiting at -40). Drawings:
-   tools/analysis/plot_corridor.py. Next: lab smoke + baselines again, then step 4]
+   tools/analysis/plot_corridor.py.
+   Baselines (step 4, lab, 64 boats, SS2, hardened full task): zero 0 %; TransitPilot with circles (T2's) 33 %
+   (66 % collisions); TransitPilot with exact shapes 61 % (34 %); SafeSpeedPilot (velocity obstacles on the exact
+   labels, 15 s look-ahead, acceleration limit) 80 % (19 % collisions, mostly ferries turning back), 62 s.
+   Next: step 5, PPO (lidar only; then safe speeds as input + reward)]
 5. Stage 1 and the shortcut in the corridor on the lab (2,048 worlds).
 6. VOP-Net (stage 2), then stage 3. Compare against the acceptance test.
 
