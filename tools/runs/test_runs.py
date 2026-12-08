@@ -106,6 +106,11 @@ def fake_lab(tmp_path):
         print("CHECK " + ("FAIL" if "--fail" in sys.argv else "PASS") + "  second: env " + os.environ.get("USV_X", "-"), flush=True)
         if "--sleep" in sys.argv: time.sleep(30)
         if "--crash" in sys.argv: sys.exit(3)
+        if "--tree" in sys.argv:                      # like Isaac: the real work is a grandchild holding stdout
+            import subprocess
+            kid = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+            open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "kid.pid"), "w").write(str(kid.pid))
+            kid.wait()
     """))
     sh = lab / "isaaclab.sh"
     sh.write_text(f"#!/bin/bash\nshift\nexec {sys.executable} \"$@\"\n")
@@ -262,3 +267,21 @@ def test_one_queue_at_a_time_and_wait_chains(tmp_path):
     runs = {r.meta["name"]: r.meta for r in runfmt.list_runs(tmp_path / "runs")}
     assert runs["slow"]["status"] == "timeout" and runs["quick"]["status"] == "passed"
     assert runs["quick"]["started"] >= runs["slow"]["ended"]                 # ran after the first queue, not beside it
+
+
+def test_a_timeout_stops_the_whole_job_not_just_its_launcher(tmp_path):
+    """The job's grandchild (Isaac's python under isaaclab.sh) must die at the timeout too, and the queue move on."""
+    repo, lab = fake_lab(tmp_path)
+    q = tmp_path / "q.json"
+    q.write_text(json.dumps([{"name": "tree", "kind": "check", "script": "usv_lab/scripts/fake.py", "args": ["--tree"],
+                              "timeout_s": 2}]))
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", USV_QUEUE_GAP="0", USV_ALLOW_NO_HEALTH="1", USV_KILL_GRACE="1")
+    t0 = time.time()
+    out = subprocess.run([sys.executable, str(HERE / "runq.py"), "run", str(q), "--repo", str(repo), "--isaaclab", str(lab),
+                          "--root", str(tmp_path / "runs")], capture_output=True, text=True, timeout=60, env=env)
+    assert out.returncode == 0 and time.time() - t0 < 20, out.stdout     # not the grandchild's 60 s
+    pid = int((repo / "usv_lab" / "scripts" / "kid.pid").read_text())
+    time.sleep(0.5)
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+    assert [r.meta["status"] for r in runfmt.list_runs(tmp_path / "runs")] == ["timeout"]

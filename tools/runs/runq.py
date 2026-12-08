@@ -22,6 +22,7 @@ import glob
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -157,16 +158,24 @@ def run_job(job: dict, run: runfmt.Run, cmd: list[str], cwd: Path) -> str:
     run.set_status("running")
     env = dict(os.environ, **{k: str(v) for k, v in job.get("env", {}).items()})
     t0 = time.monotonic()
+    # Its own process group: Isaac runs as launcher -> python.sh -> python, and killing only the launcher left the
+    # training running past its timeout (7-8 Dec: "timeout" runs that went on to finish). A timeout stops the group.
     proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            bufsize=1, errors="replace")
+                            bufsize=1, errors="replace", start_new_session=True)
     timed_out = threading.Event()
+    grace = float(os.environ.get("USV_KILL_GRACE", "15"))
 
     def kill_after(seconds: float):
         try:
             proc.wait(timeout=seconds)
         except subprocess.TimeoutExpired:
             timed_out.set()
-            proc.kill()
+            for sig, pause in ((signal.SIGTERM, grace), (signal.SIGKILL, 0.0)):
+                try:
+                    os.killpg(proc.pid, sig)
+                except ProcessLookupError:
+                    return
+                time.sleep(pause)
 
     threading.Thread(target=kill_after, args=(float(job.get("timeout_s", 1800)),), daemon=True).start()
     buf = ""
