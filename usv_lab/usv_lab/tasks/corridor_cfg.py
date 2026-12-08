@@ -1,12 +1,14 @@
 """Usv-Corridor-v0: run a harbour channel to the far end past moored boats, piles, buoys and lane traffic.
 
-The channel (usv_core.corridor): 200 m long, quay walls 60 m apart, 4-10 clutter items outside a 24 m clear fairway,
-lane traffic keeping to starboard and ferries crossing, every boat placed fair to the ego (it cannot be hit while
-standing still for the first 10 s). The ego is the 6 m Wigley (swappable through the force-model socket). Its sensor
+The channel (usv_core.corridor): 200 m long, quay walls 60 m apart, 4-10 clutter items along the quays, 2-5 intrusions
+into the 24 m fairway (buoys / piles on the axis, items and jetties at its edge; always an 8 m gap each side of the
+axis), lane traffic keeping to starboard, ferries crossing and overtakers swinging out to the axis, every boat placed
+fair to the ego (it cannot be hit while standing still for the first 10 s) and clear of every object. The ego is the 6 m Wigley (swappable through the force-model socket). Its sensor
 is a 2D lidar for ranging (Tim, 7 Dec): horizon-level, 40 sectors, the last 5 scans; the critic also sees the exact
 clutter and traffic, where the boat is in its channel, time left, its curriculum level and the wave height.
 Success: within 5 m of the goal (on the axis, near the far end) before the time-out, touching nothing.
-Rewards and endings are T2's (transit_cfg.py), checked on the Mac with scripted episodes (tests/test_corridor_rewards.py).
+Rewards and endings are T2's (transit_cfg.py) except a collision costs -100 (CorridorRewardsCfg), checked on the Mac
+with scripted episodes (tests/test_corridor_task.py).
 Spec: docs/CORRIDOR_SPEC.md.
 """
 
@@ -17,6 +19,7 @@ from isaaclab.managers import CurriculumTermCfg as CurrTerm
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
+from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.utils import configclass
 
 from usv_core import CorridorCfg, CorridorTrafficCfg, LidarCfg, sea_state
@@ -27,13 +30,15 @@ from .transit_cfg import RewardsCfg, TerminationsCfg, TransitCfg
 from .usv_env_cfg import DECK_Z, UsvSceneCfg, traffic_body
 from .usv_manager_env_cfg import TrafficCfg, UsvFloatManagerEnvCfg
 
-# Curriculum rows: (clutter lo, hi, traffic lo, hi) per level; the last row is the full task (the evaluation).
+# Curriculum rows: (clutter lo, hi, traffic lo, hi, fairway intrusions lo, hi, share of ferries, share of up-lane boats
+# that swing out to the axis) per level. The last row is the full task, as the config's own ranges below (the
+# evaluation switches the curriculum off and uses those).
 CORRIDOR_LEVELS = (
-    (0, 2, 0, 0),           # 0: walls and a little clutter
-    (2, 6, 0, 1),           # 1: more clutter, one boat
-    (4, 8, 1, 3),           # 2
-    (4, 10, 2, 5),          # 3
-    (4, 10, 2, 6),          # 4: the full task
+    (0, 2, 0, 0, 0, 0, 0.0, 0.0),        # 0: walls and a little clutter, the fairway clear
+    (2, 6, 0, 1, 0, 1, 0.0, 0.0),        # 1: more clutter, one boat, maybe one intrusion
+    (4, 8, 1, 3, 1, 2, 0.1, 0.1),        # 2: the axis starts to be blocked; first ferries and overtakers
+    (4, 10, 2, 5, 2, 4, 0.2, 0.2),       # 3
+    (4, 10, 2, 6, 2, 5, 0.2, 0.3),       # 4: the full task
 )
 
 
@@ -55,6 +60,16 @@ class CorridorSceneCfg(UsvSceneCfg):
     traffic_3: RigidObjectCfg = traffic_body(3)
     traffic_4: RigidObjectCfg = traffic_body(4)
     traffic_5: RigidObjectCfg = traffic_body(5)
+
+
+@configclass
+class CorridorRewardsCfg(RewardsCfg):
+    """T2's terms, but a collision costs -100 once (weight x dt), not -40: progress is paid as the boat goes, and on a
+    185 m course a crash late in the run kept more progress (up to ~62) than -40 took away, so crashing halfway
+    scored above waiting (Mac check, 8 Dec: -17.2 vs -20.0). -100 > 62 + 20 (most progress + a whole time-out) keeps
+    every collision below every time-out, at any distance (tests/test_corridor_task.py)."""
+    hit_obstacle = RewTerm(func=mdp.ended_by, weight=-3000.0, params={"term": "hit_obstacle"})   # -100 once
+    hit_traffic = RewTerm(func=mdp.ended_by, weight=-3000.0, params={"term": "hit_traffic"})     # -100 once
 
 
 @configclass
@@ -102,14 +117,15 @@ class CorridorEnvCfg(UsvFloatManagerEnvCfg):
     sea = sea_state(2)                                # smooth: a sheltered harbour (waves are a later knob)
     scene: CorridorSceneCfg = CorridorSceneCfg(num_envs=16, env_spacing=150.0, replicate_physics=True)
     traffic: TrafficCfg = TrafficCfg(slots=6, count=(0, 0), levels=())       # bodies + hull; placement: corridor
-    corridor: CorridorTaskCfg = CorridorTaskCfg(traffic=CorridorTrafficCfg(count=(2, 6)))
+    corridor: CorridorTaskCfg = CorridorTaskCfg(channel=CorridorCfg(intrusions=(2, 5)),
+                                                traffic=CorridorTrafficCfg(count=(2, 6), p_ferry=0.2, p_jog=0.3))
     transit: TransitCfg = TransitCfg()                # goal reach radius 5 m, near miss from 3 m (T2's terms)
     lidar: LidarCfg = LidarCfg(channels=1, vertical_fov=(0.0, 0.0), horizontal_res=9.0, max_range=60.0,
                                mount=(0.0, 0.0, DECK_Z + 1.0), level=True, update_period=0.1,
                                noise_std=0.05, dropout=0.01)
     observations: ObservationsCfg = ObservationsCfg()
     events: EventsCfg = EventsCfg()
-    rewards: RewardsCfg = RewardsCfg()
+    rewards: CorridorRewardsCfg = CorridorRewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
     curriculum: CurriculumCfg = CurriculumCfg()
     random_episode_start = True

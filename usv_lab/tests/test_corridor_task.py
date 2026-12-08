@@ -25,7 +25,7 @@ al = importlib.import_module("mdp_under_test.alongside")
 co = importlib.import_module("mdp_under_test.corridor")
 
 DT = 1 / 30
-W = {"progress": 10.0, "time": -0.2, "near": -0.5, "reached": 300.0, "hit": -1200.0}     # transit_cfg.RewardsCfg
+W = {"progress": 10.0, "time": -0.2, "near": -0.5, "reached": 300.0, "hit": -3000.0}     # corridor_cfg.CorridorRewardsCfg
 OUTLINE = footprint_outline(6.10, 2.72)                                                  # the Wigley
 
 
@@ -104,6 +104,11 @@ def test_corridor_reward_order():
     hug = 30.0 - 1.36 - 2.0                                           # 2 m off the quay face
     r["wall_hug"], _, ok, _ = path_episode([start, (20.0, hug), (170.0, hug), goal], 3.0, clear)
     assert ok
+    _, centre = channel([circle(100.0, 0.0, 1.0, top=1.0)])           # a fairway intrusion on the axis
+    r["detour"], _, ok, _ = path_episode([start, (85.0, 4.0), (115.0, 4.0), goal], 3.0, centre)
+    assert ok                                                        # passes 4 - 1 - 1.36 = 1.6 m off it
+    r["straight_into_buoy"], _, _, hit = path_episode([start, goal], 3.0, centre)
+    assert hit
     r["dawdle"], _, ok, _ = path_episode([start, goal], 0.8, clear)
     assert not ok                                                    # 80 m in 100 s: never arrives
     r["wait"], *_ = path_episode([start, goal], 0.0, clear)
@@ -112,12 +117,14 @@ def test_corridor_reward_order():
     r["crash_wall"], _, _, hit = path_episode([start, (100.0, 40.0)], 3.0, clear)
     assert hit
     assert r["drive"] > r["brush"] > r["wall_hug"] > r["dawdle"] > r["wait"] > max(r["crash"], r["crash_wall"]), r
+    assert r["drive"] > r["detour"] > r["wall_hug"] and r["wait"] > r["straight_into_buoy"], r
 
 
 # ---------------------------------------------------------------- the corridor terms
 
 def corridor_cfg(levels=()):
-    return types.SimpleNamespace(channel=CorridorCfg(), traffic=CorridorTrafficCfg(count=(2, 6)), start_inset=7.5,
+    return types.SimpleNamespace(channel=CorridorCfg(intrusions=(2, 5)),
+                                 traffic=CorridorTrafficCfg(count=(2, 6), p_ferry=0.2, p_jog=0.3), start_inset=7.5,
                                  goal_inset=7.5, levels=levels, lidar_history=5)
 
 
@@ -166,13 +173,15 @@ def test_place_corridor_lays_out_channel_goal_and_fair_traffic():
 
 
 def test_curriculum_levels_set_counts_and_move_on_outcomes():
-    levels = ((0, 0, 0, 0), (2, 2, 1, 1), (4, 4, 3, 3))
+    levels = ((0, 0, 0, 0, 0, 0, 0.0, 0.0), (2, 2, 1, 1, 1, 1, 0.0, 0.0), (4, 4, 3, 3, 2, 2, 0.5, 0.5))
     env = ResetEnv(n=6, levels=levels)
     env.termination_manager = types.SimpleNamespace(get_term=lambda name: torch.zeros(6, dtype=torch.bool))
     assert float(co.corridor_levels(env, None)) == 0.0                # creates the levels
     env.corridor_level = torch.tensor([0, 0, 1, 1, 2, 2])
     co.place_corridor(env, None)
-    assert env.objects.active[:, 2:].sum(-1).tolist() == [0, 0, 2, 2, 4, 4]
+    clutter_slots = env.cfg.corridor.channel.clutter[1]
+    assert env.objects.active[:, 2:2 + clutter_slots].sum(-1).tolist() == [0, 0, 2, 2, 4, 4]
+    assert env.objects.active[:, 2 + clutter_slots:].sum(-1).tolist() == [0, 0, 1, 1, 2, 2]
     assert bool((env.traffic.active.sum(-1) <= torch.tensor([0, 0, 1, 1, 3, 3])).all())
     reached = torch.tensor([True, False, True, False, True, False])
     hit = torch.tensor([False, False, False, True, False, True])
@@ -204,3 +213,15 @@ def test_observations_lidar_clutter_and_channel_pose():
         edges = clutter[w, : int(active[w]), 2]
         assert bool((edges[1:] >= edges[:-1]).all())
         assert bool((clutter[w, int(active[w]):] == torch.tensor([5.0, 0.0, 5.0])).all())
+
+
+def test_every_collision_scores_below_waiting_wherever_it_happens():
+    """A crash late in the run keeps the progress paid on the way, so the collision cost must outweigh the most
+    progress a run can collect: crash into a buoy on the axis at any distance, at full speed, against waiting."""
+    start, goal = (7.5, 0.0), (192.5, 0.0)
+    _, clear = channel()
+    wait = path_episode([start, goal], 0.0, clear)[0]
+    for x in (20.0, 60.0, 100.0, 140.0, 180.0):
+        _, obj = channel([circle(x, 0.0, 1.0, top=1.0)])
+        r, _, _, hit = path_episode([start, goal], 4.0, obj)
+        assert hit and r < wait, (x, r, wait)

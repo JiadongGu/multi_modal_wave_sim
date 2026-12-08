@@ -250,7 +250,16 @@ Status in brackets.
    Isaac task `Usv-Corridor-v0` built 8 Dec (tasks/corridor_cfg.py, mdp/corridor.py); Mac reward order: drive
    58.0 > pass a buoy 1.6 m off 56.6 > hug a quay 2 m off 30.0 > dawdle 6.7 > wait -20 > crash -26 / -28.
    Lab 8 Dec: smoke passes (policy 216 / critic 270 inputs). Baselines (64 boats, SS2): zero 0 % (95 % time-outs);
-   TransitPilot 64 % success, 34 % collisions, 72 s. Next: step 4 (TransitPilot with walls, a VO controller)]
+   TransitPilot 64 % success, 34 % collisions, 72 s (before hardening).
+   Hardened 8 Dec (the first layout let a boat just drive the axis): 2-5 fairway intrusions (buoys / piles on the
+   axis, items and jetties at the fairway edge), all >= 4 m off the traffic lanes, so an 8 m gap always stays open
+   each side of the axis; ferries plus overtakers that swing out to the axis mid-channel; every traffic path checked
+   clear of every object (ferries with half length + half beam, since they turn 90 deg). All on the curriculum
+   (CORRIDOR_LEVELS: clutter, traffic, intrusions, ferry share, overtaker share). Realised mix at the full task
+   (60 scenes): 2.7 boats per scene, 8 % overtakers, 12 % ferries (below the nominal 30 / 20 %: boats failing the
+   fairness or clearance checks are re-drawn and lane boats pass most); axis blocked in 42 of 60. Collision cost
+   raised to -100 for the corridor (a crash late in the 185 m run scored above waiting at -40). Drawings:
+   tools/analysis/plot_corridor.py. Next: lab smoke + baselines again, then step 4]
 5. Stage 1 and the shortcut in the corridor on the lab (2,048 worlds).
 6. VOP-Net (stage 2), then stage 3. Compare against the acceptance test.
 

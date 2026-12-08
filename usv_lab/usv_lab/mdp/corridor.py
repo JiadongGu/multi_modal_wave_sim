@@ -3,8 +3,8 @@
 Reset (after reset_boats, which put the boat at its plot centre heading cfg.reset_yaw): the channel is laid out so
 the boat starts on its axis `start_inset` metres inside the start end, heading up the channel; the goal sits on the
 axis near the far end (mdp.transit goal buffers, so goal_progress / goal_reached / near_miss work unchanged); the
-traffic is placed fair to the boat (usv_core.place_corridor_traffic). Per-world curriculum levels set the clutter and
-traffic counts (cfg.corridor.levels).
+traffic is placed fair to the boat and clear of every object (usv_core.place_corridor_traffic). Per-world curriculum
+levels set the clutter, traffic and fairway-intrusion counts and the ferry / overtaker shares (cfg.corridor.levels).
 
 Observations: lidar_stack (the last scans as 40 sector ranges each, env.lidar_stack), previous_action; for the critic
 nearest_clutter (edge distances, skipping the two walls) and channel_pose (where the boat is in its channel).
@@ -25,14 +25,16 @@ if TYPE_CHECKING:
 
 
 def _level_counts(env: "UsvManagerEnv", ids: torch.Tensor):
-    """(clutter [n], traffic [n]) per world from its level row (clutter lo, hi, traffic lo, hi); None without levels."""
+    """Per-world draws from each world's level row (clutter lo, hi, traffic lo, hi, intrusions lo, hi, p_ferry, p_jog):
+    (clutter [n], traffic [n], intrusions [n], p_ferry [n], p_jog [n]); all None without levels (the config's ranges)."""
     c = env.cfg.corridor
     level = getattr(env, "corridor_level", None)
     if not c.levels or level is None:
-        return None, None
-    rows = torch.tensor(c.levels, device=env.device, dtype=torch.float32)[level[ids]]       # [n, 4]
+        return None, None, None, None, None
+    rows = torch.tensor(c.levels, device=env.device, dtype=torch.float32)[level[ids]]       # [n, 8]
     draw = lambda lo, hi: (lo + torch.floor((hi - lo + 1) * torch.rand(ids.numel(), device=env.device))).long()
-    return draw(rows[:, 0], rows[:, 1]), draw(rows[:, 2], rows[:, 3])
+    return (draw(rows[:, 0], rows[:, 1]), draw(rows[:, 2], rows[:, 3]), draw(rows[:, 4], rows[:, 5]),
+            rows[:, 6], rows[:, 7])
 
 
 def place_corridor(env: "UsvManagerEnv", env_ids) -> None:
@@ -48,8 +50,8 @@ def place_corridor(env: "UsvManagerEnv", env_ids) -> None:
     u = torch.stack([torch.cos(heading), torch.sin(heading)], -1)
     origin = start - c.start_inset * u
     env.corridor_origin[ids], env.corridor_heading[ids] = origin, heading
-    clutter, boats = _level_counts(env, ids)
-    build_corridor(c.channel, env.objects, ids, origin, heading, count=clutter)
+    clutter, boats, intrusions, p_ferry, p_jog = _level_counts(env, ids)
+    build_corridor(c.channel, env.objects, ids, origin, heading, count=clutter, intrusions=intrusions)
     _, goal = corridor_ends(c.channel, origin, heading, inset=c.goal_inset)
     env.goal_start[ids], env.goal_xy[ids] = start, goal
     env.goal_prev_dist[ids] = (goal - start).norm(dim=-1)
@@ -59,7 +61,7 @@ def place_corridor(env: "UsvManagerEnv", env_ids) -> None:
         tcfg = c.traffic
         tcfg.length, tcfg.beam, tcfg.deck = h.length, h.beam, h.freeboard
         place_corridor_traffic(c.channel, tcfg, env.traffic, ids, origin, heading, start, heading, env._ego_outline,
-                               count=boats)
+                               count=boats, objects=env.objects, p_ferry=p_ferry, p_jog=p_jog)
         env.draw_traffic(ids, env.sim_time)
     if getattr(env, "lidar_stack", None) is not None:
         env.lidar_stack[ids] = float("inf")                   # no scan of this episode yet: reads as "far"

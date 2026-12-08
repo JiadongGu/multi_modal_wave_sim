@@ -184,3 +184,96 @@ def test_per_world_counts_override_the_drawn_ones():
     got = place_corridor_traffic(cfg, tcfg, tr, torch.arange(n), origin, heading, start, heading,
                                  footprint_outline(6.1, 2.72).to(DT), torch.Generator().manual_seed(0), count=boats)
     assert bool((got[boats == 0] == 0).all()) and bool((got <= boats).all()) and float(got[boats == 2].double().mean()) > 1.5
+
+
+HARD = dict(intrusions=(2, 5))
+
+
+def hard_scene(n=96, seed=0, p_ferry=0.3, p_jog=0.4):
+    from usv_core import Traffic, footprint_outline
+    from usv_core.corridor import CorridorTrafficCfg, place_corridor_traffic
+    cfg = CorridorCfg(**HARD)
+    tcfg = CorridorTrafficCfg(length=12.0, beam=4.0, p_ferry=p_ferry, p_jog=p_jog)
+    g = torch.Generator().manual_seed(seed)
+    objs = WorldObjects(n, corridor_slots(cfg), dtype=DT)
+    origin, heading = torch.zeros(n, 2, dtype=DT), torch.zeros(n, dtype=DT)
+    build_corridor(cfg, objs, torch.arange(n), origin, heading, g)
+    start, _ = corridor_ends(cfg, origin, heading)
+    outline = footprint_outline(6.10, 2.72).to(DT)
+    tr = Traffic(n, max_vessels=8, max_waypoints=8, dtype=DT)
+    place_corridor_traffic(cfg, tcfg, tr, torch.arange(n), origin, heading, start, heading, outline, g, objects=objs)
+    return cfg, tcfg, objs, tr, start, outline
+
+
+def free_runs(objs, cfg, n, ds=1.0, dt_=0.1):
+    """[n, S] longest free run across the channel [m] at each s (free: outside every object)."""
+    s = torch.arange(0.0, cfg.length + 1e-9, ds, dtype=DT)
+    t = torch.arange(-cfg.width / 2 + dt_ / 2, cfg.width / 2, dt_, dtype=DT)
+    S, T = torch.meshgrid(s, t, indexing="ij")
+    pts = torch.stack([S.reshape(-1), T.reshape(-1)], -1)[None].expand(n, -1, 2)
+    free = (objs.signed_distance(pts)[0] > 0).reshape(n, len(s), len(t))
+    best = torch.zeros(n, len(s), dtype=DT)
+    run = torch.zeros(n, len(s), dtype=DT)
+    for j in range(len(t)):
+        run = torch.where(free[:, :, j], run + dt_, torch.zeros_like(run))
+        best = torch.maximum(best, run)
+    return best
+
+
+def test_intrusions_block_the_axis_but_keep_off_the_lanes_and_leave_a_passage():
+    cfg, tcfg, objs, *_ = hard_scene()
+    n = objs.num_worlds
+    intr = objs.active[:, 2 + cfg.clutter[1]:]
+    assert int(intr.sum(-1).min()) >= cfg.intrusions[0] - 1 and int(intr.sum(-1).max()) <= cfg.intrusions[1]
+    clutter_and_intr = clutter_only(objs)
+    for lane in (-cfg.lane_offset, cfg.lane_offset):                       # lanes stay lane_keepout clear
+        pts = to_world(grid(cfg, (0.0, cfg.length), (lane, lane), ns=400, nt=1), torch.zeros(n, 2, dtype=DT), torch.zeros(n, dtype=DT))
+        assert float(clutter_and_intr.signed_distance(pts)[0].min()) >= cfg.lane_keepout - 1e-6
+    axis = to_world(grid(cfg, (0.0, cfg.length), (0.0, 0.0), ns=400, nt=1), torch.zeros(n, 2, dtype=DT), torch.zeros(n, dtype=DT))
+    blocked = (clutter_and_intr.signed_distance(axis)[0] < 2.72 / 2).any(-1)  # a boat on the axis would touch something
+    assert 0.3 < float(blocked.double().mean()) < 1.0
+    gap = 2 * (cfg.lane_offset - cfg.lane_keepout)
+    assert float(free_runs(objs, cfg, n).min()) >= gap - 0.2               # always a way through
+
+
+def test_hard_traffic_paths_clear_of_objects_fair_and_crossing_the_axis():
+    cfg, tcfg, objs, tr, start, outline = hard_scene(seed=2)
+    n = objs.num_worlds
+    z = torch.zeros(n, dtype=DT)
+    quat = torch.stack([z, z, z, z + 1], -1)
+    ego3 = torch.cat([start, z[:, None]], -1)
+    on = tr.active.clone()
+    crossed = torch.zeros(n, dtype=torch.bool)
+    for step in range(1200):                                               # 2 minutes
+        if step < tcfg.still_ttc * 10:
+            assert float(tr.objects().clearance(ego3, quat, outline)[0].min()) > 0.0   # fair to a still ego
+        c, s = torch.cos(tr.heading), torch.sin(tr.heading)
+        for fx in (-1.0, -0.5, 0.0, 0.5, 1.0):                             # points along the hull's sides and ends
+            for fy in (-1.0, 0.0, 1.0):
+                px = tr.pos[..., 0] + fx * tr.half_length * c - fy * tr.half_beam * s
+                py = tr.pos[..., 1] + fx * tr.half_length * s + fy * tr.half_beam * c
+                d = clutter_only(objs).signed_distance(torch.stack([px, py], -1))[0]
+                assert bool(((d > 0) | ~on).all()), float(d[on].min())
+        inside = (tr.pos[..., 0] > 0) & (tr.pos[..., 0] < cfg.length)
+        crossed |= ((tr.pos[..., 1].abs() < 1.0) & inside & on).any(-1)
+        tr.step(0.1)
+    assert float(crossed.double().mean()) > 0.2                            # jogs and ferries cross the boat's line
+
+
+def test_per_world_shares_switch_ferries_and_jogs_off():
+    from usv_core import Traffic, footprint_outline
+    from usv_core.corridor import CorridorTrafficCfg, place_corridor_traffic
+    n = 48
+    cfg = CorridorCfg(**HARD)
+    tcfg = CorridorTrafficCfg(length=12.0, beam=4.0, p_ferry=1.0, p_jog=1.0)
+    objs = WorldObjects(n, corridor_slots(cfg), dtype=DT)
+    origin, heading = torch.zeros(n, 2, dtype=DT), torch.zeros(n, dtype=DT)
+    build_corridor(cfg, objs, torch.arange(n), origin, heading, torch.Generator().manual_seed(1))
+    start, _ = corridor_ends(cfg, origin, heading)
+    tr = Traffic(n, max_vessels=8, max_waypoints=8, dtype=DT)
+    place_corridor_traffic(cfg, tcfg, tr, torch.arange(n), origin, heading, start, heading,
+                           footprint_outline(6.1, 2.72).to(DT), torch.Generator().manual_seed(1), objects=objs,
+                           p_ferry=torch.zeros(n, dtype=DT), p_jog=torch.zeros(n, dtype=DT))
+    on = tr.active
+    assert bool((tr.n_waypoints[on] == 4).all())                           # no jog paths
+    assert bool(((tr.pos[..., 1].abs() - cfg.lane_offset).abs()[on] < 1e-6).all())   # every boat on a lane: no ferries

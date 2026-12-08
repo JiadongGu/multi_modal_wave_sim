@@ -10,7 +10,9 @@ axis positive). A world's channel is placed by its start point `origin` [2] and 
               that finds no room in `tries` draws stays empty
     fairway   |t| < fairway / 2 is always free of clutter, so a straight run along the axis is clear
 
-Slots in world.WorldObjects: 0 and 1 the walls, 2 .. 2 + clutter[1] - 1 the clutter (corridor_slots(cfg) in all).
+Slots in world.WorldObjects: 0 and 1 the walls, then clutter[1] clutter slots, then intrusions[1] fairway intrusions
+(buoys / piles on the axis or at the fairway edge, jetties jutting in), corridor_slots(cfg) in all. With intrusions the
+fairway is no longer clear, but a gap of 2 (lane_offset - lane_keepout) m stays open on each side of the axis.
 Everything is drawn per world in batched tensors, so resetting thousands of worlds is a few tensor ops per slot.
 Traffic on lanes through the fairway: corridor_lanes(); start and goal: corridor_ends().
 """
@@ -47,11 +49,22 @@ class CorridorCfg:
     buoy_top: float = 1.0
     min_gap: float = 3.0                             # [m] between clutter items' bounding circles
     tries: int = 8
+    # Fairway intrusions (the hard part: without them a boat could just drive the axis). Every one stays
+    # `lane_keepout` m clear of both traffic lanes (t = +-lane_offset), so traffic never runs through one and a gap of
+    # at least 2 (lane_offset - lane_keepout) m stays open on each side of the axis wherever an intrusion sits.
+    intrusions: tuple[int, int] = (0, 0)             # per world (inclusive); tasks / curricula raise it
+    p_jetty: float = 0.4                             # share of jetties (boxes jutting from the fairway edge)
+    p_centre: float = 0.5                            # of the rest: share on the axis (else at the fairway edge)
+    intrusion_radius: tuple[float, float] = (0.4, 1.0)
+    jetty_along: tuple[float, float] = (1.5, 3.0)    # [m] half-size along the channel
+    jetty_reach: tuple[float, float] = (0.0, 2.0)    # [m] how far inside the lane keep-out band edge it ends
+    lane_offset: float = 6.0                         # [m] traffic lanes at t = +-this (CorridorTrafficCfg.lane x fairway)
+    lane_keepout: float = 4.0                        # [m] intrusions stay this far from a lane line (hull + margin)
 
 
 def corridor_slots(cfg: CorridorCfg) -> int:
-    """Object slots a scene needs for this corridor (2 walls + the most clutter)."""
-    return 2 + cfg.clutter[1]
+    """Object slots a scene needs for this corridor (2 walls + the most clutter + the most intrusions)."""
+    return 2 + cfg.clutter[1] + cfg.intrusions[1]
 
 
 def _axes(heading: torch.Tensor):
@@ -74,9 +87,11 @@ def corridor_ends(cfg: CorridorCfg, origin, heading, inset: float | None = None)
 
 
 def build_corridor(cfg: CorridorCfg, objects: WorldObjects, world_ids, origin: torch.Tensor, heading: torch.Tensor,
-                   generator: torch.Generator | None = None, count: torch.Tensor | None = None) -> None:
+                   generator: torch.Generator | None = None, count: torch.Tensor | None = None,
+                   intrusions: torch.Tensor | None = None) -> None:
     """Write the channel of worlds `world_ids` [n] into `objects` (origin [n, 2], heading [n], voyage frame).
-    count [n]: clutter items per world (default: drawn from cfg.clutter), e.g. from a curriculum level."""
+    count / intrusions [n]: clutter items / fairway intrusions per world (default: drawn from cfg.clutter /
+    cfg.intrusions), e.g. from a curriculum level."""
     w = torch.as_tensor(world_ids, dtype=torch.long, device=objects.active.device)
     n = w.numel()
     if n == 0:
@@ -149,6 +164,66 @@ def build_corridor(cfg: CorridorCfg, objects: WorldObjects, world_ids, origin: t
         radius = torch.where(is_box, zero, size[:, 0])
         objects.set_rows(w, 2 + k, kind, world_c, b, radius=radius, yaw=heading, top=top, active=ok)
 
+    # fairway intrusions, after the clutter (they keep min_gap from it too)
+    if cfg.intrusions[1] == 0:
+        return
+    if intrusions is None:
+        intrusions = torch.randint(cfg.intrusions[0], cfg.intrusions[1] + 1, (n,), generator=generator, device=dev)
+    intrusions = torch.as_tensor(intrusions, device=dev).clamp(0, cfg.intrusions[1])
+    inner = cfg.lane_offset - cfg.lane_keepout               # an axis item reaches at most this far from the axis
+    outer = cfg.lane_offset + cfg.lane_keepout               # an edge item / jetty starts at least this far out
+    base = 2 + cfg.clutter[1]
+    for k in range(cfg.intrusions[1]):
+        want = k < intrusions
+        centre = torch.zeros(n, 2, device=dev, dtype=dt)
+        size = torch.zeros(n, 2, device=dev, dtype=dt)
+        kind = torch.full((n,), CIRCLE, dtype=torch.long, device=dev)
+        top = torch.zeros(n, device=dev, dtype=dt)
+        bound = torch.zeros(n, device=dev, dtype=dt)
+        ok = torch.zeros(n, dtype=torch.bool, device=dev)
+        for _ in range(cfg.tries):
+            todo = want & ~ok
+            if not bool(todo.any()):
+                break
+            pick = rnd(n)
+            jetty = pick < cfg.p_jetty
+            on_axis = ~jetty & (rnd(n) < cfg.p_centre)
+            side = torch.where(rnd(n) < 0.5, -1.0, 1.0).to(dt)
+            r_c = u_(cfg.intrusion_radius, n)
+            pile = rnd(n) < 0.5
+            # axis item: |t| + r <= inner; edge item: |t| - r >= outer and |t| + r <= fairway / 2 + 1
+            t_axis = (inner - r_c).clamp_min(0.0) * (2 * rnd(n) - 1)
+            t_edge = side * (outer + r_c + (cfg.fairway / 2 + 1.0 - outer - 2 * r_c).clamp_min(0.0) * rnd(n))
+            # jetty: a box across the channel from the clutter band in to |t| = outer + reach
+            ha = u_(cfg.jetty_along, n)
+            t_in = outer + u_(cfg.jetty_reach, n)
+            t_out = cfg.fairway / 2 + 4.0
+            hc = (t_out - t_in) / 2
+            t_j = side * (t_in + hc)
+            t_val = torch.where(jetty, t_j, torch.where(on_axis, t_axis, t_edge))
+            r_bound = torch.where(jetty, torch.sqrt(ha * ha + hc * hc), r_c)
+            s_lo, s_hi = cfg.end_clear + r_bound, cfg.length - cfg.end_clear - r_bound
+            cand = torch.stack([s_lo + (s_hi - s_lo) * rnd(n), t_val], -1)
+            fits = s_hi > s_lo
+            for c_prev, r_prev, on_prev in placed_c:
+                gap = (cand - c_prev).norm(dim=-1) - r_prev - r_bound
+                fits &= ~on_prev | (gap >= cfg.min_gap)
+            take = todo & fits
+            centre = torch.where(take[:, None], cand, centre)
+            size = torch.where(take[:, None], torch.where(jetty[:, None], torch.stack([ha, hc], -1),
+                                                          torch.stack([r_c, zero], -1)), size)
+            kind = torch.where(take, torch.where(jetty, torch.full_like(kind, BOX), torch.full_like(kind, CIRCLE)), kind)
+            top = torch.where(take, torch.where(jetty, zero + cfg.moored_top,
+                                                torch.where(pile, zero + cfg.pile_top, zero + cfg.buoy_top)), top)
+            bound = torch.where(take, r_bound, bound)
+            ok |= take
+        placed_c.append((centre, bound, ok))
+        world_c = corridor_point(origin, heading, centre[:, 0], centre[:, 1])
+        is_box = kind == BOX
+        b = torch.where(is_box[:, None], size, torch.zeros_like(size))
+        radius = torch.where(is_box, zero, size[:, 0])
+        objects.set_rows(w, base + k, kind, world_c, b, radius=radius, yaw=heading, top=top, active=ok)
+
 
 @dataclass
 class CorridorTrafficCfg:
@@ -174,6 +249,11 @@ class CorridorTrafficCfg:
     still_ttc: float = 10.0                          # [s] no contact with a still ego within this
     check_dt: float = 0.5                            # [s] step of that check
     tries: int = 6
+    p_jog: float = 0.0                               # share of up-lane boats that swing out to the axis mid-channel
+                                                     # (to overtake) and back: traffic crossing the boat's own line
+    jog_length: tuple[float, float, float] = (25.0, 30.0, 25.0)   # [m] out, along the axis, back
+    path_clear: float = 1.5                          # [m] a boat's path keeps this off every object, beyond half its beam
+                                                     # (ferries: half length + half beam, they turn 90 deg)
 
 
 def corridor_lanes(cfg: CorridorCfg, tcfg: CorridorTrafficCfg | None = None) -> tuple[float, float]:
@@ -195,6 +275,35 @@ def _lane_paths(cfg: CorridorCfg, tcfg: CorridorTrafficCfg, n, dev, dt, rnd):
     return track, torch.stack([s0, t0], -1), nxt
 
 
+def _jog_paths(cfg: CorridorCfg, tcfg: CorridorTrafficCfg, n, dev, dt, rnd):
+    """Local up-lane racetracks [n, 8, 2] with a swing out to the axis mid-channel, and a start before the swing."""
+    t_up, t_down = corridor_lanes(cfg, tcfg)
+    lo, hi = -tcfg.turn_out, cfg.length + tcfg.turn_out
+    out, run, back = tcfg.jog_length
+    j_lo, j_hi = cfg.end_clear + out + 20.0, cfg.length - cfg.end_clear - run - back - 5.0
+    s_j = j_lo + (j_hi - j_lo) * rnd(n)
+    z = torch.zeros(n, device=dev, dtype=dt)
+    pts = [(z + lo, z + t_up), (s_j - out, z + t_up), (s_j, z), (s_j + run, z), (s_j + run + back, z + t_up),
+           (z + hi, z + t_up), (z + hi, z + t_down), (z + lo, z + t_down)]
+    track = torch.stack([torch.stack(p, -1) for p in pts], 1)
+    s0 = -tcfg.turn_out / 2 + (s_j - out - 5.0 + tcfg.turn_out / 2) * rnd(n)
+    return track, torch.stack([s0, z + t_up], -1), torch.ones(n, dtype=torch.long, device=dev)
+
+
+def _path_clearance(objects: WorldObjects, rows, pts: torch.Tensor, n_points: torch.Tensor, per_leg: int = 24):
+    """[n, K] smallest signed distance to any object along each leg of the closed polyline paths pts [n, K, 2] (leg i:
+    point i to the next; first n_points used; unused legs inf)."""
+    n, k = pts.shape[:2]
+    idx = torch.arange(k, device=pts.device)
+    nxt = torch.where(idx[None] + 1 < n_points[:, None], idx[None] + 1, torch.zeros_like(idx[None]))   # wrap around
+    p1 = torch.gather(pts, 1, nxt[..., None].expand(n, k, 2))
+    f = torch.linspace(0.0, 1.0, per_leg, device=pts.device, dtype=pts.dtype)
+    samples = pts[:, :, None] + (p1 - pts)[:, :, None] * f[None, None, :, None]                # [n, K, F, 2]
+    d = objects.signed_distance(samples.reshape(n, k * per_leg, 2), rows)[0].reshape(n, k, per_leg).amin(-1)
+    used = idx[None] < n_points[:, None]
+    return torch.where(used, d, torch.full_like(d, math.inf))
+
+
 def _ferry_paths(cfg: CorridorCfg, tcfg: CorridorTrafficCfg, n, dev, dt, rnd):
     """Local shuttle loops [n, 4, 2] across the channel at a random s, and a start on them."""
     span = cfg.width / 2 - tcfg.ferry_margin
@@ -211,9 +320,12 @@ def _ferry_paths(cfg: CorridorCfg, tcfg: CorridorTrafficCfg, n, dev, dt, rnd):
 
 def place_corridor_traffic(cfg: CorridorCfg, tcfg: CorridorTrafficCfg, traffic: Traffic, world_ids, origin, heading,
                            ego_pos, ego_heading, ego_outline, generator: torch.Generator | None = None,
-                           count: torch.Tensor | None = None) -> torch.Tensor:
+                           count: torch.Tensor | None = None, objects: WorldObjects | None = None,
+                           p_ferry: torch.Tensor | None = None, p_jog: torch.Tensor | None = None) -> torch.Tensor:
     """Fill traffic slots 0.. of worlds `world_ids` [n] with fair lane boats and ferries; returns [n] boats placed.
     count [n]: boats wanted per world (default: drawn from tcfg.count), e.g. from a curriculum level.
+    objects: the worlds' channel (build_corridor), so no boat's path comes within half its beam + path_clear of any
+    object (traffic is kinematic: it would sail through a buoy). p_ferry / p_jog [n]: per-world shares (curriculum).
 
     ego_pos [n, 2] and ego_heading [n]: where the ego starts; ego_outline [P, 2]: its footprint (world.footprint_outline).
     A slot whose draws all fail the fairness checks within `tries` stays empty."""
@@ -222,8 +334,8 @@ def place_corridor_traffic(cfg: CorridorCfg, tcfg: CorridorTrafficCfg, traffic: 
     dev, dt = traffic.pos.device, traffic.pos.dtype
     if n == 0:
         return torch.zeros(0, dtype=torch.long, device=dev)
-    if traffic.max_waypoints < 4:
-        raise ValueError("corridor traffic needs 4 waypoints per boat")
+    if traffic.max_waypoints < 8:
+        raise ValueError("corridor traffic needs 8 waypoints per boat")
     origin, heading = origin.to(device=dev, dtype=dt), heading.to(device=dev, dtype=dt)
     ego_pos, ego_heading = ego_pos.to(device=dev, dtype=dt), ego_heading.to(device=dev, dtype=dt)
     rnd = lambda *shape: torch.rand(*shape, generator=generator, device=dev, dtype=dt)
@@ -236,7 +348,10 @@ def place_corridor_traffic(cfg: CorridorCfg, tcfg: CorridorTrafficCfg, traffic: 
     ego_quat = torch.stack([z, z, torch.sin(ego_heading / 2), torch.cos(ego_heading / 2)], -1)   # (x, y, z, w), level
     ego3 = torch.cat([ego_pos, torch.zeros(n, 1, device=dev, dtype=dt)], -1)
     placed = []                                                   # centres [n, 2] and active [n] of earlier slots
-    probe = Traffic(n, max_vessels=1, max_waypoints=4, device=dev, dtype=dt)
+    probe = Traffic(n, max_vessels=1, max_waypoints=8, device=dev, dtype=dt)
+    pf = torch.full((n,), tcfg.p_ferry, device=dev, dtype=dt) if p_ferry is None else torch.as_tensor(p_ferry, device=dev, dtype=dt)
+    pj = torch.full((n,), tcfg.p_jog, device=dev, dtype=dt) if p_jog is None else torch.as_tensor(p_jog, device=dev, dtype=dt)
+    pad = lambda t: torch.cat([t, t[:, -1:].expand(n, 8 - t.shape[1], 2)], 1)
     rows = torch.arange(n, device=dev)
     for k in range(slots):
         want = k < count
@@ -245,14 +360,17 @@ def place_corridor_traffic(cfg: CorridorCfg, tcfg: CorridorTrafficCfg, traffic: 
             todo = want & ~ok
             if not bool(todo.any()):
                 break
-            ferry = rnd(n) < tcfg.p_ferry
+            ferry = rnd(n) < pf
+            jog = ~ferry & (rnd(n) < pj)
             lt, ls, ln = _lane_paths(cfg, tcfg, n, dev, dt, rnd)
             ft, fs, fn = _ferry_paths(cfg, tcfg, n, dev, dt, rnd)
-            track = torch.where(ferry[:, None, None], ft, lt)
-            start_l = torch.where(ferry[:, None], fs, ls)
-            nxt = torch.where(ferry, fn, ln)
-            pts = corridor_point(origin[:, None].expand(n, 4, 2).reshape(-1, 2), heading[:, None].expand(n, 4).reshape(-1),
-                                 track[..., 0].reshape(-1), track[..., 1].reshape(-1)).reshape(n, 4, 2)
+            jt, js, jn = _jog_paths(cfg, tcfg, n, dev, dt, rnd)
+            track = torch.where(ferry[:, None, None], pad(ft), torch.where(jog[:, None, None], jt, pad(lt)))
+            start_l = torch.where(ferry[:, None], fs, torch.where(jog[:, None], js, ls))
+            nxt = torch.where(ferry, fn, torch.where(jog, jn, ln))
+            npts = torch.where(jog, torch.full_like(nxt, 8), torch.full_like(nxt, 4))
+            pts = corridor_point(origin[:, None].expand(n, 8, 2).reshape(-1, 2), heading[:, None].expand(n, 8).reshape(-1),
+                                 track[..., 0].reshape(-1), track[..., 1].reshape(-1)).reshape(n, 8, 2)
             start = corridor_point(origin, heading, start_l[:, 0], start_l[:, 1])
             speed = tcfg.speed[0] + (tcfg.speed[1] - tcfg.speed[0]) * rnd(n)
             radius = torch.where(ferry, torch.full_like(speed, tcfg.ferry_width / 2),
@@ -260,9 +378,16 @@ def place_corridor_traffic(cfg: CorridorCfg, tcfg: CorridorTrafficCfg, traffic: 
             turn_rate = 1.3 * speed / radius.clamp_min(1.0)
             # fairness: away from the ego, spaced from other boats, and no contact with a still ego for still_ttc
             fits = (start - ego_pos).norm(dim=-1) >= tcfg.start_gap + tcfg.length / 2
+            if objects is not None:              # turning hulls sweep wider than their beam: ferries turn 90 deg
+                legs = torch.arange(8, device=dev)[None]                     # on every leg; jogs ~13 deg on legs 1-3
+                base = tcfg.beam / 2 + tcfg.path_clear
+                need = torch.full((n, 8), base, device=dev, dtype=dt)
+                need = torch.where(ferry[:, None], torch.full_like(need, tcfg.length / 2 + tcfg.beam / 2 + tcfg.path_clear), need)
+                need = torch.where(jog[:, None] & (legs >= 1) & (legs <= 3), need + 1.5, need)
+                fits &= (_path_clearance(objects, w, pts, npts) >= need).all(-1)
             for c_prev, on_prev in placed:
                 fits &= ~on_prev | ((start - c_prev).norm(dim=-1) >= tcfg.spacing)
-            probe.set_waypoints_rows(rows, 0, pts, 4, speed, loop=True, start=start, next_wp=nxt, turn_rate=turn_rate,
+            probe.set_waypoints_rows(rows, 0, pts, npts, speed, loop=True, start=start, next_wp=nxt, turn_rate=turn_rate,
                                      arrive_radius=3.0, length=tcfg.length, beam=tcfg.beam, deck=tcfg.deck)
             clear = torch.ones(n, dtype=torch.bool, device=dev)
             for _step in range(int(round(tcfg.still_ttc / tcfg.check_dt)) + 1):
@@ -272,7 +397,7 @@ def place_corridor_traffic(cfg: CorridorCfg, tcfg: CorridorTrafficCfg, traffic: 
             take = todo & fits & clear
             if bool(take.any()):
                 sel = take.nonzero().squeeze(-1)
-                traffic.set_waypoints_rows(w[sel], k, pts[sel], 4, speed[sel], loop=True, start=start[sel],
+                traffic.set_waypoints_rows(w[sel], k, pts[sel], npts[sel], speed[sel], loop=True, start=start[sel],
                                            next_wp=nxt[sel], turn_rate=turn_rate[sel], arrive_radius=3.0,
                                            length=tcfg.length, beam=tcfg.beam, deck=tcfg.deck)
             ok |= take
