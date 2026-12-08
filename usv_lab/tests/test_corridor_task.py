@@ -60,9 +60,11 @@ class FakeEnv:
         return self.objects.clearance(s.pos, s.quat, OUTLINE)[0]
 
 
-def path_episode(points, speed, objs, seconds=100.0):
+def path_episode(points, speed, objs, seconds=100.0, goal=(192.5, 0.0)):
     """Sail a polyline at `speed`, heading along each leg; T2's reward terms, x weight x dt, like the reward manager."""
     env, total = FakeEnv(objs), 0.0
+    env.goal_xy = torch.tensor([goal])
+    env.goal_prev_dist = (env.goal_xy - torch.tensor([[7.5, 0.0]])).norm(dim=-1)
     pts = [torch.tensor(p, dtype=torch.float32) for p in points]
     leg, k = 0, 0
     pos = pts[0].clone()
@@ -173,7 +175,7 @@ def test_place_corridor_lays_out_channel_goal_and_fair_traffic():
 
 
 def test_curriculum_levels_set_counts_and_move_on_outcomes():
-    levels = ((0, 0, 0, 0, 0, 0, 0.0, 0.0), (2, 2, 1, 1, 1, 1, 0.0, 0.0), (4, 4, 3, 3, 2, 2, 0.5, 0.5))
+    levels = ((0, 0, 0, 0, 0, 0, 0.0, 0.0, 40.0), (2, 2, 1, 1, 1, 1, 0.0, 0.0, 80.0), (4, 4, 3, 3, 2, 2, 0.5, 0.5, 400.0))
     env = ResetEnv(n=6, levels=levels)
     env.termination_manager = types.SimpleNamespace(get_term=lambda name: torch.zeros(6, dtype=torch.bool))
     assert float(co.corridor_levels(env, None)) == 0.0                # creates the levels
@@ -182,6 +184,8 @@ def test_curriculum_levels_set_counts_and_move_on_outcomes():
     clutter_slots = env.cfg.corridor.channel.clutter[1]
     assert env.objects.active[:, 2:2 + clutter_slots].sum(-1).tolist() == [0, 0, 2, 2, 4, 4]
     assert env.objects.active[:, 2 + clutter_slots:].sum(-1).tolist() == [0, 0, 1, 1, 2, 2]
+    # goal distance per level; a level asking beyond the far end gets the far end (185 m)
+    assert torch.allclose(env.goal_prev_dist, torch.tensor([40.0, 40.0, 80.0, 80.0, 185.0, 185.0]), atol=1e-3)
     assert bool((env.traffic.active.sum(-1) <= torch.tensor([0, 0, 1, 1, 3, 3])).all())
     reached = torch.tensor([True, False, True, False, True, False])
     hit = torch.tensor([False, False, False, True, False, True])
@@ -225,3 +229,17 @@ def test_every_collision_scores_below_waiting_wherever_it_happens():
         _, obj = channel([circle(x, 0.0, 1.0, top=1.0)])
         r, _, _, hit = path_episode([start, goal], 4.0, obj)
         assert hit and r < wait, (x, r, wait)
+
+
+def test_reward_order_holds_at_every_goal_distance():
+    """The order (arrive > dawdle > wait > crash) at each curriculum goal distance: at 40 m even dawdling arrives,
+    but it still scores below driving, and every crash stays below waiting."""
+    for dist in (40.0, 80.0, 120.0, 160.0, 185.0):
+        start, goal = (7.5, 0.0), (7.5 + dist, 0.0)
+        _, clear = channel()
+        _, pillar = channel([circle(7.5 + dist / 2, 0.0, 1.0, top=3.0)])
+        drive = path_episode([start, goal], 3.0, clear, goal=goal)[0]
+        dawdle = path_episode([start, goal], 0.8, clear, goal=goal)[0]
+        wait = path_episode([start, goal], 0.0, clear, goal=goal)[0]
+        crash = path_episode([start, goal], 3.0, pillar, goal=goal)[0]
+        assert drive > dawdle > wait > crash, (dist, drive, dawdle, wait, crash)

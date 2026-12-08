@@ -4,7 +4,8 @@ Reset (after reset_boats, which put the boat at its plot centre heading cfg.rese
 the boat starts on its axis `start_inset` metres inside the start end, heading up the channel; the goal sits on the
 axis near the far end (mdp.transit goal buffers, so goal_progress / goal_reached / near_miss work unchanged); the
 traffic is placed fair to the boat and clear of every object (usv_core.place_corridor_traffic). Per-world curriculum
-levels set the clutter, traffic and fairway-intrusion counts and the ferry / overtaker shares (cfg.corridor.levels).
+levels set the clutter, traffic and fairway-intrusion counts, the ferry / overtaker shares and how far up the channel
+the goal is (cfg.corridor.levels): PPO seed 1 (8 Dec) never found a 185 m goal from scratch and learned to sit still.
 
 Observations: lidar_stack (the last scans as 40 sector ranges each, env.lidar_stack), previous_action; for the critic
 nearest_clutter (edge distances, skipping the two walls) and channel_pose (where the boat is in its channel).
@@ -25,16 +26,17 @@ if TYPE_CHECKING:
 
 
 def _level_counts(env: "UsvManagerEnv", ids: torch.Tensor):
-    """Per-world draws from each world's level row (clutter lo, hi, traffic lo, hi, intrusions lo, hi, p_ferry, p_jog):
-    (clutter [n], traffic [n], intrusions [n], p_ferry [n], p_jog [n]); all None without levels (the config's ranges)."""
+    """Per-world draws from each world's level row (clutter lo, hi, traffic lo, hi, intrusions lo, hi, p_ferry, p_jog,
+    goal distance [m]): (clutter, traffic, intrusions, p_ferry, p_jog, goal distance) [n] each; Nones without levels
+    (the config's ranges, the full-length run)."""
     c = env.cfg.corridor
     level = getattr(env, "corridor_level", None)
     if not c.levels or level is None:
-        return None, None, None, None, None
-    rows = torch.tensor(c.levels, device=env.device, dtype=torch.float32)[level[ids]]       # [n, 8]
+        return None, None, None, None, None, None
+    rows = torch.tensor(c.levels, device=env.device, dtype=torch.float32)[level[ids]]       # [n, 9]
     draw = lambda lo, hi: (lo + torch.floor((hi - lo + 1) * torch.rand(ids.numel(), device=env.device))).long()
     return (draw(rows[:, 0], rows[:, 1]), draw(rows[:, 2], rows[:, 3]), draw(rows[:, 4], rows[:, 5]),
-            rows[:, 6], rows[:, 7])
+            rows[:, 6], rows[:, 7], rows[:, 8])
 
 
 def place_corridor(env: "UsvManagerEnv", env_ids) -> None:
@@ -50,9 +52,12 @@ def place_corridor(env: "UsvManagerEnv", env_ids) -> None:
     u = torch.stack([torch.cos(heading), torch.sin(heading)], -1)
     origin = start - c.start_inset * u
     env.corridor_origin[ids], env.corridor_heading[ids] = origin, heading
-    clutter, boats, intrusions, p_ferry, p_jog = _level_counts(env, ids)
+    clutter, boats, intrusions, p_ferry, p_jog, goal_dist = _level_counts(env, ids)
     build_corridor(c.channel, env.objects, ids, origin, heading, count=clutter, intrusions=intrusions)
     _, goal = corridor_ends(c.channel, origin, heading, inset=c.goal_inset)
+    if goal_dist is not None:                  # a closer goal on the axis at low levels: findable by a beginner
+        full = (goal - start).norm(dim=-1)
+        goal = start + torch.minimum(goal_dist, full)[:, None] * u
     env.goal_start[ids], env.goal_xy[ids] = start, goal
     env.goal_prev_dist[ids] = (goal - start).norm(dim=-1)
     env.sailed[ids] = 0.0

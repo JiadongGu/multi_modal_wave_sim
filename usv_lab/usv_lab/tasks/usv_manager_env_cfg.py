@@ -135,6 +135,7 @@ class UsvFloatManagerEnvCfg(ManagerBasedRLEnvCfg):
     recenter_radius = 10.0               # treadmill: move a boat back to its plot centre beyond this [m]
     reset_yaw = (-math.pi, math.pi)
     random_episode_start = False         # spread the boats over the episode at the first reset (training)
+    nonfinite_reward = 0.0               # reward handed out for a world whose numbers went non-finite (guard.py)
 
     # Live feed for scripts/live_view.py (see live_feed.py): off unless switched on
     live_feed = False

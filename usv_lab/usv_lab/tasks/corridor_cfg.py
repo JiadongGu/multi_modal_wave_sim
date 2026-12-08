@@ -31,14 +31,16 @@ from .usv_env_cfg import DECK_Z, UsvSceneCfg, traffic_body
 from .usv_manager_env_cfg import TrafficCfg, UsvFloatManagerEnvCfg
 
 # Curriculum rows: (clutter lo, hi, traffic lo, hi, fairway intrusions lo, hi, share of ferries, share of up-lane boats
-# that swing out to the axis) per level. The last row is the full task, as the config's own ranges below (the
-# evaluation switches the curriculum off and uses those).
+# that swing out to the axis, goal distance up the channel [m]) per level. The last row is the full task, as the
+# config's own ranges below (the evaluation switches the curriculum off and uses those; the goal is then at the far end).
+# Goal distance: PPO seed 1 (8 Dec) never reached a 185 m goal from scratch, crashed while exploring (-100 each) and
+# learned to sit still (99.9 % time-outs); a near goal first lets moving pay before the full run.
 CORRIDOR_LEVELS = (
-    (0, 2, 0, 0, 0, 0, 0.0, 0.0),        # 0: walls and a little clutter, the fairway clear
-    (2, 6, 0, 1, 0, 1, 0.0, 0.0),        # 1: more clutter, one boat, maybe one intrusion
-    (4, 8, 1, 3, 1, 2, 0.1, 0.1),        # 2: the axis starts to be blocked; first ferries and overtakers
-    (4, 10, 2, 5, 2, 4, 0.2, 0.2),       # 3
-    (4, 10, 2, 6, 2, 5, 0.2, 0.3),       # 4: the full task
+    (0, 2, 0, 0, 0, 0, 0.0, 0.0, 40.0),      # 0: walls and a little clutter, fairway clear, goal 40 m up
+    (2, 6, 0, 1, 0, 1, 0.0, 0.0, 80.0),      # 1: more clutter, one boat, maybe one intrusion
+    (4, 8, 1, 3, 1, 2, 0.1, 0.1, 120.0),     # 2: the axis starts to be blocked; first ferries and overtakers
+    (4, 10, 2, 5, 2, 4, 0.2, 0.2, 160.0),    # 3
+    (4, 10, 2, 6, 2, 5, 0.2, 0.3, 185.0),    # 4: the full task (the far end)
 )
 
 
@@ -117,6 +119,7 @@ class CorridorEnvCfg(UsvFloatManagerEnvCfg):
     sea = sea_state(2)                                # smooth: a sheltered harbour (waves are a later knob)
     scene: CorridorSceneCfg = CorridorSceneCfg(num_envs=16, env_spacing=150.0, replicate_physics=True)
     traffic: TrafficCfg = TrafficCfg(slots=6, count=(0, 0), levels=())       # bodies + hull; placement: corridor
+    nonfinite_reward = -100.0                         # a world whose physics blew up: scored as a collision (guard.py)
     corridor: CorridorTaskCfg = CorridorTaskCfg(channel=CorridorCfg(intrusions=(2, 5)),
                                                 traffic=CorridorTrafficCfg(count=(2, 6), p_ferry=0.2, p_jog=0.3))
     transit: TransitCfg = TransitCfg()                # goal reach radius 5 m, near miss from 3 m (T2's terms)

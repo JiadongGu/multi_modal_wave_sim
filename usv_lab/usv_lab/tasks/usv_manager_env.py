@@ -463,7 +463,22 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         return out
 
     def step(self, action):
-        out = super().step(action)
+        obs, rew, terminated, truncated, extras = super().step(action)
+        # one world whose physics blew up must not poison the whole PPO batch with NaN (guard.py; 7-8 Dec)
+        from .guard import sanitize_step
+        obs, rew, bad_r, bad_o = sanitize_step(obs, rew, getattr(self.cfg, "nonfinite_reward", 0.0))
+        bad = bad_r | bad_o
+        self.nonfinite_count = getattr(self, "nonfinite_count", 0) + int(bad.sum())
+        if bool(bad.any()) and not getattr(self, "_nonfinite_reported", False):
+            self._nonfinite_reported = True
+            w = int(bad.nonzero()[0, 0])
+            s = self.boat_state()
+            print(f"NONFINITE first at sim time {self.sim_time:.2f} s: {int(bad.sum())} worlds, e.g. world {w}: "
+                  f"reward bad {bool(bad_r[w])}, obs bad {bool(bad_o[w])}, pos {s.pos[w].tolist()}, "
+                  f"vel {s.lin_vel[w].tolist()}, action {self.action_manager.action[w].tolist()}", flush=True)
+        log = extras.setdefault("log", {})
+        log["Diagnostics/nonfinite_worlds"] = torch.tensor(float(bad.sum()), device=self.device)
+        log["Diagnostics/nonfinite_total"] = torch.tensor(float(self.nonfinite_count), device=self.device)
         if self.feed is not None:
             self.feed.tick()
-        return out
+        return obs, rew, terminated, truncated, extras
