@@ -44,14 +44,31 @@ class LidarCfg:
     wave_bound: float = 15.0                            # [m] height limit for a sea that does not report one
     backend: str = "auto"                               # wave search: "torch", "warp" (one GPU kernel per ray,
                                                         # lidar_warp.py) or "auto" (warp when it can run here)
+    level: bool = False                                 # rays turn with the heading only (roll and pitch removed,
+                                                        # like an IMU-stabilised scan); the sensor still rides the hull
+    noise_std: float = 0.0                              # [m] range noise, Gaussian, on every return
+    noise_rel: float = 0.0                              # extra noise as a share of the range (std = std + rel x range)
+    dropout: float = 0.0                                # chance that a return is lost (reads inf, source NONE)
+
+
+NONE, WATER, OBJECT, VESSEL = 0, 1, 2, 3                # what a return hit (LidarScan.source)
 
 
 @dataclass
 class LidarScan:
-    """ranges [N, R] in metres (inf: no return). hits [N, R, 3] in the same frame as state.pos (inf: no return)."""
+    """ranges [N, R] in metres (inf: no return). hits [N, R, 3] in the same frame as state.pos (inf: no return).
+    source [N, R]: NONE, WATER, OBJECT or VESSEL, the simulator's truth for each return (to measure sea clutter)."""
 
     ranges: torch.Tensor
     hits: torch.Tensor
+    source: torch.Tensor | None = None
+
+
+def sectors(ranges: torch.Tensor, cfg: LidarCfg) -> torch.Tensor:
+    """[N, azimuths]: the nearest return per azimuth sector over all rows (a 2D or 2.5D scan as the policy sees it).
+    Ray order is row-major (row 0 = lowest elevation), as SeaLidar builds it."""
+    n = ranges.shape[0]
+    return ranges.reshape(n, cfg.channels, -1).min(dim=1).values
 
 
 class SeaLidar:
@@ -97,17 +114,25 @@ class SeaLidar:
         ranges = torch.where(submerged, torch.zeros_like(ranges), ranges)
         return ranges
 
-    def scan(self, state: BodyState, sea, t, objects=None, vessels=None, rows=None, self_slot=None) -> LidarScan:
+    def scan(self, state: BodyState, sea, t, objects=None, vessels=None, rows=None, self_slot=None,
+             generator: torch.Generator | None = None) -> LidarScan:
         """One scan for every row of `state`. Rays stop at the first thing they hit: the sea and, if given,
         `objects` (world.WorldObjects: obstacles, docks, walls) and `vessels` (world.VesselBoxes: other hulls).
 
         rows       [N] world of each row (default: row i is world i). `sea` must already answer per row
                    (a world sea when rows are worlds, or its select(rows) view; see fleet.VesselGroup.sea)
         self_slot  [N] each row's own slot in `vessels` (from VesselBoxes.build), so a lidar never sees its hull
+        generator  for the noise and dropouts (LidarCfg.noise_std / noise_rel / dropout)
         """
         c, n, r = self.cfg, state.num_envs, self.num_rays
         origin = state.pos + body_to_world(state.quat, self.mount.expand(n, 3))             # [N, 3]
-        d = body_to_world(state.quat, self.directions.expand(n, -1, -1))                    # [N, R, 3]
+        aim = state.quat
+        if c.level:                                       # heading only: (0, 0, sin(yaw / 2), cos(yaw / 2))
+            x, y, z, w_ = state.quat.unbind(-1)
+            yaw = torch.atan2(2 * (w_ * z + x * y), 1 - 2 * (y * y + z * z))
+            zero = torch.zeros_like(yaw)
+            aim = torch.stack([zero, zero, torch.sin(yaw / 2), torch.cos(yaw / 2)], -1)
+        d = body_to_world(aim, self.directions.expand(n, -1, -1))                           # [N, R, 3]
         o = origin[:, None, :].expand(n, r, 3)
 
         def above_water(s):                                                                 # f(s), [N, R]
@@ -136,14 +161,18 @@ class SeaLidar:
                 raise RuntimeError("LidarCfg.backend='warp' needs the warp package and a CUDA device")
         if ranges is None:                                  # torch reference path (also seas the kernel lacks)
             ranges = self._torch_sea_ranges(above_water, start, end, n, r, o)
+        source = torch.where(torch.isfinite(ranges), torch.full(ranges.shape, WATER, dtype=torch.uint8, device=o.device),
+                             torch.full(ranges.shape, NONE, dtype=torch.uint8, device=o.device))
         if objects is not None or vessels is not None:
             from .world import BOX, ray_ranges
 
             w = torch.arange(n, device=o.device) if rows is None else torch.as_tensor(rows, dtype=torch.long, device=o.device)
             if objects is not None:
                 g = lambda x: x[w]
-                ranges = torch.minimum(ranges, ray_ranges(o, d, g(objects.kind), g(objects.a), g(objects.b), g(objects.radius),
-                                                          g(objects.yaw), g(objects.top), g(objects.active), c.max_range))
+                r_obj = ray_ranges(o, d, g(objects.kind), g(objects.a), g(objects.b), g(objects.radius),
+                                   g(objects.yaw), g(objects.top), g(objects.active), c.max_range)
+                source = torch.where(r_obj < ranges, torch.full_like(source, OBJECT), source)
+                ranges = torch.minimum(ranges, r_obj)
             if vessels is not None and vessels.active.shape[1] > 0:
                 active = vessels.active[w].clone()
                 if self_slot is not None:
@@ -152,8 +181,19 @@ class SeaLidar:
                     active[mine.nonzero(as_tuple=False).squeeze(-1), own[mine]] = False
                 kind = torch.full_like(active, BOX, dtype=torch.long)
                 zeros = torch.zeros_like(vessels.yaw[w])
-                ranges = torch.minimum(ranges, ray_ranges(o, d, kind, vessels.centre[w], vessels.half[w], zeros,
-                                                          vessels.yaw[w], vessels.top[w], active, c.max_range))
+                r_ves = ray_ranges(o, d, kind, vessels.centre[w], vessels.half[w], zeros,
+                                   vessels.yaw[w], vessels.top[w], active, c.max_range)
+                source = torch.where(r_ves < ranges, torch.full_like(source, VESSEL), source)
+                ranges = torch.minimum(ranges, r_ves)
+        if c.noise_std > 0 or c.noise_rel > 0 or c.dropout > 0:
+            kw = {"generator": generator, "device": o.device, "dtype": ranges.dtype}
+            found = torch.isfinite(ranges)
+            std = c.noise_std + c.noise_rel * torch.nan_to_num(ranges, posinf=0.0)
+            noisy = (ranges + std * torch.randn(ranges.shape, **kw)).clamp_min(0.0)
+            ranges = torch.where(found, noisy, ranges)
+            lost = found & (torch.rand(ranges.shape, **kw) < c.dropout)
+            ranges = torch.where(lost, torch.full_like(ranges, math.inf), ranges)
+            source = torch.where(lost, torch.full_like(source, NONE), source)
         hits = torch.where(torch.isfinite(ranges)[..., None], o + torch.nan_to_num(ranges, posinf=0.0)[..., None] * d,
                            torch.full_like(o, math.inf))
-        return LidarScan(ranges, hits)
+        return LidarScan(ranges, hits, source)

@@ -245,8 +245,9 @@ Status in brackets.
    45-50 ms per scan in waves at 2,048 boats; next: policy input (sector x row reduction, stacking, noise, water /
    object tags), then detection rate per sea state]
 4. Corridor world, flat scan, task config; Mac reward check; baselines. [world pieces done 8 Dec in
-   `usv_core/corridor.py`: channel builder, lane traffic + ferries, fair placement; 6 tests. Next: 2D lidar mode,
-   then the Isaac task]
+   `usv_core/corridor.py`: channel builder, lane traffic + ferries, fair placement; 6 tests. 2D/2.5D lidar mode done
+   8 Dec (`LidarCfg(level=True, channels=1 or 2-3)`, `lidar.sectors()`, source tags, noise / dropouts; 5 tests).
+   Next: the Isaac task]
 5. Stage 1 and the shortcut in the corridor on the lab (2,048 worlds).
 6. VOP-Net (stage 2), then stage 3. Compare against the acceptance test.
 

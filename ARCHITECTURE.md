@@ -113,7 +113,7 @@ Every tensor has a leading batch dim N (one row per env). `__init__.py` re-expor
 | adapters.py | `ConventionAdapter`, `flu_to_frd`, `split6`, `join6`, `torque_about_com`, `body_velocity_inputs` | Wrap a model written in Fossen FRD / 6-vector tau |
 | fleet.py | `VesselGroup` (`per_world`, `sea`, `voyage_state`, `wrench`), `Fleet` (`world_offset`, `apply_shift`, `reset_worlds`) | Several vessels per world share its sea and treadmill offset |
 | world.py | `WorldObjects` (circle/capsule/box/polyline; `signed_distance`, `clearance`, `collided`), `Berths`, `VesselBoxes`, `footprint_outline`, `place_outline`, `ray_ranges` | Obstacles/docks per world, SDF distances, footprint clearance, hull boxes for lidars |
-| lidar.py | `LidarCfg` (backend auto/torch/warp), `LidarScan`, `SeaLidar.scan(state, sea, t, objects=, vessels=, rows=, self_slot=)` | Ray march vs own sea, plus exact rays vs shapes and vessel boxes. Default 16 ch x 2 deg, 100 m. Wave search on CUDA via lidar_warp.py |
+| lidar.py | `LidarCfg` (backend auto/torch/warp; level, noise_std, noise_rel, dropout), `LidarScan` (ranges, hits, source: NONE/WATER/OBJECT/VESSEL), `sectors(ranges, cfg)`, `SeaLidar.scan(state, sea, t, objects=, vessels=, rows=, self_slot=)` | Ray march vs own sea, plus exact rays vs shapes and vessel boxes. Default 16 ch x 2 deg, 100 m. Wave search on CUDA via lidar_warp.py |
 | lidar_warp.py | `available(device)`, `sea_ranges(...)`, `waves_of(sea, t, ...)` | The wave search as one Warp kernel per ray (SineWaveField / SeaView); matches the torch loop to float32 (check: usv_lab/scripts/check_lidar_warp.py); 37-56x faster at 2,048 boats |
 | traffic.py | `Traffic` (`set_steady[_rows]`, `set_waypoints[_rows]`, `step`, `pose`, `boxes`, `objects`, `velocity`, `cpa`), `encounter`, `course_conflicts`, `quat_from_euler` | Scripted kinematic vessels, optional wave riding; encounter planner (head-on / crossing / overtaking at a CPA and time) |
 | corridor.py | `CorridorCfg`, `build_corridor(cfg, objects, world_ids, origin, heading, gen)`, `corridor_ends`, `corridor_slots`, `CorridorTrafficCfg`, `place_corridor_traffic(...)`, `corridor_lanes` | Harbour channel per world, batched: quay walls (capsules), clutter (moored boxes, piles, buoys) outside a clear fairway and the end zones, min gaps; lane traffic (starboard lanes, turn-backs past the ends) and ferries crossing; fair placement (start gap, spacing, no contact with a still ego for 10 s). Tests: test_corridor.py |
@@ -368,6 +368,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-08: lidar 2D/2.5D mode (LidarCfg.level: heading-only rays), per-return source tags, noise/dropouts, sectors(); tests/test_lidar_2d.py.
 - 2026-12-08: usv_core/corridor.py (channel builder, lane traffic, fair placement); WorldObjects.set_rows; Traffic.set_waypoints_rows; runq lock + --wait.
 - 2026-12-05: lidar_warp.py (Warp wave search, LidarCfg.backend); world.ray_ranges tests only present kinds; check_lidar_warp.py.
 - 2026-12-05: tools/analysis/encounter_fairness.py (+ summaries): 5.3 % of T2 full-task scenes unwinnable (overtaking).
