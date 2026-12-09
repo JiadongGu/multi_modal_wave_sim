@@ -42,6 +42,7 @@ agent:
   learning_rate_scheduler: KLAdaptiveLR
   learning_rate_scheduler_kwargs:
     kl_threshold: 0.01
+    max_lr: 1.0e-3         # the scheduler climbed to 9e-3 (30x) before every weight went NaN (8 Dec)
   observation_preprocessor: RunningStandardScaler
   observation_preprocessor_kwargs: null
   state_preprocessor: RunningStandardScaler

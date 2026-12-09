@@ -30,3 +30,12 @@ def test_all_finite_is_a_no_op():
     rew, obs = torch.tensor([0.5, -0.5]), torch.randn(2, 7)
     o2, r2, bad_r, bad_o = guard.sanitize_step(obs.clone(), rew.clone())
     assert torch.equal(o2, obs) and torch.equal(r2, rew) and not bool(bad_r.any() | bad_o.any())
+
+
+def test_huge_finite_values_count_as_bad():
+    """A diverging world hands out huge but finite numbers before NaN; the observation scaler would square them."""
+    obs = {"policy": torch.tensor([[1.0, 2.0], [3e20, 0.0]]), "critic": torch.ones(2, 3)}
+    rew = torch.tensor([0.5, -2e7])
+    obs, rew, bad_r, bad_o = guard.sanitize_step(obs, rew, reward_fill=-100.0)
+    assert bad_r.tolist() == [False, True] and bad_o.tolist() == [False, True]
+    assert rew.tolist() == [0.5, -100.0] and obs["policy"][1].tolist() == [0.0, 0.0]

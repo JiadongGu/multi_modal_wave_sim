@@ -11,9 +11,15 @@ from __future__ import annotations
 import torch
 
 
+# Values beyond this count as bad too: a world whose physics is diverging hands out huge but finite numbers first, and the
+# running observation scaler squares them (float32 overflows past ~1.8e19), turning every weight into NaN. Nothing real
+# in these tasks comes near 1e6 (corridor PPO, 8 Dec: every world NaN at once after ~18.7k steps).
+LIMIT = 1.0e6
+
+
 def _clean(t: torch.Tensor, fill: float) -> tuple[torch.Tensor, torch.Tensor]:
-    """(t with non-finite entries replaced by `fill`, [N] rows that had any)."""
-    bad = ~torch.isfinite(t)
+    """(t with non-finite or |x| > LIMIT entries replaced by `fill`, [N] rows that had any)."""
+    bad = ~torch.isfinite(t) | (t.abs() > LIMIT)
     rows = bad.reshape(bad.shape[0], -1).any(-1) if t.dim() > 1 else bad
     return torch.where(bad, torch.full_like(t, fill), t), rows
 

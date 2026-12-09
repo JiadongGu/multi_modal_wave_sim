@@ -369,6 +369,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-08: guard.LIMIT (|x| > 1e6 counts as bad); not_finite also ends worlds > 100 km out or > 100 m/s; corridor PPO max_lr 1e-3.
 - 2026-12-08: place_corridor_traffic works PLACE_CHUNK (256) worlds at a time (a 2,048-world reset peaked at 15 GB of GPU memory; now 1.5 GB).
 - 2026-12-08: place_corridor_traffic checks every (slot, try) draw in one look-ahead rollout (reset 841 -> 55 ms on the lab GPU); same placement rules.
 - 2026-12-08: corridor hardening (intrusions, overtakers, path clearance, per-world shares); Usv-Corridor-v0 collision cost -100 (CorridorRewardsCfg), 8-column CORRIDOR_LEVELS; tools/analysis/plot_corridor.py.

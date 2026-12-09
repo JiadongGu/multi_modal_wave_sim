@@ -23,7 +23,11 @@ def capsized(env: "UsvManagerEnv") -> torch.Tensor:
 
 
 def not_finite(env: "UsvManagerEnv") -> torch.Tensor:
-    return ~torch.isfinite(env.boat_state().pos).all(-1)
+    """The physics blew up: a non-finite position or velocity, or one no boat here reaches (> 100 km from the world
+    origin, > 100 m/s): such a world is ended before its numbers grow into the observations."""
+    s = env.boat_state()
+    bad = ~torch.isfinite(s.pos).all(-1) | ~torch.isfinite(s.lin_vel).all(-1)
+    return bad | (s.pos.abs() > 1.0e5).any(-1) | (s.lin_vel.norm(dim=-1) > 100.0)
 
 
 def time_out(env: "UsvManagerEnv") -> torch.Tensor:
