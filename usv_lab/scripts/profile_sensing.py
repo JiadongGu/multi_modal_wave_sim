@@ -25,6 +25,8 @@ p = argparse.ArgumentParser()
 p.add_argument("--boats", type=int, default=2048)
 p.add_argument("--repeat", type=int, default=5)
 p.add_argument("--seas", type=int, nargs="+", default=[0, 3, 5])
+p.add_argument("--wind", action="store_true", help="also each sea state as a wind sea (sea_state(code, period='wind'))")
+p.add_argument("--skip_labels", action="store_true")
 args = p.parse_args()
 dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 n = args.boats
@@ -71,9 +73,18 @@ vessels, _ = VesselBoxes.build(n, torch.arange(n, device=dev).repeat_interleave(
 
 configs = {"16x180": LidarCfg(mount=(0.0, 0.0, 2.36)),
            "3x40": LidarCfg(channels=3, vertical_fov=(-4.0, 4.0), horizontal_res=9.0, mount=(0.0, 0.0, 2.36)),
-           "1x40": LidarCfg(channels=1, vertical_fov=(0.0, 0.0), horizontal_res=9.0, mount=(0.0, 0.0, 2.36))}
-for code in args.seas:
-    sea = FlatWater(n, device=dev) if code == 0 else SineWaveField(sea_state(code), num_envs=n, device=dev, seed=3)
+           "1x40": LidarCfg(channels=1, vertical_fov=(0.0, 0.0), horizontal_res=9.0, mount=(0.0, 0.0, 2.36)),
+           "corridor": LidarCfg(channels=1, vertical_fov=(0.0, 0.0), horizontal_res=9.0, max_range=60.0,
+                                mount=(0.0, 0.0, 1.5), level=True)}
+cases = [(c, "range") for c in args.seas] + ([(c, "wind") for c in args.seas if c > 0] if args.wind else [])
+cols = torch.rand(n, 32, 2, device=dev) * 6.0                       # the hull's 8 x 4 column points, per boat
+for code, period in cases:
+    sea = FlatWater(n, device=dev) if code == 0 else SineWaveField(sea_state(code, period=period), num_envs=n,
+                                                                   device=dev, seed=3)
+    code = f"{code}{'w' if period == 'wind' else ''}"
+    t_h = timed(lambda: sea.height(cols, 10.0)) if hasattr(sea, "waves") else 0.0
+    print(f"PROFILE physics SS{code} wave heights at 32 hull columns x {n} boats {t_h:7.2f} ms "
+          f"({getattr(getattr(sea, 'waves', None), 'omega', torch.zeros(1, 0)).shape[-1]} waves)", flush=True)
     bound = float(sea.height_bound().max()) if hasattr(sea, "height_bound") else 0.0
     for name, cfg in configs.items():
         lid = SeaLidar(cfg, device=dev)
@@ -94,6 +105,8 @@ for code in args.seas:
               f"+ves {t_all - t_obj:6.1f} ms  total {t_all:7.1f} ms  ({t_all / n * 1000:.1f} us/boat)  "
               f"searching {float(searching.mean()) * 100:.0f} % of rays (wave bound {bound:.2f} m)", flush=True)
 
+if args.skip_labels:
+    raise SystemExit(0)
 pos, vel = torch.zeros(n, 2, device=dev), torch.zeros(n, 2, device=dev)
 vel[:, 0] = 2.0
 heading = torch.zeros(n, device=dev)

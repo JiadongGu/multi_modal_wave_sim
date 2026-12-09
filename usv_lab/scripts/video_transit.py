@@ -37,6 +37,7 @@ ours.add_argument("--spacing", type=float, default=0.0, help="world spacing [m] 
 ours.add_argument("--water", type=float, default=0.0, help="drawn water patch [m] (0: the task's)")
 ours.add_argument("--period", type=float, nargs=2, default=None, help="peak period range [s] (default: the sea state's "
                   "open-ocean table); e.g. 4 6 for a fetch-limited harbour chop")
+ours.add_argument("--wind", action="store_true", help="a wind sea (sea_state(code, period='wind')): ECKV-consistent chop")
 ours.add_argument("--band", type=float, default=0.0, help="highest wave frequency as a multiple of the peak (default 3)")
 ours.add_argument("--waves", type=int, default=0, help="wave components (default 32)")
 ours.add_argument("--busy", action="store_true", help="corridor: the top of the task's ranges (6 traffic boats, 4-5 "
@@ -76,7 +77,8 @@ if args.water:
     cfg.water_patch_size = args.water
     cfg.water_resolution = max(cfg.water_resolution, int(args.water))
 from usv_core import sea_state  # noqa: E402
-cfg.sea = sea_state(args.sea_state, period=tuple(args.period)) if args.period else sea_state(args.sea_state)
+cfg.sea = (sea_state(args.sea_state, period="wind") if args.wind else
+           sea_state(args.sea_state, period=tuple(args.period)) if args.period else sea_state(args.sea_state))
 import dataclasses  # noqa: E402
 if args.band:
     cfg.sea = dataclasses.replace(cfg.sea, band_hi=args.band)
@@ -234,7 +236,7 @@ with launch_simulation(cfg, args):
                 draw = ImageDraw.Draw(img)
                 draw.rectangle([0, 0, img.width, 34], fill=(0, 0, 0))
                 draw.text((10, 4), f"{args.label}   world {i}   sea state {args.sea_state}"
-                                   f"{f' (Tp {args.period[0]:g}-{args.period[1]:g} s)' if args.period else ''}"
+                                   f"{' (wind sea)' if args.wind else f' (Tp {args.period[0]:g}-{args.period[1]:g} s)' if args.period else ''}"
                                    f"{f'   {args.speedup}x' if args.speedup > 1 else ''}", fill=(255, 255, 255))
                 draw.text((10, 19), f"t = {k * u.step_dt:5.1f} s   to goal {float(pre_goal[i]):5.1f} m   "
                                     f"nearest {float(gap[i]):5.1f} m", fill=(255, 255, 255))

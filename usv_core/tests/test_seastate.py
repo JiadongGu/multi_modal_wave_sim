@@ -86,3 +86,64 @@ class warnings_caught:
 
     def __exit__(self, *exc):
         return self._cm.__exit__(*exc)
+
+
+def _eckv_sea(u10, fetch):
+    """(Hs, Tp) of the extension's ECKV spectrum (asv_wave_sim's) for a wind and fetch; None if it can't be imported."""
+    import importlib.util
+    import math
+    import sys
+    from pathlib import Path
+    ext = Path(__file__).resolve().parents[2] / "exts" / "mmws.wave_sim"
+    if importlib.util.find_spec("numpy") is None or not ext.exists():
+        return None
+    sys.path.insert(0, str(ext))
+    try:
+        import numpy as np
+        from mmws.wave_sim.spectra.eckv import Eckv
+    except Exception:
+        return None
+    finally:
+        sys.path.remove(str(ext))
+    x = 9.81 * fetch / u10**2
+    oc = 0.84 * math.tanh((x / 2.2e4) ** 0.4) ** -0.75                   # Elfouhaily et al. 1997, eq. 37
+    w = np.linspace(0.05, 30.0, 200_000)
+    s = Eckv(u10=u10, omega_c=oc, fetch=fetch).energy(w)
+    return 4.0 * math.sqrt(np.trapezoid(s, w)), 2.0 * math.pi / w[np.argmax(s)]
+
+
+def test_wind_sea_periods_match_eckv_for_the_same_height():
+    """A "wind" sea state's period for a given Hs is what ECKV gives for a wind and fetch producing that Hs."""
+    import math
+    import pytest
+    from usv_core.seastate import WIND_STEEPNESS
+    checked = 0
+    for fetch in (2e3, 10e3, 25e3, 100e3):
+        for u10 in (5.0, 8.0, 11.0, 14.0, 18.0, 22.0):
+            got = _eckv_sea(u10, fetch)
+            if got is None:
+                pytest.skip("extension spectra (numpy) not importable")
+            hs, tp = got
+            lo = math.sqrt(2 * math.pi * hs / (9.81 * WIND_STEEPNESS[1]))       # steepest -> shortest period
+            hi = math.sqrt(2 * math.pi * hs / (9.81 * WIND_STEEPNESS[0]))
+            assert 0.93 * lo <= tp <= 1.07 * hi, (u10, fetch, hs, tp, lo, hi)
+            checked += 1
+    assert checked == 24
+
+
+def test_wind_sea_state_4_is_short_chop_not_swell():
+    import math
+    import torch
+    from usv_core import SineWaveField, sea_state
+    from usv_core.seastate import steepness
+    wind = SineWaveField(sea_state(4, period="wind"), 256, seed=0)
+    swell = SineWaveField(sea_state(4), 256, seed=0)
+    w, s = wind.sea_state(), swell.sea_state()
+    assert bool((w["hs"] >= 1.25).all() and (w["hs"] <= 2.5).all())
+    assert 3.5 < float(w["tp"].min()) and float(w["tp"].max()) < 7.5          # ECKV: 4.4-6.3 s for these heights
+    assert float(s["tp"].mean()) > 9.0                                         # the open-ocean table: swell
+    st = steepness(wind)["spectral_steepness"]
+    assert bool((st > 1 / 31).all() and (st < 1 / 18.5).all())
+    shortest = 2 * math.pi * 9.81 / (wind.waves.omega.amax(-1) ** 2)          # [m] shortest component
+    assert float(shortest.median()) < 3.0                                      # chop a 6 m hull feels
+    assert wind.waves.omega.shape[-1] == 48

@@ -52,11 +52,14 @@ SEA_STATES: dict[int, SeaStateRow] = {r.code: r for r in [
 
 
 def sea_state(code, period: str | tuple[float, float] = "range", heading=(-math.pi, math.pi), spread_s=(5.0, 5.0),
-              gamma: float = 3.3, scale: float = 1.0, num_waves: int = 32) -> SeaCfg:
+              gamma: float = 3.3, scale: float = 1.0, num_waves: int | None = None) -> SeaCfg:
     """A SeaCfg for a sea state (int) or a span of them ((lo, hi)).
 
-    period: "range" draws the modal period across the table's range, "most_probable" pins it to the table's
-    most probable value, or give (lo, hi) seconds yourself. scale: Froude scaling for a model `scale` times
+    period: "range" draws the modal period across the table's range (the open-ocean NATO table: mostly swell, e.g.
+    6-15 s at sea state 4), "most_probable" pins it to the table's most probable value, (lo, hi) seconds yourself,
+    or "wind": a fetch-limited wind sea (harbours, coasts), each world's period from its own Hs at the steepness
+    ECKV gives (WIND_STEEPNESS), with 48 waves up to 5 x omega_p so the short chop is there (sea state 4: ~4-7 s).
+    num_waves: default 32 (48 for "wind"). scale: Froude scaling for a model `scale` times
     smaller than full size (heights / scale, periods / sqrt(scale)); 1 = full scale.
     """
     lo, hi = (code, code) if isinstance(code, int) else tuple(code)
@@ -67,7 +70,8 @@ def sea_state(code, period: str | tuple[float, float] = "range", heading=(-math.
         raise ValueError("give the lower sea state first")
     a, b = SEA_STATES[lo], SEA_STATES[hi]
     hs = (a.hs[0], b.hs[1])
-    if period == "range":
+    wind = period == "wind"
+    if wind or period == "range":
         tp = (min(a.tp[0], b.tp[0]), max(a.tp[1], b.tp[1]))
     elif period == "most_probable":
         tp = (a.tp_most_probable, b.tp_most_probable)
@@ -77,7 +81,17 @@ def sea_state(code, period: str | tuple[float, float] = "range", heading=(-math.
         raise ValueError("scale must be positive")
     hs = (max(hs[0] / scale, 1e-6), max(hs[1] / scale, 1e-6))        # code 0: an effectively flat sea
     tp = (tp[0] / math.sqrt(scale), tp[1] / math.sqrt(scale))
-    return SeaCfg(hs=hs, tp=tp, heading=tuple(heading), spread_s=tuple(spread_s), gamma=gamma, num_waves=num_waves)
+    if num_waves is None:
+        num_waves = 48 if wind else 32
+    extra = dict(wind_steepness=WIND_STEEPNESS, band_hi=5.0) if wind else {}
+    return SeaCfg(hs=hs, tp=tp, heading=tuple(heading), spread_s=tuple(spread_s), gamma=gamma, num_waves=num_waves,
+                  **extra)
+
+
+# Hs / lambda_p of fetch-limited wind seas, from ECKV (exts/mmws.wave_sim spectra/eckv.py with Elfouhaily's inverse
+# wave age from fetch, eq. 37): 0.031-0.053 over U10 5-22 m/s and fetch 2-100 km (9 Dec; usv_core/tests/
+# test_seastate.py checks it against ECKV). Steepness is unchanged by Froude scaling.
+WIND_STEEPNESS = (1.0 / 30.0, 1.0 / 19.0)
 
 
 def code_of(hs) -> torch.Tensor:

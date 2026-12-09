@@ -106,6 +106,10 @@ class SeaCfg:
     band_hi: float = 3.0          # highest frequency, as a multiple of omega_p
     exact_hs: bool = True
     gravity: float = GRAVITY
+    # Wind sea: when set, each env's Tp comes from its own Hs at a steepness Hs / lambda_p drawn from this range
+    # (lambda_p = g Tp^2 / 2 pi), and `tp` is ignored. Fetch-limited wind seas sit in a narrow band: ECKV (the
+    # extension's spectra/eckv.py, asv_wave_sim's spectrum) gives 0.031-0.053 for U10 5-22 m/s at 2-100 km fetch.
+    wind_steepness: tuple[float, float] | None = None
 
 
 # ------------------------------------------------------------------- components
@@ -176,7 +180,11 @@ def sample_components(
     """Draw a sea for each of num_envs environments. Pass a seeded generator for reproducible seas."""
     n, K = num_envs, cfg.num_waves
     hs = _uniform(cfg.hs, n, generator, device, dtype)
-    tp = _uniform(cfg.tp, n, generator, device, dtype)
+    if cfg.wind_steepness is not None:
+        st = _uniform(cfg.wind_steepness, n, generator, device, dtype)
+        tp = torch.sqrt(2.0 * math.pi * hs / (cfg.gravity * st))
+    else:
+        tp = _uniform(cfg.tp, n, generator, device, dtype)
     heading = _uniform(cfg.heading, n, generator, device, dtype)
     spread_s = _uniform(cfg.spread_s, n, generator, device, dtype)
 

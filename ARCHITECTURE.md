@@ -104,7 +104,7 @@ Every tensor has a leading batch dim N (one row per env). `__init__.py` re-expor
 | constants.py | `GRAVITY`, `WATER_DENSITY_FRESH/SALT` | Same values as the extension's globals.py |
 | spectrum.py | `pierson_moskowitz`, `jonswap`, `cos2s_spreading`, `SeaCfg`, `WaveComponents`, `sample_components` | Spectrum -> K waves per env (default 32, JONSWAP gamma 3.3, band 0.6-3 omega_p) |
 | waves.py | `WaveField` (socket), `FlatWater`, `SineWaveField`, `SeaView` | height / velocity / slope at points, per env; `select(rows)` gives a `SeaView` (row j answers with world rows[j]) |
-| seastate.py | `sea_state`, `code_of`, `steepness`, `check_steepness` | WMO codes (heights) + NATO modal periods (USNA EN400 Table 8.1) -> `SeaCfg`; Froude `scale=` |
+| seastate.py | `sea_state`, `code_of`, `steepness`, `check_steepness` | WMO codes (heights) + NATO modal periods (USNA EN400 Table 8.1; open ocean, mostly swell) -> `SeaCfg`; `period="wind"`: fetch-limited wind sea, Tp from each world's Hs at ECKV steepness (`WIND_STEEPNESS` 1/30-1/19), 48 waves to 5 x omega_p (harbour chop); Froude `scale=` |
 | hull.py | `HullCfg`, `HullGeometry`, `ColumnBuoyancy` | Hull as vertical columns (shape `wigley` or `box`); mass from displacement; inertia from gyration radii; buoyancy + wave-slope force per column |
 | damping.py | `DampingCfg`, `derived_coefficients`, `HydroDamping` | Linear + quadratic body-frame damping relative to the water, scaled by wet fraction; coefficients from the bounding box; step-stable form tau = -k nu / (1 + k dt / m) |
 | propulsion.py | `ActuatorCfg`, `Actuators`, `ThrusterCfg`, `TwinThruster` | (surge, turn) in [-1, 1] with lag/rate limit; two swivelling stern screws + small differential; no thrust when a screw is out of water |
@@ -369,6 +369,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-09: wind seas: SeaCfg.wind_steepness, sea_state(code, period="wind") (Tp from Hs at ECKV steepness, 48 waves to 5 x omega_p), tests vs the extension's ECKV; tools/analysis/sea_motion.py; profile_sensing.py --wind; video_transit.py --wind; queue part1_waves.
 - 2026-12-09: video_transit.py --period / --band / --waves (sea shape for videos); queue corridor_video_chop.
 - 2026-12-08: video_transit.py --spacing / --water / --busy, prints each world's total turning; corridor_video1 records 12 worlds (normal + busy).
 - 2026-12-08: video_transit.py --task (Usv-Corridor-v0: channel shapes drawn as markers); queue corridor_video1 (videos of corridor seed 1, then seed 2).
