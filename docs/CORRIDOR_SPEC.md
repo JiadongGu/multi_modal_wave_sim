@@ -263,7 +263,12 @@ Status in brackets.
    Baselines (step 4, lab, 64 boats, SS2, hardened full task): zero 0 %; TransitPilot with circles (T2's) 33 %
    (66 % collisions); TransitPilot with exact shapes 61 % (34 %); SafeSpeedPilot (velocity obstacles on the exact
    labels, 15 s look-ahead, acceleration limit) 80 % (19 % collisions, mostly ferries turning back), 62 s.
-   Next: step 5, PPO (lidar only; then safe speeds as input + reward)]
+   Step 5, PPO lidar only (8-9 Dec, 2,048 worlds, 2,400 iterations, goal-distance curriculum 40 -> 185 m):
+   seed 1 73.4 % (27 % collisions, 44.7 s), seed 2 68.8 % (31 %, 52.3 s); 0 time-outs, closest to traffic
+   6.1 / 7.6 m. Beats TransitPilot exact (61 %), below SafeSpeedPilot (80 %). Needed on the way: non-finite
+   guard (+ |x| > 1e6), learning-rate cap 1e-3, batched traffic placement. Sea state 2 is visually and
+   physically near flat (surface std 4-11 cm); seed 1 at sea state 4 untrained: 3/12 in a video sample.
+   Next: sea-state curriculum (2 -> 4); PPO with safe speeds as input + reward]
 5. Stage 1 and the shortcut in the corridor on the lab (2,048 worlds).
 6. VOP-Net (stage 2), then stage 3. Compare against the acceptance test.
 
