@@ -81,6 +81,46 @@
   ]
  },
  {
+  "name": "video Usv-Corridor-v0 PPO seed 1 sea state 4 scenes 13",
+  "kind": "other",
+  "task": "Usv-Corridor-v0",
+  "script": "usv_lab/scripts/video_transit.py",
+  "args": [
+   "--task",
+   "Usv-Corridor-v0",
+   "--checkpoint",
+   "/home/multy-surya/IsaacLab/logs/skrl/usv_corridor/2026-12-08_19-57-49_ppo_torch/checkpoints/agent_76800.pt",
+   "--label",
+   "Corridor PPO (lidar only)",
+   "--sea_state",
+   "4",
+   "--worlds",
+   "12",
+   "--seconds",
+   "100",
+   "--seed",
+   "13",
+   "--eye",
+   "-45",
+   "0",
+   "45",
+   "--aim",
+   "40",
+   "0",
+   "0",
+   "--out",
+   "~/videos/corridor_s1_ss4_scenes13.mp4",
+   "--spacing",
+   "700",
+   "--water",
+   "500"
+  ],
+  "timeout_s": 2400,
+  "media": [
+   "~/videos/corridor_s1_ss4_scenes13.mp4"
+  ]
+ },
+ {
   "name": "train Usv-Corridor-v0 PPO lidar-only v2 (goal curriculum, NaN guard) 2048 worlds 2400 it seed 2",
   "kind": "train",
   "task": "Usv-Corridor-v0",
