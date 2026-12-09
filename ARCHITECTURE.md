@@ -369,6 +369,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-08: place_corridor_traffic works PLACE_CHUNK (256) worlds at a time (a 2,048-world reset peaked at 15 GB of GPU memory; now 1.5 GB).
 - 2026-12-08: place_corridor_traffic checks every (slot, try) draw in one look-ahead rollout (reset 841 -> 55 ms on the lab GPU); same placement rules.
 - 2026-12-08: corridor hardening (intrusions, overtakers, path clearance, per-world shares); Usv-Corridor-v0 collision cost -100 (CorridorRewardsCfg), 8-column CORRIDOR_LEVELS; tools/analysis/plot_corridor.py.
 - 2026-12-08: Usv-Corridor-v0 (tasks/corridor_cfg.py, mdp/corridor.py: place_corridor, corridor_levels, lidar_stack, previous_action, nearest_clutter, channel_pose); env: corridor object table, env.lidar_stack, corridor skips T2's encounter planner; tests/test_corridor_task.py.

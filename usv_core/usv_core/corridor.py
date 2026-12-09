@@ -318,6 +318,9 @@ def _ferry_paths(cfg: CorridorCfg, tcfg: CorridorTrafficCfg, n, dev, dt, rnd):
     return track, torch.stack([s0, t0], -1), nxt
 
 
+PLACE_CHUNK = 256                                  # worlds per batch in place_corridor_traffic
+
+
 def place_corridor_traffic(cfg: CorridorCfg, tcfg: CorridorTrafficCfg, traffic: Traffic, world_ids, origin, heading,
                            ego_pos, ego_heading, ego_outline, generator: torch.Generator | None = None,
                            count: torch.Tensor | None = None, objects: WorldObjects | None = None,
@@ -331,6 +334,13 @@ def place_corridor_traffic(cfg: CorridorCfg, tcfg: CorridorTrafficCfg, traffic: 
     A slot whose draws all fail the fairness checks within `tries` stays empty."""
     w = torch.as_tensor(world_ids, dtype=torch.long, device=traffic.pos.device)
     n = w.numel()
+    if n > PLACE_CHUNK:      # bounded memory: the candidate checks are n x slots x tries rows (all 2,048 worlds: 15 GB)
+        cut = lambda t, a, b: t[a:b] if torch.is_tensor(t) and t.dim() > 0 else t        # per-world [n] values only
+        return torch.cat([place_corridor_traffic(
+            cfg, tcfg, traffic, w[a:a + PLACE_CHUNK], origin[a:a + PLACE_CHUNK], heading[a:a + PLACE_CHUNK],
+            ego_pos[a:a + PLACE_CHUNK], ego_heading[a:a + PLACE_CHUNK], ego_outline, generator,
+            cut(count, a, a + PLACE_CHUNK), objects, cut(p_ferry, a, a + PLACE_CHUNK), cut(p_jog, a, a + PLACE_CHUNK))
+            for a in range(0, n, PLACE_CHUNK)])
     dev, dt = traffic.pos.device, traffic.pos.dtype
     if n == 0:
         return torch.zeros(0, dtype=torch.long, device=dev)

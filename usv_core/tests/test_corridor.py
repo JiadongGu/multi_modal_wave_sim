@@ -277,3 +277,29 @@ def test_per_world_shares_switch_ferries_and_jogs_off():
     on = tr.active
     assert bool((tr.n_waypoints[on] == 4).all())                           # no jog paths
     assert bool(((tr.pos[..., 1].abs() - cfg.lane_offset).abs()[on] < 1e-6).all())   # every boat on a lane: no ferries
+
+
+def test_traffic_placement_in_world_batches_keeps_the_rules(monkeypatch):
+    """Many worlds are placed PLACE_CHUNK at a time (bounded memory): the same fill rate as one batch, and the per-world
+    counts and fairness hold across batch edges."""
+    import usv_core.corridor as corridor
+    from usv_core import Traffic, footprint_outline
+    cfg, tcfg, n = CorridorCfg(), corridor.CorridorTrafficCfg(), 120
+    origin, heading = torch.zeros(n, 2, dtype=DT), torch.zeros(n, dtype=DT)
+    start, _ = corridor_ends(cfg, origin, heading)
+    want = torch.arange(n) % 4 + 1
+
+    def place(chunk):
+        monkeypatch.setattr(corridor, "PLACE_CHUNK", chunk)
+        tr = Traffic(n, max_vessels=8, max_waypoints=8, dtype=DT)
+        got = corridor.place_corridor_traffic(cfg, tcfg, tr, torch.arange(n), origin, heading, start, heading,
+                                              footprint_outline(6.10, 2.72).to(DT), torch.Generator().manual_seed(1),
+                                              count=want)
+        return tr, got
+
+    tr, got = place(7)
+    _, whole = place(10_000)
+    assert got.shape == (n,) and bool((got <= want).all()) and bool((tr.active.sum(-1) == got).all())
+    assert abs(float(got.double().mean()) - float(whole.double().mean())) < 0.25
+    d_ego = (tr.pos - start[:, None]).norm(dim=-1)
+    assert bool(((d_ego >= tcfg.start_gap + tcfg.length / 2 - 1e-9) | ~tr.active).all())
