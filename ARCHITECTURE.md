@@ -369,6 +369,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-09: video_transit.py --period / --band / --waves (sea shape for videos); queue corridor_video_chop.
 - 2026-12-08: video_transit.py --spacing / --water / --busy, prints each world's total turning; corridor_video1 records 12 worlds (normal + busy).
 - 2026-12-08: video_transit.py --task (Usv-Corridor-v0: channel shapes drawn as markers); queue corridor_video1 (videos of corridor seed 1, then seed 2).
 - 2026-12-08: guard.LIMIT (|x| > 1e6 counts as bad); not_finite also ends worlds > 100 km out or > 100 m/s; corridor PPO max_lr 1e-3.
