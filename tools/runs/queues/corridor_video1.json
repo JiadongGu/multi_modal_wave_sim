@@ -1,0 +1,108 @@
+[
+ {
+  "name": "video Usv-Corridor-v0 PPO seed 1 sea state 2 scenes 11",
+  "kind": "other",
+  "task": "Usv-Corridor-v0",
+  "script": "usv_lab/scripts/video_transit.py",
+  "args": [
+   "--task",
+   "Usv-Corridor-v0",
+   "--checkpoint",
+   "/home/multy-surya/IsaacLab/logs/skrl/usv_corridor/2026-12-08_19-57-49_ppo_torch/checkpoints/agent_76800.pt",
+   "--label",
+   "Corridor PPO (lidar only)",
+   "--sea_state",
+   "2",
+   "--worlds",
+   "6",
+   "--seconds",
+   "100",
+   "--seed",
+   "11",
+   "--eye",
+   "-35",
+   "-22",
+   "38",
+   "--aim",
+   "30",
+   "0",
+   "0",
+   "--out",
+   "~/videos/corridor_s1_scenes11.mp4"
+  ],
+  "timeout_s": 2400,
+  "media": [
+   "~/videos/corridor_s1_scenes11.mp4"
+  ]
+ },
+ {
+  "name": "video Usv-Corridor-v0 PPO seed 1 sea state 2 scenes 12",
+  "kind": "other",
+  "task": "Usv-Corridor-v0",
+  "script": "usv_lab/scripts/video_transit.py",
+  "args": [
+   "--task",
+   "Usv-Corridor-v0",
+   "--checkpoint",
+   "/home/multy-surya/IsaacLab/logs/skrl/usv_corridor/2026-12-08_19-57-49_ppo_torch/checkpoints/agent_76800.pt",
+   "--label",
+   "Corridor PPO (lidar only)",
+   "--sea_state",
+   "2",
+   "--worlds",
+   "6",
+   "--seconds",
+   "100",
+   "--seed",
+   "12",
+   "--eye",
+   "-35",
+   "-22",
+   "38",
+   "--aim",
+   "30",
+   "0",
+   "0",
+   "--out",
+   "~/videos/corridor_s1_scenes12.mp4"
+  ],
+  "timeout_s": 2400,
+  "media": [
+   "~/videos/corridor_s1_scenes12.mp4"
+  ]
+ },
+ {
+  "name": "train Usv-Corridor-v0 PPO lidar-only v2 (goal curriculum, NaN guard) 2048 worlds 2400 it seed 2",
+  "kind": "train",
+  "task": "Usv-Corridor-v0",
+  "script": "isaaclab:train",
+  "args": [
+   "--rl_library",
+   "skrl",
+   "--task",
+   "Usv-Corridor-v0",
+   "--num_envs",
+   "2048",
+   "--max_iterations",
+   "2400",
+   "--seed",
+   "2"
+  ],
+  "timeout_s": 14400
+ },
+ {
+  "name": "eval Usv-Corridor-v0 PPO lidar-only v2 seed 2 (full task)",
+  "kind": "eval",
+  "task": "Usv-Corridor-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Corridor-v0",
+   "--policy",
+   "trained",
+   "--sea_state",
+   "2"
+  ],
+  "timeout_s": 2400
+ }
+]

@@ -369,6 +369,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-08: video_transit.py --task (Usv-Corridor-v0: channel shapes drawn as markers); queue corridor_video1 (videos of corridor seed 1, then seed 2).
 - 2026-12-08: guard.LIMIT (|x| > 1e6 counts as bad); not_finite also ends worlds > 100 km out or > 100 m/s; corridor PPO max_lr 1e-3.
 - 2026-12-08: place_corridor_traffic works PLACE_CHUNK (256) worlds at a time (a 2,048-world reset peaked at 15 GB of GPU memory; now 1.5 GB).
 - 2026-12-08: place_corridor_traffic checks every (slot, try) draw in one look-ahead rollout (reset 841 -> 55 ms on the lab GPU); same placement rules.

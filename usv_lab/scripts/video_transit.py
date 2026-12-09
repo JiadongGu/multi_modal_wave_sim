@@ -1,8 +1,10 @@
-"""Video of a trained Usv-Transit-v0 (T2) policy: the boat crosses to its goal past obstacles and traffic, in waves.
+"""Video of a trained Usv-Transit-v0 (T2) or Usv-Corridor-v0 policy: the boat crosses to its goal past obstacles and
+traffic, in waves. On the corridor the channel's shapes (quay walls, moored boats, piles, buoys; physics and lidar only,
+no bodies) are drawn as markers: grey walls, brown boxes, yellow posts.
 
     ./isaaclab.sh -p <repo>/usv_lab/scripts/video_transit.py --checkpoint <skrl run>/checkpoints/agent_N.pt
         [--label "PPO v4"] [--sea_state 3] [--worlds 6] [--seconds 75] [--res 640 360] [--seed 11]
-        [--out ~/videos/transit.mp4] [--eye -30 -18 28] [--aim 20 0 0] [--speedup 1]
+        [--out ~/videos/transit.mp4] [--eye -30 -18 28] [--aim 20 0 0] [--speedup 1] [--task Usv-Corridor-v0]
 
 Full task, as eval_task.py scores it: curriculum off, same seed, deterministic mean actions. One camera per world,
 behind and above the boat, framed along that world's start-to-goal direction (--eye / --aim in that frame,
@@ -31,6 +33,7 @@ ours.add_argument("--out", default=os.path.expanduser("~/videos/transit.mp4"))
 ours.add_argument("--eye", type=float, nargs=3, default=[-30.0, -18.0, 28.0])
 ours.add_argument("--aim", type=float, nargs=3, default=[20.0, 0.0, 0.0])
 ours.add_argument("--speedup", type=int, default=1)
+ours.add_argument("--task", default="Usv-Transit-v0", choices=["Usv-Transit-v0", "Usv-Transit-Critic-v0", "Usv-Corridor-v0"])
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
 add_launcher_args(parser)
@@ -47,7 +50,7 @@ import usv_lab.tasks  # noqa: E402,F401
 from isaaclab.sensors import CameraCfg  # noqa: E402
 from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
 
-TASK = "Usv-Transit-v0"
+TASK = args.task
 launcher_argv, sys.argv = sys.argv, sys.argv[:1]
 cfg, agent_cfg = resolve_task_config(TASK, "skrl_cfg_entry_point")
 sys.argv = launcher_argv
@@ -110,6 +113,37 @@ with launch_simulation(cfg, args):
         pole = torch.cat([plot, z0 + 3.0], -1)[:, None]
         marker.visualize(translations=torch.cat([beads, pole], 1).reshape(-1, 3), marker_indices=kinds)
 
+    shapes = None
+    if getattr(cfg, "corridor", None) is not None:           # the channel: drawn from the physics' own shape table
+        from usv_core.world import BOX, CAPSULE, CIRCLE
+        grey = sim_utils.PreviewSurfaceCfg(diffuse_color=(0.55, 0.55, 0.52))
+        brown = sim_utils.PreviewSurfaceCfg(diffuse_color=(0.45, 0.28, 0.15))
+        yellow = sim_utils.PreviewSurfaceCfg(diffuse_color=(0.95, 0.8, 0.1))
+        shapes = VisualizationMarkers(VisualizationMarkersCfg(prim_path="/Visuals/corridor", markers={
+            "wall": sim_utils.CuboidCfg(size=(1.0, 1.0, 1.0), visual_material=grey),
+            "box": sim_utils.CuboidCfg(size=(1.0, 1.0, 1.0), visual_material=brown),
+            "post": sim_utils.CylinderCfg(radius=1.0, height=1.0, axis="Z", visual_material=yellow)}))
+
+    def draw_shapes():
+        o = u.objects
+        a, b, r, top = o.a, o.b, o.radius, o.top                              # [N, S, ...] voyage frame
+        seg = b - a
+        cap = o.kind == CAPSULE
+        box = o.kind == BOX
+        centre = torch.where(cap[..., None], a + seg / 2, a)
+        yaw = torch.where(cap, torch.atan2(seg[..., 1], seg[..., 0]), torch.where(box, o.yaw, torch.zeros_like(o.yaw)))
+        h = top.clamp_min(0.3) + 1.0                                        # 1 m below the waterline
+        sx = torch.where(cap, seg.norm(dim=-1) + 2 * r, torch.where(box, 2 * b[..., 0], r))
+        sy = torch.where(cap, 2 * r, torch.where(box, 2 * b[..., 1], r))
+        z0 = u.scene.env_origins[:, None, 2]
+        z = torch.where(o.active, z0 + h / 2 - 1.0, z0 - 100.0)
+        xy = u.scene.env_origins[:, None, :2] + centre - u.sea_offset[:, None, :2]
+        zero = torch.zeros_like(yaw)
+        quat = torch.stack([zero, zero, torch.sin(yaw / 2), torch.cos(yaw / 2)], -1)                 # (x, y, z, w)
+        idx = torch.where(cap, 0, torch.where(box, 1, 2))
+        shapes.visualize(translations=torch.cat([xy, z[..., None]], -1).reshape(-1, 3), orientations=quat.reshape(-1, 4),
+                         scales=torch.stack([sx, sy, h], -1).reshape(-1, 3), marker_indices=idx.reshape(-1))
+
     mdp.goal_distance(u)                                     # goal buffers exist
     d0 = u.goal_xy - u.boat_state().pos[:, :2]
     psi = torch.atan2(d0[:, 1], d0[:, 0])                    # start-to-goal heading per world: the shot's frame
@@ -149,6 +183,8 @@ with launch_simulation(cfg, args):
                 live &= ~ended
             gap = torch.where(live, pre_gap, gap)
             draw_goal()
+            if shapes is not None:
+                draw_shapes()
             ego = u.boat_state()
             mid = ego.pos.clone()
             mid[:, 2] = 0.0
