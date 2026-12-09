@@ -33,6 +33,8 @@ ours.add_argument("--out", default=os.path.expanduser("~/videos/transit.mp4"))
 ours.add_argument("--eye", type=float, nargs=3, default=[-30.0, -18.0, 28.0])
 ours.add_argument("--aim", type=float, nargs=3, default=[20.0, 0.0, 0.0])
 ours.add_argument("--speedup", type=int, default=1)
+ours.add_argument("--spacing", type=float, default=0.0, help="world spacing [m] (0: the task's); neighbours out of shot")
+ours.add_argument("--water", type=float, default=0.0, help="drawn water patch [m] (0: the task's)")
 ours.add_argument("--task", default="Usv-Transit-v0", choices=["Usv-Transit-v0", "Usv-Transit-Critic-v0", "Usv-Corridor-v0"])
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
@@ -59,6 +61,11 @@ cfg.draw_water_envs = args.worlds
 cfg.seed = cfg.sea_seed = args.seed
 cfg.random_episode_start = False
 cfg.curriculum = None                                        # the full task, as the evaluation
+if args.spacing:                                             # visual only: physics runs in each world's voyage frame
+    cfg.scene.env_spacing = args.spacing
+if args.water:
+    cfg.water_patch_size = args.water
+    cfg.water_resolution = max(cfg.water_resolution, int(args.water))
 from usv_core import sea_state  # noqa: E402
 cfg.sea = sea_state(args.sea_state)
 cfg.scene.shot = CameraCfg(
@@ -116,7 +123,7 @@ with launch_simulation(cfg, args):
     shapes = None
     if getattr(cfg, "corridor", None) is not None:           # the channel: drawn from the physics' own shape table
         from usv_core.world import BOX, CAPSULE, CIRCLE
-        grey = sim_utils.PreviewSurfaceCfg(diffuse_color=(0.55, 0.55, 0.52))
+        grey = sim_utils.PreviewSurfaceCfg(diffuse_color=(0.3, 0.3, 0.3))
         brown = sim_utils.PreviewSurfaceCfg(diffuse_color=(0.45, 0.28, 0.15))
         yellow = sim_utils.PreviewSurfaceCfg(diffuse_color=(0.95, 0.8, 0.1))
         shapes = VisualizationMarkers(VisualizationMarkersCfg(prim_path="/Visuals/corridor", markers={
