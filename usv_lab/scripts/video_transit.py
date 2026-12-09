@@ -35,6 +35,8 @@ ours.add_argument("--aim", type=float, nargs=3, default=[20.0, 0.0, 0.0])
 ours.add_argument("--speedup", type=int, default=1)
 ours.add_argument("--spacing", type=float, default=0.0, help="world spacing [m] (0: the task's); neighbours out of shot")
 ours.add_argument("--water", type=float, default=0.0, help="drawn water patch [m] (0: the task's)")
+ours.add_argument("--busy", action="store_true", help="corridor: the top of the task's ranges (6 traffic boats, 4-5 "
+                  "fairway intrusions): more to dodge")
 ours.add_argument("--task", default="Usv-Transit-v0", choices=["Usv-Transit-v0", "Usv-Transit-Critic-v0", "Usv-Corridor-v0"])
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
@@ -61,6 +63,9 @@ cfg.draw_water_envs = args.worlds
 cfg.seed = cfg.sea_seed = args.seed
 cfg.random_episode_start = False
 cfg.curriculum = None                                        # the full task, as the evaluation
+if args.busy and getattr(cfg, "corridor", None) is not None:
+    cfg.corridor.traffic.count = (cfg.corridor.traffic.count[1],) * 2
+    cfg.corridor.channel.intrusions = (max(cfg.corridor.channel.intrusions[1] - 1, 0), cfg.corridor.channel.intrusions[1])
 if args.spacing:                                             # visual only: physics runs in each world's voyage frame
     cfg.scene.env_spacing = args.spacing
 if args.water:
@@ -173,6 +178,7 @@ with launch_simulation(cfg, args):
     held = [0] * n
     gap =torch.full((n,), float("inf"), device=dev)
     focus = None
+    turned = torch.zeros(n, device=dev)                      # [rad] heading change while live: how much it swerved
     steps = int(args.seconds / u.step_dt)
     for k in range(steps):
         with torch.inference_mode():
@@ -189,6 +195,7 @@ with launch_simulation(cfg, args):
                     frozen[i] = last[i]
                 live &= ~ended
             gap = torch.where(live, pre_gap, gap)
+            turned += live.float() * u.boat_state().ang_vel[:, 2].abs() * u.step_dt
             draw_goal()
             if shapes is not None:
                 draw_shapes()
@@ -239,5 +246,5 @@ with launch_simulation(cfg, args):
     grid_w.close()
     names = {0: "still running", 1: "goal", 2: "collision", 3: "time-out"}
     print(f"VIDEO saved {out} ({args.label}, sea state {args.sea_state}, seed {args.seed}); outcomes "
-          f"{[names[o] for o in outcome]}", flush=True)
+          f"{[names[o] for o in outcome]}; turned (deg) {[round(math.degrees(t)) for t in turned.tolist()]}", flush=True)
     env.close()

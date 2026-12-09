@@ -14,7 +14,7 @@
    "--sea_state",
    "2",
    "--worlds",
-   "6",
+   "12",
    "--seconds",
    "100",
    "--seed",
@@ -40,7 +40,7 @@
   ]
  },
  {
-  "name": "video Usv-Corridor-v0 PPO seed 1 sea state 2 scenes 12",
+  "name": "video Usv-Corridor-v0 PPO seed 1 sea state 2 scenes 12 busy",
   "kind": "other",
   "task": "Usv-Corridor-v0",
   "script": "usv_lab/scripts/video_transit.py",
@@ -54,7 +54,7 @@
    "--sea_state",
    "2",
    "--worlds",
-   "6",
+   "12",
    "--seconds",
    "100",
    "--seed",
@@ -68,15 +68,16 @@
    "0",
    "0",
    "--out",
-   "~/videos/corridor_s1_scenes12.mp4",
+   "~/videos/corridor_s1_scenes12_busy.mp4",
    "--spacing",
    "700",
    "--water",
-   "500"
+   "500",
+   "--busy"
   ],
   "timeout_s": 2400,
   "media": [
-   "~/videos/corridor_s1_scenes12.mp4"
+   "~/videos/corridor_s1_scenes12_busy.mp4"
   ]
  },
  {
