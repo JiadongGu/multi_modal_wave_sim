@@ -51,7 +51,7 @@
   "timeout_s": 1500
  },
  {
-  "name": "train Usv-Corridor-Waves-v0 PPO lidar-only 2048 worlds 2400 it seed 1",
+  "name": "train Usv-Corridor-Waves-v0 PPO lidar-only 2048 worlds 1800 it seed 1",
   "kind": "train",
   "task": "Usv-Corridor-Waves-v0",
   "script": "isaaclab:train",
@@ -63,14 +63,14 @@
    "--num_envs",
    "2048",
    "--max_iterations",
-   "2400",
+   "1800",
    "--seed",
    "1"
   ],
   "timeout_s": 21600
  },
  {
-  "name": "train Usv-Corridor-Waves-v0 PPO lidar-only 2048 worlds 2400 it seed 2",
+  "name": "train Usv-Corridor-Waves-v0 PPO lidar-only 2048 worlds 1800 it seed 2",
   "kind": "train",
   "task": "Usv-Corridor-Waves-v0",
   "script": "isaaclab:train",
@@ -82,14 +82,14 @@
    "--num_envs",
    "2048",
    "--max_iterations",
-   "2400",
+   "1800",
    "--seed",
    "2"
   ],
   "timeout_s": 21600
  },
  {
-  "name": "train Usv-Corridor-SS3-v0 PPO lidar-only 2048 worlds 2400 it seed 1",
+  "name": "train Usv-Corridor-SS3-v0 PPO lidar-only 2048 worlds 1800 it seed 1",
   "kind": "train",
   "task": "Usv-Corridor-SS3-v0",
   "script": "isaaclab:train",
@@ -101,14 +101,14 @@
    "--num_envs",
    "2048",
    "--max_iterations",
-   "2400",
+   "1800",
    "--seed",
    "1"
   ],
   "timeout_s": 21600
  },
  {
-  "name": "train Usv-Corridor-SS4-v0 PPO lidar-only 2048 worlds 2400 it seed 1",
+  "name": "train Usv-Corridor-SS4-v0 PPO lidar-only 2048 worlds 1800 it seed 1",
   "kind": "train",
   "task": "Usv-Corridor-SS4-v0",
   "script": "isaaclab:train",
@@ -120,7 +120,7 @@
    "--num_envs",
    "2048",
    "--max_iterations",
-   "2400",
+   "1800",
    "--seed",
    "1"
   ],

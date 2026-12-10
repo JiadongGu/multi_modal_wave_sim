@@ -257,8 +257,8 @@ class CorridorTrafficCfg:
     # `mutual_horizon` s (steps of `mutual_dt`) and a boat whose hull comes within `mutual_clear` m of an earlier one's
     # is removed, so no two hulls ever pass through each other (Jiadong, 9 Dec). 0 switches it off.
     mutual_horizon: float = 100.0
-    mutual_dt: float = 0.5
-    mutual_clear: float = 1.0
+    mutual_dt: float = 1.0
+    mutual_clear: float = 2.0                        # [m], covers relative motion between 1 s samples
                                                      # (ferries: half length + half beam, they turn 90 deg)
 
 
@@ -436,29 +436,37 @@ def place_corridor_traffic(cfg: CorridorCfg, tcfg: CorridorTrafficCfg, traffic: 
 
 def _drop_mutual_conflicts(tcfg: CorridorTrafficCfg, traffic: Traffic, w: torch.Tensor, S: int) -> None:
     """Run slots 0..S-1 of worlds w together for tcfg.mutual_horizon s; deactivate every boat whose hull (11 points on
-    its rectangle and axis) comes within tcfg.mutual_clear m of an earlier slot's hull box at any step."""
-    n, dev = w.numel(), traffic.pos.device
-    probe = Traffic(n, max_vessels=S, max_waypoints=traffic.max_waypoints, device=dev, dtype=traffic.pos.dtype)
+    its rectangle and axis) comes within tcfg.mutual_clear m of an earlier slot's hull box at any step.
+    The steps only record poses; the hull-vs-hull distances of every step are one batched call (a distance check per
+    step made a reset ~260 ms slower on the lab GPU, 9 Dec)."""
+    n, dev, dt = w.numel(), traffic.pos.device, traffic.pos.dtype
+    probe = Traffic(n, max_vessels=S, max_waypoints=traffic.max_waypoints, device=dev, dtype=dt)
     for name, v in vars(traffic).items():
         if torch.is_tensor(v) and v.dim() >= 2 and v.shape[0] == traffic.num_worlds and v.shape[1] == traffic.max_vessels:
             setattr(probe, name, v[w][:, :S].clone())
-    u = torch.tensor([[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1], [0, 0], [0.5, 0], [-0.5, 0]],
-                     device=dev, dtype=traffic.pos.dtype)                       # [11, 2] rectangle edge and axis points
-    P = u.shape[0]
-    eye = torch.eye(S, dtype=torch.bool, device=dev)
-    conflict = torch.zeros(n, S, S, dtype=torch.bool, device=dev)
-    for _ in range(int(round(tcfg.mutual_horizon / tcfg.mutual_dt)) + 1):
-        hl = torch.stack([probe.half_length, probe.half_beam], -1)                              # [n, S, 2]
-        c, sn = torch.cos(probe.heading), torch.sin(probe.heading)
-        loc = u[None, None] * hl[:, :, None]                                                    # [n, S, 8, 2]
-        pts = probe.pos[:, :, None] + torch.stack([c[..., None] * loc[..., 0] - sn[..., None] * loc[..., 1],
-                                                   sn[..., None] * loc[..., 0] + c[..., None] * loc[..., 1]], -1)
-        d = probe.objects()._sdf_all(pts.reshape(n, S * P, 2)).reshape(n, S, P, S).amin(2)     # [n, S (pts), S (box)]
-        on = probe.active[:, :, None] & probe.active[:, None, :] & ~eye
-        conflict |= on & (d < tcfg.mutual_clear)
+    T = int(round(tcfg.mutual_horizon / tcfg.mutual_dt)) + 1
+    pos, head, on = [], [], []
+    for _ in range(T):
+        pos.append(probe.pos.clone()), head.append(probe.heading.clone()), on.append(probe.active.clone())
         probe.step(tcfg.mutual_dt)
+    pos, head, on = torch.stack(pos, 1), torch.stack(head, 1), torch.stack(on, 1)            # [n, T, S, ...]
+    u = torch.tensor([[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1], [0, 0], [0.5, 0], [-0.5, 0]],
+                     device=dev, dtype=dt)                                        # [P, 2] rectangle edge and axis points
+    P = u.shape[0]
+    hl = torch.stack([probe.half_length, probe.half_beam], -1)[:, None]                         # [n, 1, S, 2]
+    c, sn = torch.cos(head), torch.sin(head)
+    loc = u[None, None, None] * hl[..., None, :]                                               # [n, 1, S, P, 2]
+    pts = pos[..., None, :] + torch.stack([c[..., None] * loc[..., 0] - sn[..., None] * loc[..., 1],
+                                          sn[..., None] * loc[..., 0] + c[..., None] * loc[..., 1]], -1)   # [n,T,S,P,2]
+    boxes = WorldObjects(n * T, S, device=dev, dtype=dt)
+    boxes.kind[:] = BOX
+    boxes.a, boxes.b = pos.reshape(n * T, S, 2), hl.expand(n, T, S, 2).reshape(n * T, S, 2)
+    boxes.yaw, boxes.active = head.reshape(n * T, S), on.reshape(n * T, S)
+    d = boxes._sdf_all(pts.reshape(n * T, S * P, 2)).reshape(n, T, S, P, S).amin(3)              # [n, T, S, S]
+    eye = torch.eye(S, dtype=torch.bool, device=dev)
+    conflict = ((d < tcfg.mutual_clear) & on[..., :, None] & on[..., None, :] & ~eye).any(1)    # [n, S, S]
     conflict = conflict | conflict.transpose(1, 2)
-    keep = probe.active.clone()
+    keep = traffic.active[w, :S].clone()
     for k in range(1, S):                                     # later slots give way to the boats already kept
         drop = keep[:, k] & (conflict[:, k, :k] & keep[:, :k]).any(-1)
         keep[:, k] &= ~drop
