@@ -150,6 +150,7 @@ class UsvFloatManagerEnvCfg(ManagerBasedRLEnvCfg):
     water_patch_size = 80.0              # [m], centred on the boat
     water_resolution = 96                # vertices per side
     water_gpu = True                     # write the meshes on the GPU (water_kernel.py); False: through the CPU
+    water_stretch = 0.0                  # > 0: graded patch, fine at the boat, coarse to the horizon (water_visual.py)
 
     def __post_init__(self):
         self.sim.default_visualizer_cfg = VisualizerCfg(eye=(-230.0, -230.0, 170.0), lookat=(0.0, 0.0, 0.0))

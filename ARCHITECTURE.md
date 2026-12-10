@@ -369,6 +369,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-09: eval_task.py --wind / --width / --traffic / --tag, mean speed and boats placed in results; graded water patch (water_visual stretch, cfg.water_stretch) and video defaults to the horizon (6 km, 600 x 600, worlds 7 km apart); tools/analysis/sweep_report.py (failure curves, W&B); queue sweep1.
 - 2026-12-09: wind seas: SeaCfg.wind_steepness, sea_state(code, period="wind") (Tp from Hs at ECKV steepness, 48 waves to 5 x omega_p), tests vs the extension's ECKV; tools/analysis/sea_motion.py; profile_sensing.py --wind; video_transit.py --wind; queue part1_waves.
 - 2026-12-09: video_transit.py --period / --band / --waves (sea shape for videos); queue corridor_video_chop.
 - 2026-12-08: video_transit.py --spacing / --water / --busy, prints each world's total turning; corridor_video1 records 12 worlds (normal + busy).

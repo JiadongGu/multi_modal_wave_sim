@@ -33,8 +33,12 @@ ours.add_argument("--out", default=os.path.expanduser("~/videos/transit.mp4"))
 ours.add_argument("--eye", type=float, nargs=3, default=[-30.0, -18.0, 28.0])
 ours.add_argument("--aim", type=float, nargs=3, default=[20.0, 0.0, 0.0])
 ours.add_argument("--speedup", type=int, default=1)
-ours.add_argument("--spacing", type=float, default=0.0, help="world spacing [m] (0: the task's); neighbours out of shot")
-ours.add_argument("--water", type=float, default=0.0, help="drawn water patch [m] (0: the task's)")
+ours.add_argument("--spacing", type=float, default=7000.0, help="world spacing [m] (0: the task's); neighbours out of "
+                  "shot, and more than --water so the patches never overlap")
+ours.add_argument("--water", type=float, default=6000.0, help="drawn water patch [m] (0: the task's); with --stretch it "
+                  "reaches the horizon")
+ours.add_argument("--stretch", type=float, default=5.5, help="graded water grid (water_visual.py): ~0.7 m cells at the "
+                  "boat, ~55 m at a 6 km patch's edge (600 x 600); 0: even cells")
 ours.add_argument("--period", type=float, nargs=2, default=None, help="peak period range [s] (default: the sea state's "
                   "open-ocean table); e.g. 4 6 for a fetch-limited harbour chop")
 ours.add_argument("--wind", action="store_true", help="a wind sea (sea_state(code, period='wind')): ECKV-consistent chop")
@@ -75,7 +79,8 @@ if args.spacing:                                             # visual only: phys
     cfg.scene.env_spacing = args.spacing
 if args.water:
     cfg.water_patch_size = args.water
-    cfg.water_resolution = max(cfg.water_resolution, int(args.water))
+    cfg.water_stretch = args.stretch
+    cfg.water_resolution = 600 if args.stretch > 0 else max(cfg.water_resolution, int(args.water))
 from usv_core import sea_state  # noqa: E402
 cfg.sea = (sea_state(args.sea_state, period="wind") if args.wind else
            sea_state(args.sea_state, period=tuple(args.period)) if args.period else sea_state(args.sea_state))
@@ -86,7 +91,7 @@ if args.waves:
     cfg.sea = dataclasses.replace(cfg.sea, num_waves=args.waves)
 cfg.scene.shot = CameraCfg(
     prim_path="{ENV_REGEX_NS}/Shot", update_period=0.0, width=args.res[0], height=args.res[1], data_types=["rgb"],
-    spawn=sim_utils.PinholeCameraCfg(focal_length=16.0, clipping_range=(0.1, 2000.0)),
+    spawn=sim_utils.PinholeCameraCfg(focal_length=16.0, clipping_range=(0.1, 8000.0)),
     offset=CameraCfg.OffsetCfg(pos=(-30.0, -18.0, 28.0), rot=(0.0, 0.0, 0.0, 1.0), convention="world"),
 )
 EYE = torch.tensor(args.eye)                                 # start-to-goal frame, relative to the boat

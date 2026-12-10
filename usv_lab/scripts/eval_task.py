@@ -41,6 +41,11 @@ ours.add_argument("--sea_state", type=int, default=None)
 ours.add_argument("--num_envs", type=int, default=64)
 ours.add_argument("--seed", type=int, default=11)
 ours.add_argument("--out", default=None, help="folder for the JSON summary (default: <run>/eval)")
+ours.add_argument("--wind", action="store_true", help="with --sea_state: a wind sea (sea_state(code, period='wind'))")
+ours.add_argument("--width", type=float, default=None, help="corridor: channel width [m] (fairway, lanes and keep-outs "
+                  "scale with it; boats and ferry turning room do not)")
+ours.add_argument("--traffic", type=int, default=None, help="corridor: exactly this many traffic boats per world")
+ours.add_argument("--tag", default="", help="added to the result name and line (sweeps)")
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
 add_launcher_args(parser)
@@ -74,7 +79,19 @@ for name in ("done", "left_station"):                      # keep every boat in 
         setattr(cfg.terminations, name, None)
 if args.sea_state is not None:
     from usv_core import sea_state
-    cfg.sea = sea_state(args.sea_state)
+    cfg.sea = sea_state(args.sea_state, period="wind") if args.wind else sea_state(args.sea_state)
+if args.width is not None or args.traffic is not None:
+    import dataclasses
+    c = cfg.corridor
+    if args.width is not None:                             # a narrower channel: everything across it scales
+        f = args.width / c.channel.width
+        c.channel = dataclasses.replace(c.channel, width=args.width, fairway=c.channel.fairway * f,
+                                        lane_offset=c.channel.lane_offset * f, lane_keepout=c.channel.lane_keepout * f)
+    # sweeps: up to 48 draws per boat slot (default 6), and with --traffic 25 m spacing (default 40), so the boats asked
+    # for are actually placed (6 asked: 3.3 placed with the defaults, 5.6 with these; fairness checks unchanged)
+    c.traffic = dataclasses.replace(c.traffic, tries=48)
+    if args.traffic is not None:
+        c.traffic = dataclasses.replace(c.traffic, count=(args.traffic, args.traffic), spacing=25.0)
 
 run = None
 if args.policy == "trained":
@@ -110,6 +127,8 @@ with launch_simulation(cfg, args):
         gen = torch.Generator(device=dev).manual_seed(args.seed)
     refuel = args.task.startswith("Usv-Refuel")
     transit = args.task in ("Usv-Transit-v0", "Usv-Transit-Critic-v0", "Usv-Corridor-v0")
+    if transit and getattr(u, "traffic", None) is not None:
+        u._traffic_at_start = u.traffic.active.sum(-1).float().mean().item()       # boats actually placed per world
     if transit:
         live = torch.ones(n, dtype=torch.bool, device=dev)          # still in its first episode
         outcome = torch.zeros(n, dtype=torch.long, device=dev)      # 0 time out, 1 reached the goal, 2 collision
@@ -207,14 +226,18 @@ with launch_simulation(cfg, args):
         success = reached.float().mean().item() * 100
         eff = (straight / sailed.clamp_min(1e-6))[reached]
         fin = lambda x: x[torch.isfinite(x)]
+        speed = (sailed / t_goal.clamp_min(1e-6))[reached]
         result.update(success_pct=success, collision_pct=crashed.float().mean().item() * 100,
+                      mean_speed_ms=speed.mean().item() if reached.any() else float("nan"),
+                      traffic_placed_mean=float(getattr(u, "_traffic_at_start", float("nan"))),
                       timeout_pct=(outcome == 0).float().mean().item() * 100,
                       min_clearance_m=fin(min_gap).mean().item(), min_traffic_gap_m=fin(min_traffic).mean().item(),
                       path_efficiency=eff.mean().item() if reached.any() else float("nan"),
                       time_to_goal_s=t_goal[reached].mean().item() if reached.any() else float("nan"))
         extra = (f"collisions {result['collision_pct']:.0f} %, timeouts {result['timeout_pct']:.0f} %, smallest clearance "
                  f"{result['min_clearance_m']:.2f} m, closest to traffic {result['min_traffic_gap_m']:.2f} m, path efficiency "
-                 f"{result['path_efficiency']:.2f}, time to goal {result['time_to_goal_s']:.1f} s")
+                 f"{result['path_efficiency']:.2f}, time to goal {result['time_to_goal_s']:.1f} s, mean speed "
+                 f"{result['mean_speed_ms']:.2f} m/s, traffic boats {result['traffic_placed_mean']:.1f}")
     elif refuel:
         ok_boat = (frac >= 0.9) & ~failed
         success = ok_boat.float().mean().item() * 100
@@ -233,11 +256,14 @@ with launch_simulation(cfg, args):
             extra += f", final distance {result['final_distance_m']:.2f} m"
     sea = f" sea state {args.sea_state}" if args.sea_state is not None else ""
     ck = f" {args.checkpoint[:-3]}" if args.checkpoint else ""
+    sea += (" wind" if args.wind else "") + (f" {args.tag}" if args.tag else "")
+    result.update(sea_state=args.sea_state, wind=args.wind, width=args.width, traffic=args.traffic, tag=args.tag,
+                  policy=args.policy, run=run, checkpoint=args.checkpoint)
     print(f"EVAL RESULT {args.task} {args.policy}{ck}{sea}: success {success:.1f} % of {n} boats; {extra}", flush=True)
-    outdir = args.out or (os.path.join(run, "eval") if run else os.path.expanduser(f"~/eval/{args.task}"))
+    outdir = os.path.expanduser(args.out) if args.out else (os.path.join(run, "eval") if run else os.path.expanduser(f"~/eval/{args.task}"))
     os.makedirs(outdir, exist_ok=True)
     name = (f"result_{args.policy}{'_ss' + str(args.sea_state) if args.sea_state is not None else ''}"
-            f"{'_' + args.checkpoint[:-3] if args.checkpoint else ''}.json")
+            f"{'_' + args.checkpoint[:-3] if args.checkpoint else ''}{'_' + args.tag if args.tag else ''}.json")
     with open(os.path.join(outdir, name), "w") as f:
         json.dump(result, f, indent=1)
     env.close()

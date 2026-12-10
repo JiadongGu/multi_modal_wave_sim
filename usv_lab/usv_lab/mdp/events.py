@@ -31,7 +31,7 @@ def create_water(env: "UsvManagerEnv", env_ids=None) -> None:
     n = env.scene.num_envs
     env.water = WaterPatches(list(range(min(env.cfg.draw_water_envs, n))), env.cfg.water_patch_size,
                              env.cfg.water_resolution, env.cfg.recenter_radius, env.scene.env_origins.device,
-                             gpu=env.cfg.water_gpu)
+                             gpu=env.cfg.water_gpu, stretch=getattr(env.cfg, "water_stretch", 0.0))
 
 
 def reset_boats(env: "UsvManagerEnv", env_ids) -> None:

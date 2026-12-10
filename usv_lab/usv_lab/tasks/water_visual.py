@@ -38,6 +38,8 @@ Two ways to write (gpu=True is the default):
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import torch
 import usdrt
@@ -50,14 +52,20 @@ from usv_core import SineWaveField, WaveComponents
 
 class WaterPatches:
     def __init__(self, env_ids: list[int], size: float, resolution: int,
-                 reach: float, device, color=(0.02, 0.12, 0.22), gpu: bool = True):
-        """reach: how far [m] the patch centre can move from the env origin (the treadmill radius)."""
+                 reach: float, device, color=(0.02, 0.12, 0.22), gpu: bool = True, stretch: float = 0.0):
+        """reach: how far [m] the patch centre can move from the env origin (the treadmill radius).
+        stretch > 0: vertices fine at the centre and coarser outwards (x = size/2 sinh(stretch u) / sinh(stretch),
+        u even in [-1, 1]), so one patch reaches the horizon and still shows chop at the boat (5.5 with size 6 km and
+        resolution 400: ~0.7 m cells at the boat, ~80 m at the edge)."""
         self.env_ids = list(env_ids)
         self.device = device
         self.gpu = gpu and torch.device(device).type == "cuda"
         self._flat = None
         n = resolution
         lin = torch.linspace(-size / 2, size / 2, n, device=device)
+        if stretch > 0:
+            u = torch.linspace(-1.0, 1.0, n, device=device)
+            lin = (size / 2) * torch.sinh(stretch * u) / math.sinh(stretch)
         gx, gy = torch.meshgrid(lin, lin, indexing="xy")
         self.grid = torch.stack([gx.reshape(-1), gy.reshape(-1)], -1)          # [M, 2] patch-local xy
 
