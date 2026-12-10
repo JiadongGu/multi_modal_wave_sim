@@ -58,3 +58,22 @@ width, number of traffic boats) to find where each controller starts to fail (`t
 | PPO seed 2 | 69 % | 31 % | 52 s |
 | TransitPilot | 61 % | 34 % | |
 | Do nothing | 0 % | 5 % (95 % time-outs) | |
+
+## Controller sweep on the fixed traffic (sweep2, 10 Dec; 128 boats per point; traffic never overlaps)
+
+Reached the goal (%); one factor changed at a time from the full task (sea state 2 swell, 60 m channel, 2-6 boats).
+
+| Controller | Flat | SS2 chop | SS3 | SS4 | SS5 | 60 m | 48 m | 40 m | 2 boats | 6 asked (~3.6 placed) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| PPO calm, seed 1 | 70 | 46 | 34 | 21 | 10 | 72 | 41 | 16 | 74 | 64 |
+| PPO calm, seed 2 | 77 | 51 | 20 | 6 | 4 | 73 | 45 | 11 | 76 | 66 |
+| SafeSpeedPilot | 91 | 72 | 52 | 41 | 38 | 89 | 79 | 35 | 91 | 92 |
+| TransitPilot | 66 | 61 | 51 | 46 | 45 | 70 | 59 | 27 | 82 | 64 |
+
+- SafeSpeedPilot is best in calm water and indifferent to traffic density (it knows every boat's motion), but waves
+  push it into things: it plans as if the water were still (38 % at SS5).
+- TransitPilot is the slowest (71-76 s to the goal) and the most robust at SS4-5.
+- PPO trained in waves (study A, CORRIDOR_SPEC.md) reached 39 % at SS4 and 24-25 % at SS5 from lidar alone.
+- Breaking points (success < 50 %): sea state 1.7-2.0 calm PPO, 3.1 SafeSpeedPilot, 3.2 TransitPilot, 3.2-3.4
+  wave-trained PPO; channel width 50-51 m calm PPO, 46 m TransitPilot, 43 m SafeSpeedPilot.
+- At 30 m wide only ~1 traffic boat fits, so that point is easier than 40 m; not comparable.
