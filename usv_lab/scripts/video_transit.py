@@ -113,6 +113,13 @@ with launch_simulation(cfg, args):
     u = env.unwrapped
     n, dev = u.num_envs, u.device
     ckpt = os.path.expanduser(args.checkpoint)
+    if ckpt.startswith("latest:"):                           # latest:<experiment>[:k]: the k-th newest run's newest checkpoint
+        import glob as _glob
+        _, exp, *k = ckpt.split(":")
+        runs = sorted(_glob.glob(os.path.expanduser(f"~/IsaacLab/logs/skrl/{exp}/*/")))
+        run_dir = runs[-1 - (int(k[0]) if k else 0)]
+        cks = _glob.glob(os.path.join(run_dir, "checkpoints", "agent_*.pt"))
+        ckpt = max(cks, key=lambda p: int(os.path.basename(p)[6:-3]))
     run = os.path.dirname(os.path.dirname(ckpt))
     wrapped = SkrlVecEnvWrapper(env, ml_framework="torch")
     agent_cfg["trainer"]["close_environment_at_exit"] = False

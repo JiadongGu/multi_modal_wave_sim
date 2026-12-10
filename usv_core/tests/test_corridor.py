@@ -303,3 +303,36 @@ def test_traffic_placement_in_world_batches_keeps_the_rules(monkeypatch):
     assert abs(float(got.double().mean()) - float(whole.double().mean())) < 0.25
     d_ego = (tr.pos - start[:, None]).norm(dim=-1)
     assert bool(((d_ego >= tcfg.start_gap + tcfg.length / 2 - 1e-9) | ~tr.active).all())
+
+
+def test_traffic_hulls_never_pass_through_each_other():
+    """Scripted traffic ignores other boats; placement runs every world's boats together for the episode and drops a
+    boat that would meet an earlier one, so no two traffic hulls overlap within 100 s (40 % of worlds did before)."""
+    import math
+    from usv_core import Traffic, WorldObjects, build_corridor, corridor_slots, footprint_outline
+    from usv_core.corridor import CorridorTrafficCfg, place_corridor_traffic
+    n, S = 96, 6
+    cfg = CorridorCfg(intrusions=(2, 5))
+    tcfg = CorridorTrafficCfg(count=(2, 6), length=12.0, beam=4.0, deck=1.5, p_ferry=0.2, p_jog=0.3)
+    g = torch.Generator().manual_seed(3)
+    psi = (torch.rand(n, generator=g) * 2 - 1) * math.pi
+    origin = -7.5 * torch.stack([torch.cos(psi), torch.sin(psi)], -1)
+    objs = WorldObjects(n, corridor_slots(cfg))
+    build_corridor(cfg, objs, torch.arange(n), origin, psi, g)
+    start, _ = corridor_ends(cfg, origin, psi, inset=7.5)
+    tr = Traffic(n, max_vessels=S, max_waypoints=8)
+    got = place_corridor_traffic(cfg, tcfg, tr, torch.arange(n), origin, psi, start, psi, footprint_outline(6.1, 2.72), g,
+                                 objects=objs)
+    assert float(got.float().mean()) > 1.5
+    u = torch.tensor([[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1], [0, 0]], dtype=tr.pos.dtype)
+    eye = torch.eye(S, dtype=torch.bool)
+    for _ in range(400):                                                    # 100 s at 0.25 s: finer than the check
+        hl = torch.stack([tr.half_length, tr.half_beam], -1)
+        c, s = torch.cos(tr.heading), torch.sin(tr.heading)
+        loc = u[None, None] * hl[:, :, None]
+        pts = tr.pos[:, :, None] + torch.stack([c[..., None] * loc[..., 0] - s[..., None] * loc[..., 1],
+                                                s[..., None] * loc[..., 0] + c[..., None] * loc[..., 1]], -1)
+        d = tr.objects()._sdf_all(pts.reshape(n, S * 9, 2)).reshape(n, S, 9, S).amin(2)
+        on = tr.active[:, :, None] & tr.active[:, None, :] & ~eye
+        assert not bool((on & (d < 0)).any())
+        tr.step(0.25)

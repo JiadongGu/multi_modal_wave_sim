@@ -18,5 +18,5 @@ from .alongside import (alongside_error, base_command, ended_badly, ended_by, re
 from .transit import (goal_distance, goal_error, goal_progress, goal_reached, near_miss, nearest_gap,
                       place_obstacles_on_route, replace_traffic, sample_goal, sea_hs, time_left, time_spent,
                       traffic_level_obs, traffic_levels, traffic_plan)
-from .corridor import (channel_pose, corridor_levels, lidar_stack, nearest_clutter, place_corridor,
+from .corridor import (channel_pose, corridor_levels, corridor_sea_levels, lidar_stack, nearest_clutter, place_corridor,
                        previous_action)

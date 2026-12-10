@@ -137,3 +137,28 @@ class CorridorEnvCfg(UsvFloatManagerEnvCfg):
         super().__post_init__()
         self.scene.top_cam = None
         self.scene.imu = None
+
+
+# ---------------------------------------------------------------- waves (Part 3 / study A, 9 Dec)
+# The corridor in wind seas (ECKV-consistent chop, sea_state(code, period="wind")): a sea-state curriculum 2 -> 5,
+# and fixed sea states 3 and 4. Everything else as Usv-Corridor-v0 (calm: open-ocean sea state 2, ~flat).
+
+@configclass
+class CorridorWavesCurriculumCfg(CurriculumCfg):
+    sea = CurrTerm(func=mdp.corridor_sea_levels, params={"levels": (2, 3, 4, 5)})
+
+
+@configclass
+class CorridorWavesEnvCfg(CorridorEnvCfg):
+    sea = sea_state(2, period="wind")
+    curriculum: CorridorWavesCurriculumCfg = CorridorWavesCurriculumCfg()
+
+
+@configclass
+class CorridorSS3EnvCfg(CorridorEnvCfg):
+    sea = sea_state(3, period="wind")
+
+
+@configclass
+class CorridorSS4EnvCfg(CorridorEnvCfg):
+    sea = sea_state(4, period="wind")

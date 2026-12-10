@@ -42,6 +42,19 @@ MAX_ENVS = int(os.environ.get("USV_MAX_ENVS", "2048"))
 # trainings may share the machine (docs/LAB_PROTOCOL.md).
 MAX_TOTAL_ENVS = int(os.environ.get("USV_MAX_TOTAL_ENVS", "4096"))
 NO_TURBO = Path("/sys/devices/system/cpu/intel_pstate/no_turbo")
+# --slots: another job starts beside running ones only with this much GPU memory free (9 Dec: four evaluations with
+# 48 traffic draws each ran the 24 GB card out of memory at start-up).
+MIN_FREE_GPU_MB = float(os.environ.get("USV_MIN_FREE_GPU_MB", "6000"))
+
+
+def gpu_free_mb() -> float:
+    """Free GPU memory [MB]; inf when nvidia-smi is not there (tests, Mac)."""
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=10).stdout
+        return float(out.split()[0])
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return float("inf")
 
 
 def turbo_off(path: Path = NO_TURBO) -> bool:
@@ -260,13 +273,13 @@ def run_parallel(jobs, runs, cmds, cwd: Path, slots: int, stop: Path, state: dic
                     continue
                 total = sum(w for _, w in running.values()) + n
                 cap = MAX_TOTAL_ENVS if turbo_off() else MAX_ENVS
-                if running and total > cap:
+                if running and (total > cap or gpu_free_mb() < MIN_FREE_GPU_MB):
                     break                                         # wait for room
                 pending.pop(0)
                 t = threading.Thread(target=worker, args=(i,), daemon=True)
                 running[i] = (t, n)
                 t.start()
-                time.sleep(GAP_S)                                 # stagger start-ups (Isaac start is the heavy part)
+                time.sleep(max(GAP_S, 60.0 if running and len(running) > 1 else GAP_S))   # let it allocate before the next
             state["current"] = [runs[i].meta["id"] for i in running]
             save_state()
         time.sleep(2.0)

@@ -88,6 +88,29 @@ def corridor_levels(env: "UsvManagerEnv", env_ids) -> torch.Tensor:
     return env.corridor_level.float().mean()
 
 
+def corridor_sea_levels(env: "UsvManagerEnv", env_ids, levels: tuple[int, ...] = (2, 3, 4, 5)) -> torch.Tensor:
+    """Per-world sea-state curriculum in wind seas (sea_state(code, period="wind"): ECKV-consistent chop), decided as
+    each episode ends, before the next sea is drawn (env.resample_sea reads env.sea_level / env.sea_level_cfgs). A world
+    starts at levels[0]; it goes up one after a clean arrival while its corridor level is the full task (so it learns
+    the channel first, then waves), down one after a collision. The env's sea must be a wind sea too (same number of
+    waves). Returns the mean sea state (a tensor)."""
+    from usv_core import sea_state
+    if getattr(env, "sea_level", None) is None:
+        env.sea_level = torch.full((env.num_envs,), levels[0], dtype=torch.long, device=env.device)
+        env.sea_level_cfgs = {lv: sea_state(lv, period="wind") for lv in levels}
+        return torch.tensor(float(levels[0]), device=env.device)
+    ids = _ids(env, env_ids)
+    tm = env.termination_manager
+    reached = tm.get_term("goal_reached")[ids]
+    hit = tm.get_term("hit_obstacle")[ids] | tm.get_term("hit_traffic")[ids]
+    lv_c = getattr(env, "corridor_level", None)
+    full = (lv_c[ids] == len(env.cfg.corridor.levels) - 1) if lv_c is not None and env.cfg.corridor.levels else \
+        torch.ones_like(reached)
+    lv = env.sea_level[ids] + (reached & ~hit & full).long() - hit.long()
+    env.sea_level[ids] = lv.clamp(levels[0], levels[-1])
+    return env.sea_level.float().mean()
+
+
 # ---------------------------------------------------------------- observations
 
 def lidar_stack(env: "UsvManagerEnv") -> torch.Tensor:

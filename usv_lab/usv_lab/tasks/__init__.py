@@ -89,3 +89,27 @@ gym.register(
     kwargs={"env_cfg_entry_point": f"{__name__}.corridor_cfg:CorridorEnvCfg",
             "skrl_cfg_entry_point": f"{__name__}.agents:skrl_corridor_ppo.yaml"},
 )
+
+gym.register(
+    id="Usv-Corridor-Waves-v0",
+    entry_point=f"{__name__}.usv_manager_env:UsvManagerEnv",
+    disable_env_checker=True,
+    kwargs={"env_cfg_entry_point": f"{__name__}.corridor_cfg:CorridorWavesEnvCfg",
+            "skrl_cfg_entry_point": f"{__name__}.agents:skrl_corridor_waves_ppo.yaml"},
+)
+
+gym.register(
+    id="Usv-Corridor-SS3-v0",
+    entry_point=f"{__name__}.usv_manager_env:UsvManagerEnv",
+    disable_env_checker=True,
+    kwargs={"env_cfg_entry_point": f"{__name__}.corridor_cfg:CorridorSS3EnvCfg",
+            "skrl_cfg_entry_point": f"{__name__}.agents:skrl_corridor_ss3_ppo.yaml"},
+)
+
+gym.register(
+    id="Usv-Corridor-SS4-v0",
+    entry_point=f"{__name__}.usv_manager_env:UsvManagerEnv",
+    disable_env_checker=True,
+    kwargs={"env_cfg_entry_point": f"{__name__}.corridor_cfg:CorridorSS4EnvCfg",
+            "skrl_cfg_entry_point": f"{__name__}.agents:skrl_corridor_ss4_ppo.yaml"},
+)

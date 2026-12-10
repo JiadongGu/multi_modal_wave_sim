@@ -369,6 +369,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-09: wave corridor tasks (Usv-Corridor-Waves-v0: mdp.corridor_sea_levels 2->5 in wind seas; Usv-Corridor-SS3/SS4-v0) + agent yamls; traffic mutual check (CorridorTrafficCfg.mutual_*: no two traffic hulls meet within the episode); PLACE_ROWS; eval metrics (collision type and place, roll/pitch, thrust effort/jerk, lidar on water, Wilson CI), --run_index; video latest:<exp>[:k]; runq free-GPU guard; tools/analysis/reward_check_waves.py; queues waves_train, waves_eval, sweep2, vischeck.
 - 2026-12-09: runq: MAX_ENVS per job (2,048), MAX_TOTAL_ENVS across running jobs (4,096; Jiadong 9 Dec).
 - 2026-12-09: runq --slots N: jobs of a queue side by side (in order; all running jobs' worlds together within MAX_ENVS); queue sweep1b (rest of sweep1, 4 slots).
 - 2026-12-09: eval_task.py --wind / --width / --traffic / --tag, mean speed and boats placed in results; graded water patch (water_visual stretch, cfg.water_stretch) and video defaults to the horizon (6 km, 600 x 600, worlds 7 km apart); tools/analysis/sweep_report.py (failure curves, W&B); queue sweep1.

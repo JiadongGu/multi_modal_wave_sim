@@ -36,6 +36,7 @@ ours = argparse.ArgumentParser(add_help=False)
 ours.add_argument("--task", default="Usv-StationKeep-v0")
 ours.add_argument("--policy", choices=["trained", "zero", "random", "autopilot", "vo"], default="trained")
 ours.add_argument("--run", default=None, help="skrl run folder (default: newest for the task)")
+ours.add_argument("--run_index", type=int, default=0, help="without --run: the k-th newest run folder (0 newest)")
 ours.add_argument("--checkpoint", default=None, help="file in <run>/checkpoints, e.g. agent_7680.pt (default: newest)")
 ours.add_argument("--sea_state", type=int, default=None)
 ours.add_argument("--num_envs", type=int, default=64)
@@ -63,7 +64,9 @@ from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
 EXPERIMENT = {"Usv-HoldCourse-v0": "usv_hold_course", "Usv-StationKeep-v0": "usv_station_keep",
               "Usv-Waypoints-v0": "usv_waypoints", "Usv-PathFollow-v0": "usv_path_follow", "Usv-Refuel-v0": "usv_refuel",
               "Usv-Refuel-Residual-v0": "usv_refuel_residual", "Usv-Transit-v0": "usv_transit",
-              "Usv-Transit-Critic-v0": "usv_transit_critic", "Usv-Corridor-v0": "usv_corridor"}
+              "Usv-Transit-Critic-v0": "usv_transit_critic", "Usv-Corridor-v0": "usv_corridor",
+              "Usv-Corridor-Waves-v0": "usv_corridor_waves", "Usv-Corridor-SS3-v0": "usv_corridor_ss3",
+              "Usv-Corridor-SS4-v0": "usv_corridor_ss4"}
 launcher_argv, sys.argv = sys.argv, sys.argv[:1]
 cfg, agent_cfg = resolve_task_config(args.task, "skrl_cfg_entry_point")
 sys.argv = launcher_argv
@@ -96,7 +99,7 @@ if args.width is not None or args.traffic is not None:
 run = None
 if args.policy == "trained":
     runs = sorted(glob.glob(os.path.expanduser(f"~/IsaacLab/logs/skrl/{EXPERIMENT[args.task]}/*/")))
-    run = (args.run or (runs[-1] if runs else "")).rstrip("/")
+    run = (args.run or (runs[-1 - args.run_index] if len(runs) > args.run_index else "")).rstrip("/")
     if not run:
         sys.exit(f"no trained run for {args.task}")
 
@@ -126,7 +129,7 @@ with launch_simulation(cfg, args):
         env.reset()
         gen = torch.Generator(device=dev).manual_seed(args.seed)
     refuel = args.task.startswith("Usv-Refuel")
-    transit = args.task in ("Usv-Transit-v0", "Usv-Transit-Critic-v0", "Usv-Corridor-v0")
+    transit = args.task in ("Usv-Transit-v0", "Usv-Transit-Critic-v0") or args.task.startswith("Usv-Corridor")
     if transit and getattr(u, "traffic", None) is not None:
         u._traffic_at_start = u.traffic.active.sum(-1).float().mean().item()       # boats actually placed per world
     if transit:
@@ -137,6 +140,14 @@ with launch_simulation(cfg, args):
         sailed = torch.zeros(n, device=dev)
         straight = mdp.goal_distance(u).clone()
         t_goal = torch.full((n,), float("nan"), device=dev)
+        # 9 Dec additions: what was hit, where it failed, how rough the ride was, thruster use, lidar blinded by waves
+        hit_traffic = torch.zeros(n, dtype=torch.bool, device=dev)
+        end_frac = torch.zeros(n, device=dev)                        # share of the start-goal distance covered
+        roll_sq, pitch_sq = torch.zeros(n, device=dev), torch.zeros(n, device=dev)
+        roll_max, pitch_max = torch.zeros(n, device=dev), torch.zeros(n, device=dev)
+        effort, jerk, live_steps = torch.zeros(n, device=dev), torch.zeros(n, device=dev), torch.zeros(n, device=dev)
+        water_hits, rays_seen = torch.zeros(n, device=dev), torch.zeros(n, device=dev)
+        prev_act = None
     if args.policy == "vo":
         if not transit:
             sys.exit("--policy vo is for the transit / corridor tasks")
@@ -144,7 +155,7 @@ with launch_simulation(cfg, args):
         pilot = SafeSpeedPilot(n, u.geo, cfg.damping, cfg.thruster, device=dev)
     elif args.policy == "autopilot" and transit:
         from usv_core import TransitPilot, TransitPilotCfg
-        exact = args.task == "Usv-Corridor-v0"                 # walls and jetties need their real shapes
+        exact = args.task.startswith("Usv-Corridor")            # walls and jetties need their real shapes
         pilot = TransitPilot(n, u.geo, cfg.damping, cfg.thruster, TransitPilotCfg(exact_obstacles=exact), device=dev)
     elif args.policy == "autopilot":
         if args.task != "Usv-Refuel-v0":
@@ -189,6 +200,28 @@ with launch_simulation(cfg, args):
                 ended = live & term.reshape(-1).bool()
                 tm = u.termination_manager
                 hit = tm.get_term("hit_obstacle") | tm.get_term("hit_traffic")
+                hit_traffic |= ended & tm.get_term("hit_traffic") & ~tm.get_term("hit_obstacle")
+                end_frac = torch.where(ended, 1.0 - mdp.goal_distance(u) / straight.clamp_min(1e-6), end_frac)
+                qx, qy, qz, qw = s.quat.unbind(-1)
+                roll = torch.atan2(2 * (qw * qx + qy * qz), 1 - 2 * (qx * qx + qy * qy)).abs()
+                pitch = torch.asin((2 * (qw * qy - qz * qx)).clamp(-1, 1)).abs()
+                lv = live.float()
+                roll_sq += lv * roll ** 2
+                pitch_sq += lv * pitch ** 2
+                roll_max = torch.where(live, torch.maximum(roll_max, roll), roll_max)
+                pitch_max = torch.where(live, torch.maximum(pitch_max, pitch), pitch_max)
+                act = u.action_manager.action.reshape(n, -1).float()
+                effort += lv * act.abs().mean(-1)
+                if prev_act is not None:
+                    jerk += lv * (act - prev_act).abs().mean(-1)
+                prev_act = act.clone()
+                live_steps += lv
+                src = getattr(u, "lidar_source", None)
+                if src is not None:
+                    from usv_core.lidar import NONE, WATER
+                    src = src.reshape(n, -1)
+                    water_hits += lv * (src == WATER).float().sum(-1)
+                    rays_seen += lv * (src != NONE).float().sum(-1) + lv * (src == NONE).float().sum(-1)
                 outcome = torch.where(ended & tm.get_term("goal_reached") & ~hit, torch.ones_like(outcome), outcome)
                 outcome = torch.where(ended & hit, torch.full_like(outcome, 2), outcome)
                 t_goal = torch.where(ended & (outcome == 1), torch.full_like(t_goal, (k + 1) * u.step_dt), t_goal)
@@ -227,6 +260,22 @@ with launch_simulation(cfg, args):
         eff = (straight / sailed.clamp_min(1e-6))[reached]
         fin = lambda x: x[torch.isfinite(x)]
         speed = (sailed / t_goal.clamp_min(1e-6))[reached]
+        steps_ = live_steps.clamp_min(1.0)
+        fails = outcome == 2
+        z, p_ = 1.96, success / 100.0                                 # Wilson 95 % interval for the success rate
+        den = 1 + z * z / n
+        mid, half = (p_ + z * z / (2 * n)) / den, z * math.sqrt(p_ * (1 - p_) / n + z * z / (4 * n * n)) / den
+        result.update(success_ci95=[100 * (mid - half), 100 * (mid + half)],
+                      collision_traffic_pct=(fails & hit_traffic).float().mean().item() * 100,
+                      collision_obstacle_pct=(fails & ~hit_traffic).float().mean().item() * 100,
+                      collision_where_frac_mean=end_frac[fails].mean().item() if fails.any() else float("nan"),
+                      collision_where_hist=torch.histc(end_frac[fails].clamp(0, 1), bins=5, min=0, max=1).tolist()
+                      if fails.any() else [0] * 5,
+                      roll_rms_deg=math.degrees(torch.sqrt(roll_sq / steps_).mean().item()),
+                      pitch_rms_deg=math.degrees(torch.sqrt(pitch_sq / steps_).mean().item()),
+                      roll_max_deg=math.degrees(roll_max.max().item()), pitch_max_deg=math.degrees(pitch_max.max().item()),
+                      thrust_effort_mean=(effort / steps_).mean().item(), thrust_jerk_mean=(jerk / steps_).mean().item(),
+                      lidar_water_pct=(water_hits.sum() / rays_seen.sum().clamp_min(1)).item() * 100)
         result.update(success_pct=success, collision_pct=crashed.float().mean().item() * 100,
                       mean_speed_ms=speed.mean().item() if reached.any() else float("nan"),
                       traffic_placed_mean=float(getattr(u, "_traffic_at_start", float("nan"))),
@@ -237,7 +286,10 @@ with launch_simulation(cfg, args):
         extra = (f"collisions {result['collision_pct']:.0f} %, timeouts {result['timeout_pct']:.0f} %, smallest clearance "
                  f"{result['min_clearance_m']:.2f} m, closest to traffic {result['min_traffic_gap_m']:.2f} m, path efficiency "
                  f"{result['path_efficiency']:.2f}, time to goal {result['time_to_goal_s']:.1f} s, mean speed "
-                 f"{result['mean_speed_ms']:.2f} m/s, traffic boats {result['traffic_placed_mean']:.1f}")
+                 f"{result['mean_speed_ms']:.2f} m/s, traffic boats {result['traffic_placed_mean']:.1f}, "
+                 f"collisions with traffic {result['collision_traffic_pct']:.0f} % / obstacles "
+                 f"{result['collision_obstacle_pct']:.0f} %, roll RMS {result['roll_rms_deg']:.1f} deg, "
+                 f"lidar on water {result['lidar_water_pct']:.1f} %")
     elif refuel:
         ok_boat = (frac >= 0.9) & ~failed
         success = ok_boat.float().mean().item() * 100

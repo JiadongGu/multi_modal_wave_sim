@@ -253,6 +253,12 @@ class CorridorTrafficCfg:
                                                      # (to overtake) and back: traffic crossing the boat's own line
     jog_length: tuple[float, float, float] = (25.0, 30.0, 25.0)   # [m] out, along the axis, back
     path_clear: float = 1.5                          # [m] a boat's path keeps this off every object, beyond half its beam
+    # Traffic is scripted and does not see other boats: after placing a world's boats, all of them are run together for
+    # `mutual_horizon` s (steps of `mutual_dt`) and a boat whose hull comes within `mutual_clear` m of an earlier one's
+    # is removed, so no two hulls ever pass through each other (Jiadong, 9 Dec). 0 switches it off.
+    mutual_horizon: float = 100.0
+    mutual_dt: float = 0.5
+    mutual_clear: float = 1.0
                                                      # (ferries: half length + half beam, they turn 90 deg)
 
 
@@ -318,7 +324,9 @@ def _ferry_paths(cfg: CorridorCfg, tcfg: CorridorTrafficCfg, n, dev, dt, rnd):
     return track, torch.stack([s0, t0], -1), nxt
 
 
-PLACE_CHUNK = 256                                  # worlds per batch in place_corridor_traffic
+PLACE_CHUNK = 256                                  # at most this many worlds per batch in place_corridor_traffic,
+PLACE_ROWS = 256 * 36                              # and at most this many candidate rows (worlds x slots x tries): 48
+                                                   # tries in 4 parallel evaluations ran the GPU out of memory (9 Dec)
 
 
 def place_corridor_traffic(cfg: CorridorCfg, tcfg: CorridorTrafficCfg, traffic: Traffic, world_ids, origin, heading,
@@ -334,13 +342,14 @@ def place_corridor_traffic(cfg: CorridorCfg, tcfg: CorridorTrafficCfg, traffic: 
     A slot whose draws all fail the fairness checks within `tries` stays empty."""
     w = torch.as_tensor(world_ids, dtype=torch.long, device=traffic.pos.device)
     n = w.numel()
-    if n > PLACE_CHUNK:      # bounded memory: the candidate checks are n x slots x tries rows (all 2,048 worlds: 15 GB)
+    chunk = max(1, min(PLACE_CHUNK, PLACE_ROWS // max(1, min(tcfg.count[1], traffic.max_vessels) * max(1, tcfg.tries))))
+    if n > chunk:            # bounded memory: the candidate checks are n x slots x tries rows (all 2,048 worlds: 15 GB)
         cut = lambda t, a, b: t[a:b] if torch.is_tensor(t) and t.dim() > 0 else t        # per-world [n] values only
         return torch.cat([place_corridor_traffic(
-            cfg, tcfg, traffic, w[a:a + PLACE_CHUNK], origin[a:a + PLACE_CHUNK], heading[a:a + PLACE_CHUNK],
-            ego_pos[a:a + PLACE_CHUNK], ego_heading[a:a + PLACE_CHUNK], ego_outline, generator,
-            cut(count, a, a + PLACE_CHUNK), objects, cut(p_ferry, a, a + PLACE_CHUNK), cut(p_jog, a, a + PLACE_CHUNK))
-            for a in range(0, n, PLACE_CHUNK)])
+            cfg, tcfg, traffic, w[a:a + chunk], origin[a:a + chunk], heading[a:a + chunk],
+            ego_pos[a:a + chunk], ego_heading[a:a + chunk], ego_outline, generator,
+            cut(count, a, a + chunk), objects, cut(p_ferry, a, a + chunk), cut(p_jog, a, a + chunk))
+            for a in range(0, n, chunk)])
     dev, dt = traffic.pos.device, traffic.pos.dtype
     if n == 0:
         return torch.zeros(0, dtype=torch.long, device=dev)
@@ -420,4 +429,37 @@ def place_corridor_traffic(cfg: CorridorCfg, tcfg: CorridorTrafficCfg, traffic: 
                                        next_wp=nxt[cs], turn_rate=turn_rate[cs], arrive_radius=3.0,
                                        length=tcfg.length, beam=tcfg.beam, deck=tcfg.deck)
         taken.append((start[rows, k, t_pick], take))
+    if tcfg.mutual_horizon > 0 and S > 1:
+        _drop_mutual_conflicts(tcfg, traffic, w, S)
     return traffic.active[w, :slots].sum(-1)
+
+
+def _drop_mutual_conflicts(tcfg: CorridorTrafficCfg, traffic: Traffic, w: torch.Tensor, S: int) -> None:
+    """Run slots 0..S-1 of worlds w together for tcfg.mutual_horizon s; deactivate every boat whose hull (11 points on
+    its rectangle and axis) comes within tcfg.mutual_clear m of an earlier slot's hull box at any step."""
+    n, dev = w.numel(), traffic.pos.device
+    probe = Traffic(n, max_vessels=S, max_waypoints=traffic.max_waypoints, device=dev, dtype=traffic.pos.dtype)
+    for name, v in vars(traffic).items():
+        if torch.is_tensor(v) and v.dim() >= 2 and v.shape[0] == traffic.num_worlds and v.shape[1] == traffic.max_vessels:
+            setattr(probe, name, v[w][:, :S].clone())
+    u = torch.tensor([[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1], [0, 0], [0.5, 0], [-0.5, 0]],
+                     device=dev, dtype=traffic.pos.dtype)                       # [11, 2] rectangle edge and axis points
+    P = u.shape[0]
+    eye = torch.eye(S, dtype=torch.bool, device=dev)
+    conflict = torch.zeros(n, S, S, dtype=torch.bool, device=dev)
+    for _ in range(int(round(tcfg.mutual_horizon / tcfg.mutual_dt)) + 1):
+        hl = torch.stack([probe.half_length, probe.half_beam], -1)                              # [n, S, 2]
+        c, sn = torch.cos(probe.heading), torch.sin(probe.heading)
+        loc = u[None, None] * hl[:, :, None]                                                    # [n, S, 8, 2]
+        pts = probe.pos[:, :, None] + torch.stack([c[..., None] * loc[..., 0] - sn[..., None] * loc[..., 1],
+                                                   sn[..., None] * loc[..., 0] + c[..., None] * loc[..., 1]], -1)
+        d = probe.objects()._sdf_all(pts.reshape(n, S * P, 2)).reshape(n, S, P, S).amin(2)     # [n, S (pts), S (box)]
+        on = probe.active[:, :, None] & probe.active[:, None, :] & ~eye
+        conflict |= on & (d < tcfg.mutual_clear)
+        probe.step(tcfg.mutual_dt)
+    conflict = conflict | conflict.transpose(1, 2)
+    keep = probe.active.clone()
+    for k in range(1, S):                                     # later slots give way to the boats already kept
+        drop = keep[:, k] & (conflict[:, k, :k] & keep[:, :k]).any(-1)
+        keep[:, k] &= ~drop
+    traffic.active[w, :S] = keep
