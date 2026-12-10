@@ -265,6 +265,11 @@ with launch_simulation(cfg, args):
         z, p_ = 1.96, success / 100.0                                 # Wilson 95 % interval for the success rate
         den = 1 + z * z / n
         mid, half = (p_ + z * z / (2 * n)) / den, z * math.sqrt(p_ * (1 - p_) / n + z * z / (4 * n * n)) / den
+        t_ref = 45.0                                                  # [s] 185 m at ~4.1 m/s: the fastest average on flat water
+        swt = torch.where(reached, (t_ref / t_goal.clamp_min(1e-6)).clamp(max=1.0), torch.zeros_like(t_goal))
+        result.update(speed_weighted_success_pct=swt.mean().item() * 100, t_ref_s=t_ref,
+                      per_boat_outcome=outcome.tolist(), per_boat_time_s=[None if math.isnan(x) else round(x, 2)
+                                                                          for x in t_goal.tolist()])
         result.update(success_ci95=[100 * (mid - half), 100 * (mid + half)],
                       collision_traffic_pct=(fails & hit_traffic).float().mean().item() * 100,
                       collision_obstacle_pct=(fails & ~hit_traffic).float().mean().item() * 100,
