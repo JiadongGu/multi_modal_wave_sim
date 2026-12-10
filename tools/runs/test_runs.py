@@ -312,3 +312,13 @@ def test_slots_run_jobs_side_by_side_within_the_world_cap(tmp_path):
     runs = {r.meta["name"]: r.meta for r in runfmt.list_runs(tmp_path / "r2")}
     assert runs["y"]["started"] >= runs["x"]["ended"]                        # 200 worlds would exceed the cap
     assert {m["status"] for m in runs.values()} == {"timeout"}                # each within the per-job cap (2,048)
+
+
+def test_turbo_switch_reading(tmp_path):
+    import runq
+    f = tmp_path / "no_turbo"
+    f.write_text("1\n")
+    assert runq.turbo_off(f)
+    f.write_text("0\n")
+    assert not runq.turbo_off(f)
+    assert runq.turbo_off(tmp_path / "missing")

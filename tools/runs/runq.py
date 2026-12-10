@@ -41,6 +41,16 @@ MAX_ENVS = int(os.environ.get("USV_MAX_ENVS", "2048"))
 # All jobs running at once (--slots): Jiadong, 9 Dec 2026, after 27 h stable with turbo off: two 2,048-world
 # trainings may share the machine (docs/LAB_PROTOCOL.md).
 MAX_TOTAL_ENVS = int(os.environ.get("USV_MAX_TOTAL_ENVS", "4096"))
+NO_TURBO = Path("/sys/devices/system/cpu/intel_pstate/no_turbo")
+
+
+def turbo_off(path: Path = NO_TURBO) -> bool:
+    """True when CPU boost is off (or the switch does not exist: not this lab machine). Above MAX_ENVS together the
+    jobs only share the machine with boost off: it does not survive a reboot yet (docs/LAB_PROTOCOL.md)."""
+    try:
+        return path.read_text().strip() == "1"
+    except OSError:
+        return True
 HOT_C, COOL_C = 83.0, 75.0
 # CPUs to keep our jobs off (the lab machine's failing core 5 = CPUs 10 and 11, docs/LAB_PROTOCOL.md section F)
 AVOID_CPUS = os.environ.get("USV_AVOID_CPUS", "")
@@ -248,7 +258,9 @@ def run_parallel(jobs, runs, cmds, cwd: Path, slots: int, stop: Path, state: dic
                     runs[i].set_status("cancelled")
                     print(f"{runfmt.now()} skipped  {runs[i].meta['id']} ({n} worlds > cap {MAX_ENVS})", flush=True)
                     continue
-                if running and sum(w for _, w in running.values()) + n > MAX_TOTAL_ENVS:
+                total = sum(w for _, w in running.values()) + n
+                cap = MAX_TOTAL_ENVS if turbo_off() else MAX_ENVS
+                if running and total > cap:
                     break                                         # wait for room
                 pending.pop(0)
                 t = threading.Thread(target=worker, args=(i,), daemon=True)
