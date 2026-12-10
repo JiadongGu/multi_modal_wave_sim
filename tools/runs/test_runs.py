@@ -285,3 +285,29 @@ def test_a_timeout_stops_the_whole_job_not_just_its_launcher(tmp_path):
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
     assert [r.meta["status"] for r in runfmt.list_runs(tmp_path / "runs")] == ["timeout"]
+
+
+def test_slots_run_jobs_side_by_side_within_the_world_cap(tmp_path):
+    """--slots 3: three small jobs overlap; with USV_MAX_ENVS 150 two 100-world jobs may not overlap."""
+    repo, lab = fake_lab(tmp_path)
+    job = lambda name, n: {"name": name, "kind": "check", "script": "usv_lab/scripts/fake.py",
+                           "args": ["--sleep", "--num_envs", str(n)], "timeout_s": 3}
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", USV_QUEUE_GAP="0", USV_ALLOW_NO_HEALTH="1", USV_KILL_GRACE="1")
+    base = [sys.executable, str(HERE / "runq.py"), "run"]
+    small = tmp_path / "small.json"
+    small.write_text(json.dumps([job("a", 10), job("b", 10), job("c", 10)]))
+    t0 = time.time()
+    out = subprocess.run(base + [str(small), "--slots", "3", "--repo", str(repo), "--isaaclab", str(lab), "--root",
+                                 str(tmp_path / "r1")], env=env, capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr
+    assert time.time() - t0 < 8                                              # ~3 s together, not ~9 s one by one
+    meta = [r.meta for r in runfmt.list_runs(tmp_path / "r1")]
+    assert {m["status"] for m in meta} == {"timeout"} and len(meta) == 3
+    big = tmp_path / "big.json"
+    big.write_text(json.dumps([job("x", 100), job("y", 100)]))
+    out = subprocess.run(base + [str(big), "--slots", "2", "--repo", str(repo), "--isaaclab", str(lab), "--root",
+                                 str(tmp_path / "r2")], env=dict(env, USV_MAX_ENVS="150"), capture_output=True,
+                         text=True, timeout=120)
+    assert out.returncode == 0, out.stderr
+    runs = {r.meta["name"]: r.meta for r in runfmt.list_runs(tmp_path / "r2")}
+    assert runs["y"]["started"] >= runs["x"]["ended"]                        # 200 worlds would exceed the cap

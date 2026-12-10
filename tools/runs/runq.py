@@ -202,6 +202,60 @@ def run_job(job: dict, run: runfmt.Run, cmd: list[str], cwd: Path) -> str:
     return run.finish(rc, timed_out=timed_out.is_set())
 
 
+def run_one(job: dict, run: runfmt.Run, cmd: list[str], cwd: Path) -> str:
+    """run_job plus the one retry after a start-up crash."""
+    status = run_job(job, run, cmd, cwd)
+    if status == "crashed" and startup_crash(run):
+        print(f"{runfmt.now()} retry    {run.meta['id']} (crashed while starting)", flush=True)
+        time.sleep(GAP_S)
+        run.meta["note"] = "crashed while starting; retried once"
+        run.meta["summary"] = {"checks_passed": 0, "checks_total": 0, "headline": None}
+        (run.path / "checks.jsonl").write_text("")
+        run.log("===== retry after a start-up crash =====")
+        status = run_job(job, run, cmd, cwd)
+    return status
+
+
+def run_parallel(jobs, runs, cmds, cwd: Path, slots: int, stop: Path, state: dict, save_state) -> None:
+    """Up to `slots` jobs at once, in queue order. A job starts only when the worlds of every running job plus its own
+    stay within MAX_ENVS (a job without --num_envs counts as 0: plain scripts). STOP cancels what has not started."""
+    lock = threading.Lock()
+    running: dict[int, tuple[threading.Thread, int]] = {}
+    pending = list(range(len(jobs)))
+
+    def worker(i: int) -> None:
+        status = run_one(jobs[i], runs[i], cmds[i], cwd)
+        print(f"{runfmt.now()} {status:8s} {runs[i].meta['id']}", flush=True)
+
+    while pending or running:
+        with lock:
+            for i in [i for i, (t, _) in running.items() if not t.is_alive()]:
+                running.pop(i)
+            if stop.exists():
+                for i in pending:
+                    runs[i].set_status("cancelled")
+                pending = []
+            while pending and len(running) < slots:
+                i = pending[0]
+                n = num_envs_of(jobs[i].get("args", [])) or 0
+                if n > MAX_ENVS:
+                    pending.pop(0)
+                    runs[i].meta["note"] = f"skipped: {n} worlds is above the protocol cap of {MAX_ENVS}"
+                    runs[i].set_status("cancelled")
+                    print(f"{runfmt.now()} skipped  {runs[i].meta['id']} ({n} worlds > cap {MAX_ENVS})", flush=True)
+                    continue
+                if running and sum(w for _, w in running.values()) + n > MAX_ENVS:
+                    break                                         # wait for room
+                pending.pop(0)
+                t = threading.Thread(target=worker, args=(i,), daemon=True)
+                running[i] = (t, n)
+                t.start()
+                time.sleep(GAP_S)                                 # stagger start-ups (Isaac start is the heavy part)
+            state["current"] = [runs[i].meta["id"] for i in running]
+            save_state()
+        time.sleep(2.0)
+
+
 def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument("action", choices=["run", "check"])
@@ -209,6 +263,9 @@ def main() -> int:
     p.add_argument("--repo", default=str(Path(__file__).resolve().parents[2]))
     p.add_argument("--isaaclab", default="~/IsaacLab")
     p.add_argument("--root", default=str(runfmt.ROOT))
+    p.add_argument("--slots", type=int, default=1,
+                   help="run up to this many jobs of the queue at once (evaluations are CPU-bound: ~1 core and ~20 %% "
+                        "GPU each); the worlds of all running jobs together stay within the cap")
     p.add_argument("--wait", action="store_true",
                    help="if another queue is running, wait for it to finish, then run (the way to chain queues)")
     args = p.parse_args()
@@ -253,6 +310,9 @@ def main() -> int:
         state["current"], state["finished"] = None, runfmt.now()
         save_state()
         return 1
+    if args.slots > 1:
+        run_parallel(jobs, runs, cmds, isaaclab, args.slots, stop, state, save_state)
+        jobs = []                                                 # the sequential loop below has nothing left
     for i, (job, run, cmd) in enumerate(zip(jobs, runs, cmds)):
         if stop.exists():
             for r in runs[i:]:
