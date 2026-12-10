@@ -288,7 +288,7 @@ def test_a_timeout_stops_the_whole_job_not_just_its_launcher(tmp_path):
 
 
 def test_slots_run_jobs_side_by_side_within_the_world_cap(tmp_path):
-    """--slots 3: three small jobs overlap; with USV_MAX_ENVS 150 two 100-world jobs may not overlap."""
+    """--slots 3: three small jobs overlap; with USV_MAX_TOTAL_ENVS 150 two 100-world jobs may not overlap."""
     repo, lab = fake_lab(tmp_path)
     job = lambda name, n: {"name": name, "kind": "check", "script": "usv_lab/scripts/fake.py",
                            "args": ["--sleep", "--num_envs", str(n)], "timeout_s": 3}
@@ -306,8 +306,9 @@ def test_slots_run_jobs_side_by_side_within_the_world_cap(tmp_path):
     big = tmp_path / "big.json"
     big.write_text(json.dumps([job("x", 100), job("y", 100)]))
     out = subprocess.run(base + [str(big), "--slots", "2", "--repo", str(repo), "--isaaclab", str(lab), "--root",
-                                 str(tmp_path / "r2")], env=dict(env, USV_MAX_ENVS="150"), capture_output=True,
+                                 str(tmp_path / "r2")], env=dict(env, USV_MAX_TOTAL_ENVS="150"), capture_output=True,
                          text=True, timeout=120)
     assert out.returncode == 0, out.stderr
     runs = {r.meta["name"]: r.meta for r in runfmt.list_runs(tmp_path / "r2")}
     assert runs["y"]["started"] >= runs["x"]["ended"]                        # 200 worlds would exceed the cap
+    assert {m["status"] for m in runs.values()} == {"timeout"}                # each within the per-job cap (2,048)

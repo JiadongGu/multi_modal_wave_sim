@@ -38,6 +38,9 @@ GAP_S = float(os.environ.get("USV_QUEUE_GAP", "12"))   # Isaac sometimes segfaul
 # Lab protocol (docs/LAB_PROTOCOL.md): every run must leave evidence, the GPU gets to cool, and until the 30 Nov hang is
 # explained no job runs more worlds than this (the hang came during a 4,096-world benchmark).
 MAX_ENVS = int(os.environ.get("USV_MAX_ENVS", "2048"))
+# All jobs running at once (--slots): Jiadong, 9 Dec 2026, after 27 h stable with turbo off: two 2,048-world
+# trainings may share the machine (docs/LAB_PROTOCOL.md).
+MAX_TOTAL_ENVS = int(os.environ.get("USV_MAX_TOTAL_ENVS", "4096"))
 HOT_C, COOL_C = 83.0, 75.0
 # CPUs to keep our jobs off (the lab machine's failing core 5 = CPUs 10 and 11, docs/LAB_PROTOCOL.md section F)
 AVOID_CPUS = os.environ.get("USV_AVOID_CPUS", "")
@@ -217,8 +220,9 @@ def run_one(job: dict, run: runfmt.Run, cmd: list[str], cwd: Path) -> str:
 
 
 def run_parallel(jobs, runs, cmds, cwd: Path, slots: int, stop: Path, state: dict, save_state) -> None:
-    """Up to `slots` jobs at once, in queue order. A job starts only when the worlds of every running job plus its own
-    stay within MAX_ENVS (a job without --num_envs counts as 0: plain scripts). STOP cancels what has not started."""
+    """Up to `slots` jobs at once, in queue order. Each job within MAX_ENVS; a job starts only when the worlds of every
+    running job plus its own stay within MAX_TOTAL_ENVS (a job without --num_envs counts as 0: plain scripts). STOP
+    cancels what has not started."""
     lock = threading.Lock()
     running: dict[int, tuple[threading.Thread, int]] = {}
     pending = list(range(len(jobs)))
@@ -244,7 +248,7 @@ def run_parallel(jobs, runs, cmds, cwd: Path, slots: int, stop: Path, state: dic
                     runs[i].set_status("cancelled")
                     print(f"{runfmt.now()} skipped  {runs[i].meta['id']} ({n} worlds > cap {MAX_ENVS})", flush=True)
                     continue
-                if running and sum(w for _, w in running.values()) + n > MAX_ENVS:
+                if running and sum(w for _, w in running.values()) + n > MAX_TOTAL_ENVS:
                     break                                         # wait for room
                 pending.pop(0)
                 t = threading.Thread(target=worker, args=(i,), daemon=True)
@@ -265,7 +269,7 @@ def main() -> int:
     p.add_argument("--root", default=str(runfmt.ROOT))
     p.add_argument("--slots", type=int, default=1,
                    help="run up to this many jobs of the queue at once (evaluations are CPU-bound: ~1 core and ~20 %% "
-                        "GPU each); the worlds of all running jobs together stay within the cap")
+                        "GPU each); the worlds of all running jobs together stay within USV_MAX_TOTAL_ENVS (4,096)")
     p.add_argument("--wait", action="store_true",
                    help="if another queue is running, wait for it to finish, then run (the way to chain queues)")
     args = p.parse_args()

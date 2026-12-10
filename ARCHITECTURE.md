@@ -369,6 +369,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-09: runq: MAX_ENVS per job (2,048), MAX_TOTAL_ENVS across running jobs (4,096; Jiadong 9 Dec).
 - 2026-12-09: runq --slots N: jobs of a queue side by side (in order; all running jobs' worlds together within MAX_ENVS); queue sweep1b (rest of sweep1, 4 slots).
 - 2026-12-09: eval_task.py --wind / --width / --traffic / --tag, mean speed and boats placed in results; graded water patch (water_visual stretch, cfg.water_stretch) and video defaults to the horizon (6 km, 600 x 600, worlds 7 km apart); tools/analysis/sweep_report.py (failure curves, W&B); queue sweep1.
 - 2026-12-09: wind seas: SeaCfg.wind_steepness, sea_state(code, period="wind") (Tp from Hs at ECKV steepness, 48 waves to 5 x omega_p), tests vs the extension's ECKV; tools/analysis/sea_motion.py; profile_sensing.py --wind; video_transit.py --wind; queue part1_waves.

@@ -76,6 +76,11 @@ system half-broken and it is what preceded trouble on 11 Nov.
    itself at 12:01 during it, the second full crash during a 4,096-world run (30 Nov, 2 Dec) with the failing
    core already off. Keep the cap until that is explained. 5 Dec 21:26: a third silent reset, at 2,048 worlds and
    moderate load (GPU 39 C, ~70 W): the cap does not prevent it. Cause still unknown (`sudo ls /sys/fs/pstore`).
+   **9 Dec (Jiadong): 2,048 per job, 4,096 across jobs running at once** (`runq --slots N`;
+   `USV_MAX_TOTAL_ENVS`, default 4,096). Basis: three resets on 8 Dec within 45 min with turbo on, none in the
+   27 h since `intel_pstate/no_turbo=1` (19:05 on 8 Dec), which points at the degraded i9-14900KF. The earlier
+   4,096-world crashes (30 Nov, 2 Dec) were with turbo on. Turbo-off does not survive a reboot yet: after any
+   reboot, check `cat /sys/devices/system/cpu/intel_pstate/no_turbo` is 1 before starting paired trainings.
 4. **A gap between Isaac runs** (12 s): Isaac sometimes segfaults when started right after another one.
 4a. **One queue at a time** (8 Dec): runq holds `~/runs/runq.lock`; a second queue is refused. Chain with
    `runq.py run next.json --wait`, never with a tmux loop (on 7 Dec a waiter loop ran a queue twice).
