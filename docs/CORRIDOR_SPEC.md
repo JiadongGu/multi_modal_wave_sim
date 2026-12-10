@@ -268,7 +268,13 @@ Status in brackets.
    6.1 / 7.6 m. Beats TransitPilot exact (61 %), below SafeSpeedPilot (80 %). Needed on the way: non-finite
    guard (+ |x| > 1e6), learning-rate cap 1e-3, batched traffic placement. Sea state 2 is visually and
    physically near flat (surface std 4-11 cm); seed 1 at sea state 4 untrained: 3/12 in a video sample.
-   Next: sea-state curriculum (2 -> 4); PPO with safe speeds as input + reward]
+   Waves (9-10 Dec): sea_state(code, period="wind") (ECKV-consistent chop; the open-ocean table gave swell);
+   traffic never passes through itself (placement runs all boats for the episode). Study A, sea-state transfer,
+   512 boats, flat / SS2-5 wind, goal reached %: calm 74/53/28/15/8; fixed SS3 76/69/59/34/13; fixed SS4
+   61/57/54/39/25; curriculum 2->5 65/62/52/39/24 (wave policies 1800 it; SS3, SS4 one seed). Training in
+   waves doubles-to-triples success at SS3-5; SS3 costs nothing in calm water; SS4 / curriculum lose ~10 points
+   there. Lidar returns on water: 9.5 % at SS4, 22 % at SS5. Report: claude.ai artifact "Corridor in Waves".
+   Next: second seeds SS3/SS4; study B (obstacle transfer); study C (safe speeds as reward / input / both)]
 5. Stage 1 and the shortcut in the corridor on the lab (2,048 worlds).
 6. VOP-Net (stage 2), then stage 3. Compare against the acceptance test.
 
