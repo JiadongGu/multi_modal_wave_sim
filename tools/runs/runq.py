@@ -45,6 +45,7 @@ NO_TURBO = Path("/sys/devices/system/cpu/intel_pstate/no_turbo")
 # --slots: another job starts beside running ones only with this much GPU memory free (9 Dec: four evaluations with
 # 48 traffic draws each ran the 24 GB card out of memory at start-up).
 MIN_FREE_GPU_MB = float(os.environ.get("USV_MIN_FREE_GPU_MB", "6000"))
+SLOT_STAGGER_S = float(os.environ.get("USV_SLOT_STAGGER", "60"))   # between starts beside running jobs
 
 
 def gpu_free_mb() -> float:
@@ -279,7 +280,7 @@ def run_parallel(jobs, runs, cmds, cwd: Path, slots: int, stop: Path, state: dic
                 t = threading.Thread(target=worker, args=(i,), daemon=True)
                 running[i] = (t, n)
                 t.start()
-                time.sleep(max(GAP_S, 60.0 if running and len(running) > 1 else GAP_S))   # let it allocate before the next
+                time.sleep(max(GAP_S, SLOT_STAGGER_S if len(running) > 1 else 0.0))   # let it allocate before the next
             state["current"] = [runs[i].meta["id"] for i in running]
             save_state()
         time.sleep(2.0)
