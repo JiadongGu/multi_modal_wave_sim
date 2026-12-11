@@ -36,6 +36,10 @@ def episode(behaviour, sea, n, seed, seconds=100.0, vop_weight=0.0, wave_k=0.0):
         pilot = TransitPilot(n, boats.geo, DampingCfg(), THRUST,
                              TransitPilotCfg(exact_obstacles=True, speed=speed, slow_speed=min(1.2, speed)), **KW)
         ctrl = lambda s: pilot(s, goal, objs, tr, DT * DECIM)
+    elif behaviour == "drive_vo":                              # follows the safe-speed map (SafeSpeedPilot)
+        from usv_core import SafeSpeedPilot
+        vpilot = SafeSpeedPilot(n, boats.geo, DampingCfg(), THRUST, **KW)
+        ctrl = lambda s: vpilot(s, goal, objs, tr, DT * DECIM)
     elif behaviour == "crash":
         ap = Autopilot(n, AutopilotCfg(speed_gain=0.5, speed_integral=0.05, heading_gain=3.0, yaw_rate_gain=1.0), **KW)
         ap.speed, ap.heading = torch.full((n,), 3.0, **KW), psi0.clone()
@@ -91,7 +95,8 @@ def main():
     ap.add_argument("--wave_k", type=float, default=0.0, help="wave-aware map margin k sqrt(Hs)")
     a = ap.parse_args()
     res = {}
-    for b in ("drive", "dawdle", "wait", "wait_alone", "crash"):
+    for b in (("drive", "drive_vo", "dawdle", "wait", "wait_alone", "crash") if a.vop else
+              ("drive", "dawdle", "wait", "wait_alone", "crash")):
         tot, out = episode(b, a.sea, a.n, a.seed, vop_weight=a.vop, wave_k=a.wave_k)
         res[b] = tot.mean().item()
         print(f"sea {a.sea} wind vop {a.vop} k {a.wave_k}  {b:10s} reward {tot.mean():8.1f}  (min {tot.min():7.1f})  arrived "
