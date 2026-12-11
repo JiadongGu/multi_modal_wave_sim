@@ -53,7 +53,7 @@ from usv_core import SineWaveField, WaveComponents
 class WaterPatches:
     def __init__(self, env_ids: list[int], size: float, resolution: int,
                  reach: float, device, color=(0.02, 0.12, 0.22), gpu: bool = True, stretch: float = 0.0,
-                 roughness: float | None = None, foam: bool = False, deep=(0.0, 0.05, 0.12)):
+                 roughness: float | None = None, foam=False, deep=(0.0, 0.05, 0.12)):
         """reach: how far [m] the patch centre can move from the env origin (the treadmill radius).
         stretch > 0: vertices fine at the centre and coarser outwards (x = size/2 sinh(stretch u) / sinh(stretch),
         u even in [-1, 1]), so one patch reaches the horizon and still shows chop at the boat (5.5 with size 6 km and
@@ -61,8 +61,10 @@ class WaterPatches:
         roughness: bind a water material (sky.water_material: ior 1.33, diffuse from displayColor); None: the
         renderer's default, as before. foam: per-vertex displayColor, white where waves break (water_kernel,
         GPU path only). Both render-only."""
-        self.foam_on = foam and roughness is not None
-        self.deep = tuple(deep)
+        # foam: False, True (white by 0.45 g, opaque), or a dict(accel=, span=, alpha=) (alpha < 1: translucent)
+        self.foam_on = bool(foam)
+        self.foam_args = dict(foam) if isinstance(foam, dict) else {}
+        self.deep = tuple(deep) if roughness is not None else tuple(color)
         self._foam = None
         self._last_t = None
         self.env_ids = list(env_ids)
@@ -92,7 +94,7 @@ class WaterPatches:
         up_normals = Vt.Vec3fArray.FromNumpy(up)
         colour = Vt.Vec3fArray([Gf.Vec3f(*(deep if roughness is not None else color))])
         if self.foam_on:                                   # one colour per vertex, rewritten every frame
-            colour = Vt.Vec3fArray([Gf.Vec3f(*deep)] * (n * n))
+            colour = Vt.Vec3fArray([Gf.Vec3f(*self.deep)] * (n * n))
         material = None
         if roughness is not None:
             from .sky import water_material
@@ -222,4 +224,4 @@ class WaterPatches:
         dt = 0.0 if self._last_t is None else max(t - self._last_t, 0.0)
         self._last_t = t
         write_water_foam(points, normals, colors, env_of, self._foam, self.grid.shape[0], self.grid, sea.waves,
-                         plot_xy, sea_offset[:, :2], t, dt, deep=self.deep, fine=self._fine)
+                         plot_xy, sea_offset[:, :2], t, dt, deep=self.deep, fine=self._fine, **self.foam_args)

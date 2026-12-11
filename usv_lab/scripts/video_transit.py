@@ -37,7 +37,9 @@ ours.add_argument("--spacing", type=float, default=7000.0, help="world spacing [
                   "shot, and more than --water so the patches never overlap")
 ours.add_argument("--water", type=float, default=6000.0, help="drawn water patch [m] (0: the task's); with --stretch it "
                   "reaches the horizon")
-ours.add_argument("--plain", action="store_true", help="the old look: no sky picture, water material or foam")
+ours.add_argument("--plain", action="store_true", help="the old look (same as --look plain)")
+ours.add_argument("--look", default="sky_foam", choices=["plain", "sky", "sky_mat", "sky_foam", "full"],
+                  help="render-only look: sky picture, water material, foam (see LOOKS)")
 ours.add_argument("--stretch", type=float, default=5.5, help="graded water grid (water_visual.py): ~0.7 m cells at the "
                   "boat, ~55 m at a 6 km patch's edge (600 x 600); 0: even cells")
 ours.add_argument("--period", type=float, nargs=2, default=None, help="peak period range [s] (default: the sea state's "
@@ -73,9 +75,18 @@ cfg.draw_water_envs = args.worlds
 cfg.seed = cfg.sea_seed = args.seed
 cfg.random_episode_start = False
 cfg.curriculum = None                                        # the full task, as the evaluation
-if not args.plain:                                           # render-only looks (sky.py, water_visual.py)
+LOOKS = {   # render-only looks to compare (10 Dec): sky picture, water material, foam
+    "plain": dict(sky=False, mat=None, foam=False),
+    "sky": dict(sky=True, mat=None, foam=False),
+    "sky_mat": dict(sky=True, mat=0.06, foam=False),
+    "sky_foam": dict(sky=True, mat=None, foam=dict(accel=0.45, span=0.2, alpha=0.55)),
+    "full": dict(sky=True, mat=0.06, foam=True),
+}
+look = LOOKS["plain" if args.plain else args.look]          # render-only (sky.py, water_visual.py)
+if look["sky"]:
     from usv_lab.tasks.sky import SkyCfg
-    cfg.sky, cfg.water_roughness, cfg.water_foam = SkyCfg(seed=args.seed % 97), 0.06, True
+    cfg.sky = SkyCfg(seed=args.seed % 97)
+cfg.water_roughness, cfg.water_foam = look["mat"], look["foam"]
 if args.busy and getattr(cfg, "corridor", None) is not None:
     cfg.corridor.traffic.count = (cfg.corridor.traffic.count[1],) * 2
     cfg.corridor.channel.intrusions = (max(cfg.corridor.channel.intrusions[1] - 1, 0), cfg.corridor.channel.intrusions[1])

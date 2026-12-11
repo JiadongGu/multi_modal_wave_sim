@@ -112,6 +112,9 @@ def _water_foam_kernel(
     t: float,
     fade: float,
     deep: wp.vec3,
+    foam_accel: float,
+    foam_span: float,
+    foam_alpha: float,
 ):
     i, j = wp.tid()
     e = env_of[i]
@@ -132,12 +135,12 @@ def _water_foam_kernel(
         sx += g * cd
         sy += g * sd
     down = -acc / GRAVITY
-    born = wp.clamp((down - FOAM_ACCEL) / FOAM_SPAN, 0.0, 1.0)
+    born = wp.clamp((down - foam_accel) / foam_span, 0.0, 1.0)
     f = wp.max(foam[e, j] * fade, born)
     foam[e, j] = f
     points[i][j] = wp.vec3(local[0], local[1], eta)
     normals[i][j] = wp.normalize(wp.vec3(-sx, -sy, 1.0))
-    shown = f * fine[j]                                  # coarse far cells: a whitecap is smaller than a cell
+    shown = f * fine[j] * foam_alpha                     # coarse far cells: a whitecap is smaller than a cell
     colors[i][j] = deep * (1.0 - shown) + wp.vec3(0.9, 0.92, 0.95) * shown
 
 
@@ -154,7 +157,8 @@ def foam_fineness(grid: torch.Tensor, cell: float = 1.5) -> torch.Tensor:
 
 def write_water_foam(points, normals, colors, env_of, foam: torch.Tensor, num_vertices: int, grid: torch.Tensor, waves,
                      centre: torch.Tensor, offset: torch.Tensor, t: float, dt: float, deep=(0.0, 0.05, 0.12),
-                     fine: torch.Tensor | None = None) -> None:
+                     fine: torch.Tensor | None = None, accel: float = FOAM_ACCEL, span: float = FOAM_SPAN,
+                     alpha: float = 1.0) -> None:
     """write_water plus per-vertex foam colours. foam: [envs, M] float32 torch tensor kept between frames (0 at start);
     fine: [M] foam_fineness (default: all 1)."""
     import math
@@ -165,7 +169,7 @@ def write_water_foam(points, normals, colors, env_of, foam: torch.Tensor, num_ve
     inputs = [points, normals, colors, env_of, wp.from_torch(foam), wp.from_torch(fine.float().contiguous()),
               _vec2(grid), _vec2(centre), _vec2(offset),
               f(waves.amp), f(waves.k), f(waves.omega), f(waves.phase), f(waves.cos_dir), f(waves.sin_dir), float(t),
-              float(fade), wp.vec3(*deep)]
+              float(fade), wp.vec3(*deep), float(accel), float(span), float(alpha)]
     dim = (env_of.size, num_vertices)
     if grid.device.type == "cuda":
         with wp.ScopedStream(wp.stream_from_torch(grid.device)):
