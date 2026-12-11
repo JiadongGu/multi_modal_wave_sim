@@ -4,7 +4,8 @@ it stopped, then photographed from straight above.
     ./isaaclab.sh -p <repo>/usv_lab/scripts/lidar_los.py [--sea_state 4] [--wind] [--worlds 4] [--seconds 20]
         [--checkpoint <agent_N.pt>] [--lidar_height 0.6] [--height 110] [--out ~/videos/lidar_los_ss4.png]
 
-Beams (the corridor lidar: 40 level beams, 60 m) as thin bars at lidar height, coloured by what stopped them:
+Beams (the corridor lidar: 40 level beams, 60 m) as thin bars, drawn just above the tallest shape so none hides behind
+one (the beams themselves run at the lidar's height), coloured by what stopped them:
 red an obstacle, orange a traffic boat, blue the water (a wave crest), grey nothing within range; a dot at each end.
 The boat sails `--seconds` first (the trained policy if --checkpoint, else straight at 2.5 m/s with zero turn), so the
 picture shows it mid-channel among traffic. Writes one PNG per world (<out stem>_world<i>.png) and a grid (--out).
@@ -102,7 +103,32 @@ with launch_simulation(cfg, args):
                 env.step(a)
     u.update_lidar() if hasattr(u, "update_lidar") else None
     colours = {OBJECT: (0.9, 0.15, 0.1), VESSEL: (1.0, 0.55, 0.0), WATER: (0.1, 0.35, 0.95), NONE: (0.6, 0.6, 0.6)}
-    mats = {k: sim_utils.PreviewSurfaceCfg(diffuse_color=c, emissive_color=tuple(0.6 * x for x in c)) for k, c in colours.items()}
+    mats = {k: sim_utils.PreviewSurfaceCfg(diffuse_color=c, emissive_color=tuple(0.15 * x for x in c), roughness=1.0)
+            for k, c in colours.items()}
+    # the channel's shapes (physics and lidar only, no bodies), as in video_transit.py: grey walls, brown boxes, yellow posts
+    from usv_core.world import BOX, CAPSULE
+    shapes = VisualizationMarkers(VisualizationMarkersCfg(prim_path="/Visuals/corridor", markers={
+        "wall": sim_utils.CuboidCfg(size=(1.0, 1.0, 1.0), visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.3, 0.3, 0.3))),
+        "box": sim_utils.CuboidCfg(size=(1.0, 1.0, 1.0), visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.45, 0.28, 0.15))),
+        "post": sim_utils.CylinderCfg(radius=1.0, height=1.0, axis="Z",
+                                      visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.95, 0.8, 0.1)))}))
+    with torch.inference_mode():
+        o = u.objects
+        seg = o.b - o.a
+        cap, box = o.kind == CAPSULE, o.kind == BOX
+        centre = torch.where(cap[..., None], o.a + seg / 2, o.a)
+        syaw = torch.where(cap, torch.atan2(seg[..., 1], seg[..., 0]), torch.where(box, o.yaw, torch.zeros_like(o.yaw)))
+        h = o.top.clamp_min(0.3) + 1.0
+        sx = torch.where(cap, seg.norm(dim=-1) + 2 * o.radius, torch.where(box, 2 * o.b[..., 0], o.radius))
+        sy = torch.where(cap, 2 * o.radius, torch.where(box, 2 * o.b[..., 1], o.radius))
+        z0 = u.scene.env_origins[:, None, 2]
+        zz = torch.where(o.active, z0 + h / 2 - 1.0, z0 - 100.0)
+        xy = u.scene.env_origins[:, None, :2] + centre - u.sea_offset[:, None, :2]
+        zq = torch.zeros_like(syaw)
+        shapes.visualize(translations=torch.cat([xy, zz[..., None]], -1).reshape(-1, 3),
+                         orientations=torch.stack([zq, zq, torch.sin(syaw / 2), torch.cos(syaw / 2)], -1).reshape(-1, 4),
+                         scales=torch.stack([sx, sy, h], -1).reshape(-1, 3),
+                         marker_indices=torch.where(cap, 0, torch.where(box, 1, 2)).reshape(-1))
     order = [OBJECT, VESSEL, WATER, NONE]
     beams = VisualizationMarkers(VisualizationMarkersCfg(prim_path="/Visuals/los_beams", markers={
         f"b{k}": sim_utils.CuboidCfg(size=(1.0, 1.0, 1.0), visual_material=mats[k]) for k in order}))
@@ -137,7 +163,8 @@ with launch_simulation(cfg, args):
         idx = torch.zeros_like(src)
         for i, k in enumerate(order):
             idx = torch.where(src == k, torch.full_like(idx, i), idx)
-        width = 0.18 * args.height / 110.0
+        width = 0.25 * args.height / 110.0
+        z = z + 3.2                                           # drawn above the tallest shape (3 m piles) so nothing hides a beam
         beams.visualize(translations=torch.cat([mid, z[..., None]], -1).reshape(-1, 3), orientations=quat.reshape(-1, 4),
                         scales=torch.stack([rng, torch.full_like(rng, width), torch.full_like(rng, 0.05)], -1).reshape(-1, 3),
                         marker_indices=idx.reshape(-1))
