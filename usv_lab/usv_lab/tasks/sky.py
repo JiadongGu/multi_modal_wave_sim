@@ -128,7 +128,14 @@ def apply_sky(stage, c: SkyCfg, dome_path: str = "/World/Sky", sun_path: str = "
     rot = Gf.Rotation(Gf.Vec3d(0, 0, -1), Gf.Vec3d(*(-sun_vec)))      # a distant light shines along its -Z
     xf = UsdGeom.Xformable(sun.GetPrim())
     xf.ClearXformOpOrder()
-    xf.AddOrientOp().Set(Gf.Quatf(Gf.Quatd(rot.GetQuat())))
+    prim = sun.GetPrim()
+    attr = prim.GetAttribute("xformOp:orient")
+    if attr and attr.GetTypeName() == "quatd":              # Isaac Lab spawns the sun with a double-precision orient
+        op = xf.AddOrientOp(UsdGeom.XformOp.PrecisionDouble)
+        op.Set(Gf.Quatd(rot.GetQuat()))
+    else:
+        op = xf.AddOrientOp(UsdGeom.XformOp.PrecisionFloat)
+        op.Set(Gf.Quatf(Gf.Quatd(rot.GetQuat())))
     return path
 
 
