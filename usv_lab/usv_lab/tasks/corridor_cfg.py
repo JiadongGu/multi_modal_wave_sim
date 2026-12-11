@@ -44,6 +44,25 @@ CORRIDOR_LEVELS = (
 )
 
 
+# Lidar height above the calm waterline [m] (10 Dec, Jiadong): 0.6 m. At deck + 1 m (1.4 m) the level beam passed over
+# every buoy (1.0 m tall) even in calm water and, in waves, over half the moored boats (tools/analysis/lidar_misses.py).
+LIDAR_HEIGHT = 0.6
+COM_BELOW_WATER = 0.1                                # HULL.com z = (freeboard - draft) / 2 below the design waterline
+
+
+@configclass
+class VopCfg:
+    """Safe-speed map settings (mdp/vop.py): the grid SafeSpeedPilot uses (72 x 13, 15 s, accel 0.4, 1 m margin)."""
+    directions: int = 72
+    speeds: int = 13
+    v_max: float = 3.6
+    horizon: float = 15.0
+    margin: float = 1.0
+    accel: float | None = 0.4
+    period: float = 0.5                              # [s] between rebuilds (2 Hz)
+    wave_k: float = 0.0                              # > 0: wave-aware, every shape grows by wave_k * sqrt(Hs) [m]
+
+
 @configclass
 class CorridorTaskCfg:
     channel: CorridorCfg = CorridorCfg()
@@ -124,8 +143,9 @@ class CorridorEnvCfg(UsvFloatManagerEnvCfg):
                                                 traffic=CorridorTrafficCfg(count=(2, 6), p_ferry=0.2, p_jog=0.3))
     transit: TransitCfg = TransitCfg()                # goal reach radius 5 m, near miss from 3 m (T2's terms)
     lidar: LidarCfg = LidarCfg(channels=1, vertical_fov=(0.0, 0.0), horizontal_res=9.0, max_range=60.0,
-                               mount=(0.0, 0.0, DECK_Z + 1.0), level=True, update_period=0.1,
+                               mount=(0.0, 0.0, LIDAR_HEIGHT + COM_BELOW_WATER), level=True, update_period=0.1,
                                noise_std=0.05, dropout=0.01)
+    vop: VopCfg | None = None                         # safe-speed maps (mdp/vop.py): set by the Study C variants
     observations: ObservationsCfg = ObservationsCfg()
     events: EventsCfg = EventsCfg()
     rewards: CorridorRewardsCfg = CorridorRewardsCfg()
@@ -162,3 +182,67 @@ class CorridorSS3EnvCfg(CorridorEnvCfg):
 @configclass
 class CorridorSS4EnvCfg(CorridorEnvCfg):
     sea = sea_state(4, period="wind")
+
+
+# ---------------------------------------------------------------- Study C (VOP-Nav), 10 Dec
+# The paper's ablation with exact safe-speed maps: the map as a reward only, as an input only, or both; in calm water
+# (the replication) and in the wave curriculum (plain and wave-aware maps). Basic = Usv-Corridor-v0 / -Waves-v0.
+# Lidar height study: Usv-Corridor-Waves-L10-v0 (1.0 m; the default is 0.6 m, last night's runs had 1.4 m).
+
+@configclass
+class VopRewardsCfg(CorridorRewardsCfg):
+    vop = RewTerm(func=mdp.vop_reward, weight=1.0)    # -1 per (m/s outside the safe range) per second
+
+
+@configclass
+class VopObservationsCfg(ObservationsCfg):
+    @configclass
+    class PolicyCfg(ObservationsCfg.PolicyCfg):
+        vop = ObsTerm(func=mdp.vop_map)                                       # 2 x 72
+
+    @configclass
+    class CriticCfg(ObservationsCfg.CriticCfg):
+        vop = ObsTerm(func=mdp.vop_map)                                       # 2 x 72
+
+    policy: PolicyCfg = PolicyCfg()
+    critic: CriticCfg = CriticCfg()
+
+
+@configclass
+class CorridorVopRewEnvCfg(CorridorEnvCfg):
+    vop: VopCfg = VopCfg()
+    rewards: VopRewardsCfg = VopRewardsCfg()
+
+
+@configclass
+class CorridorVopInEnvCfg(CorridorEnvCfg):
+    vop: VopCfg = VopCfg()
+    observations: VopObservationsCfg = VopObservationsCfg()
+
+
+@configclass
+class CorridorVopBothEnvCfg(CorridorEnvCfg):
+    vop: VopCfg = VopCfg()
+    rewards: VopRewardsCfg = VopRewardsCfg()
+    observations: VopObservationsCfg = VopObservationsCfg()
+
+
+@configclass
+class CorridorWavesVopBothEnvCfg(CorridorWavesEnvCfg):
+    vop: VopCfg = VopCfg()
+    rewards: VopRewardsCfg = VopRewardsCfg()
+    observations: VopObservationsCfg = VopObservationsCfg()
+
+
+@configclass
+class CorridorWavesVopWaveEnvCfg(CorridorWavesEnvCfg):
+    vop: VopCfg = VopCfg(wave_k=1.9)                 # tools/analysis/drift_wind.py: mean 5 s drift ~1.9 sqrt(Hs)
+    rewards: VopRewardsCfg = VopRewardsCfg()
+    observations: VopObservationsCfg = VopObservationsCfg()
+
+
+@configclass
+class CorridorWavesL10EnvCfg(CorridorWavesEnvCfg):
+    lidar: LidarCfg = LidarCfg(channels=1, vertical_fov=(0.0, 0.0), horizontal_res=9.0, max_range=60.0,
+                               mount=(0.0, 0.0, 1.0 + COM_BELOW_WATER), level=True, update_period=0.1,
+                               noise_std=0.05, dropout=0.01)

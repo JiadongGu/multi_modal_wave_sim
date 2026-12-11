@@ -47,6 +47,9 @@ ours.add_argument("--width", type=float, default=None, help="corridor: channel w
                   "scale with it; boats and ferry turning room do not)")
 ours.add_argument("--traffic", type=int, default=None, help="corridor: exactly this many traffic boats per world")
 ours.add_argument("--tag", default="", help="added to the result name and line (sweeps)")
+ours.add_argument("--lidar_height", type=float, default=None, help="lidar height above the calm waterline [m] (a policy "
+                  "is tested at the height it trained with: 1.4 for runs before 10 Dec, 0.6 after)")
+ours.add_argument("--vop_wave_k", type=float, default=None, help="--policy vo: wave-aware map margin k (k sqrt(Hs))")
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
 add_launcher_args(parser)
@@ -66,7 +69,10 @@ EXPERIMENT = {"Usv-HoldCourse-v0": "usv_hold_course", "Usv-StationKeep-v0": "usv
               "Usv-Refuel-Residual-v0": "usv_refuel_residual", "Usv-Transit-v0": "usv_transit",
               "Usv-Transit-Critic-v0": "usv_transit_critic", "Usv-Corridor-v0": "usv_corridor",
               "Usv-Corridor-Waves-v0": "usv_corridor_waves", "Usv-Corridor-SS3-v0": "usv_corridor_ss3",
-              "Usv-Corridor-SS4-v0": "usv_corridor_ss4"}
+              "Usv-Corridor-SS4-v0": "usv_corridor_ss4", "Usv-Corridor-VOP-Rew-v0": "usv_corridor_vop_rew",
+              "Usv-Corridor-VOP-In-v0": "usv_corridor_vop_in", "Usv-Corridor-VOP-Both-v0": "usv_corridor_vop_both",
+              "Usv-Corridor-Waves-VOP-Both-v0": "usv_corridor_waves_vop_both",
+              "Usv-Corridor-Waves-VOP-Wave-v0": "usv_corridor_waves_vop_wave", "Usv-Corridor-Waves-L10-v0": "usv_corridor_waves_l10"}
 launcher_argv, sys.argv = sys.argv, sys.argv[:1]
 cfg, agent_cfg = resolve_task_config(args.task, "skrl_cfg_entry_point")
 sys.argv = launcher_argv
@@ -83,6 +89,9 @@ for name in ("done", "left_station"):                      # keep every boat in 
 if args.sea_state is not None:
     from usv_core import sea_state
     cfg.sea = sea_state(args.sea_state, period="wind") if args.wind else sea_state(args.sea_state)
+if args.lidar_height is not None and getattr(cfg, "lidar", None) is not None:
+    m = cfg.lidar.mount
+    cfg.lidar.mount = (m[0], m[1], args.lidar_height + 0.1)            # COM_BELOW_WATER (corridor_cfg.py)
 if args.width is not None or args.traffic is not None:
     import dataclasses
     c = cfg.corridor
@@ -181,7 +190,12 @@ with launch_simulation(cfg, args):
                 failed |= term.reshape(-1).bool()
                 states = wrapped.state()
             elif args.policy in ("autopilot", "vo") and transit:
-                _, _, term, _, _ = env.step(pilot(u.boat_state(), u.goal_xy, u.objects, u.traffic, u.step_dt))
+                wave_m = None
+                if args.policy == "vo" and args.vop_wave_k:
+                    wave_m = args.vop_wave_k * u.sea.waves.hs.to(dev).float().clamp_min(0).sqrt()
+                cmd = (pilot(u.boat_state(), u.goal_xy, u.objects, u.traffic, u.step_dt, margin=wave_m) if args.policy == "vo"
+                       else pilot(u.boat_state(), u.goal_xy, u.objects, u.traffic, u.step_dt))
+                _, _, term, _, _ = env.step(cmd)
                 if bool(term.any()):
                     pilot.reset(term.nonzero(as_tuple=False).squeeze(-1))
             elif args.policy == "autopilot":

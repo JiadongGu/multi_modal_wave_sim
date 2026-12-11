@@ -369,6 +369,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-10: corridor lidar at 0.6 m above water (LIDAR_HEIGHT; was 1.4 m: blind to buoys); Study C tasks (mdp/vop.py: safe-speed map input vop_map, penalty vop_reward, wave-aware margin; Usv-Corridor-VOP-Rew/In/Both-v0, -Waves-VOP-Both/Wave-v0, -Waves-L10-v0); SafeSpeedPilot margin=; eval --lidar_height / --vop_wave_k; tests test_vop.py, test_corridor_consistency.py (sensor/collision/map/layout audit); tools/analysis/lidar_misses.py, drift_wind.py; scripts/lidar_los.py.
 - 2026-12-10: eval_task: speed-weighted success (t_ref 45 s) and per-boat outcomes/times; tools/analysis/headline_metrics.py (breaking point per factor, safe-and-fast score; W&B headline-corridor).
 - 2026-12-09: wave corridor tasks (Usv-Corridor-Waves-v0: mdp.corridor_sea_levels 2->5 in wind seas; Usv-Corridor-SS3/SS4-v0) + agent yamls; traffic mutual check (CorridorTrafficCfg.mutual_*: no two traffic hulls meet within the episode); PLACE_ROWS; eval metrics (collision type and place, roll/pitch, thrust effort/jerk, lidar on water, Wilson CI), --run_index; video latest:<exp>[:k]; runq free-GPU guard; tools/analysis/reward_check_waves.py; queues waves_train, waves_eval, sweep2, vischeck.
 - 2026-12-09: runq: MAX_ENVS per job (2,048), MAX_TOTAL_ENVS across running jobs (4,096; Jiadong 9 Dec).

@@ -59,12 +59,12 @@ class SafeSpeedPilot:
         else:
             self._clock[ids] = math.inf
 
-    def plan(self, state: BodyState, goal_xy: torch.Tensor, objects=None, traffic=None, rows=None):
+    def plan(self, state: BodyState, goal_xy: torch.Tensor, objects=None, traffic=None, rows=None, margin=None):
         """(heading [N], speed [N]) of the chosen safe velocity, for every row."""
         c = self.cfg
         pos, vel = state.pos[:, :2], state.lin_vel[:, :2]
         psi = yaw_of(state.quat)
-        ss = safe_speeds(c.labels, pos, vel, psi, objects=objects, traffic=traffic, rows=rows)
+        ss = safe_speeds(c.labels, pos, vel, psi, objects=objects, traffic=traffic, rows=rows, margin=margin)
         d = goal_xy.to(pos) - pos
         bearing = torch.atan2(d[:, 1], d[:, 0])
         want = min(c.speed, c.labels.v_max)
@@ -84,10 +84,12 @@ class SafeSpeedPilot:
         self.unsafe = ~ok
         return heading, speed
 
-    def __call__(self, state: BodyState, goal_xy: torch.Tensor, objects=None, traffic=None, dt: float = 1 / 30):
+    def __call__(self, state: BodyState, goal_xy: torch.Tensor, objects=None, traffic=None, dt: float = 1 / 30,
+                 margin=None):
+        """margin: [N] extra growth of every shape [m] (wave-aware maps: k sqrt(Hs)); None: the plain map."""
         due = self._clock >= self.cfg.replan
         if bool(due.any()):
-            h, v = self.plan(state, goal_xy, objects, traffic)
+            h, v = self.plan(state, goal_xy, objects, traffic, margin=margin)
             self._heading = torch.where(due, h.to(self._heading), self._heading)
             self._speed = torch.where(due, v.to(self._speed), self._speed)
             self._clock = torch.where(due, torch.zeros_like(self._clock), self._clock)

@@ -1,0 +1,121 @@
+[
+ {
+  "name": "smoke Usv-Corridor-v0 64 worlds 5 it",
+  "kind": "smoke",
+  "task": "Usv-Corridor-v0",
+  "script": "isaaclab:train",
+  "args": [
+   "--rl_library",
+   "skrl",
+   "--task",
+   "Usv-Corridor-v0",
+   "--num_envs",
+   "64",
+   "--max_iterations",
+   "5"
+  ],
+  "timeout_s": 1500
+ },
+ {
+  "name": "smoke Usv-Corridor-VOP-Rew-v0 64 worlds 5 it",
+  "kind": "smoke",
+  "task": "Usv-Corridor-VOP-Rew-v0",
+  "script": "isaaclab:train",
+  "args": [
+   "--rl_library",
+   "skrl",
+   "--task",
+   "Usv-Corridor-VOP-Rew-v0",
+   "--num_envs",
+   "64",
+   "--max_iterations",
+   "5"
+  ],
+  "timeout_s": 1500
+ },
+ {
+  "name": "smoke Usv-Corridor-VOP-In-v0 64 worlds 5 it",
+  "kind": "smoke",
+  "task": "Usv-Corridor-VOP-In-v0",
+  "script": "isaaclab:train",
+  "args": [
+   "--rl_library",
+   "skrl",
+   "--task",
+   "Usv-Corridor-VOP-In-v0",
+   "--num_envs",
+   "64",
+   "--max_iterations",
+   "5"
+  ],
+  "timeout_s": 1500
+ },
+ {
+  "name": "smoke Usv-Corridor-VOP-Both-v0 64 worlds 5 it",
+  "kind": "smoke",
+  "task": "Usv-Corridor-VOP-Both-v0",
+  "script": "isaaclab:train",
+  "args": [
+   "--rl_library",
+   "skrl",
+   "--task",
+   "Usv-Corridor-VOP-Both-v0",
+   "--num_envs",
+   "64",
+   "--max_iterations",
+   "5"
+  ],
+  "timeout_s": 1500
+ },
+ {
+  "name": "smoke Usv-Corridor-Waves-VOP-Both-v0 64 worlds 5 it",
+  "kind": "smoke",
+  "task": "Usv-Corridor-Waves-VOP-Both-v0",
+  "script": "isaaclab:train",
+  "args": [
+   "--rl_library",
+   "skrl",
+   "--task",
+   "Usv-Corridor-Waves-VOP-Both-v0",
+   "--num_envs",
+   "64",
+   "--max_iterations",
+   "5"
+  ],
+  "timeout_s": 1500
+ },
+ {
+  "name": "smoke Usv-Corridor-Waves-VOP-Wave-v0 64 worlds 5 it",
+  "kind": "smoke",
+  "task": "Usv-Corridor-Waves-VOP-Wave-v0",
+  "script": "isaaclab:train",
+  "args": [
+   "--rl_library",
+   "skrl",
+   "--task",
+   "Usv-Corridor-Waves-VOP-Wave-v0",
+   "--num_envs",
+   "64",
+   "--max_iterations",
+   "5"
+  ],
+  "timeout_s": 1500
+ },
+ {
+  "name": "smoke Usv-Corridor-Waves-L10-v0 64 worlds 5 it",
+  "kind": "smoke",
+  "task": "Usv-Corridor-Waves-L10-v0",
+  "script": "isaaclab:train",
+  "args": [
+   "--rl_library",
+   "skrl",
+   "--task",
+   "Usv-Corridor-Waves-L10-v0",
+   "--num_envs",
+   "64",
+   "--max_iterations",
+   "5"
+  ],
+  "timeout_s": 1500
+ }
+]

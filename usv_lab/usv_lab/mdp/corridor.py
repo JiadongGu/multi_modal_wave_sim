@@ -70,6 +70,8 @@ def place_corridor(env: "UsvManagerEnv", env_ids) -> None:
         env.draw_traffic(ids, env.sim_time)
     if getattr(env, "lidar_stack", None) is not None:
         env.lidar_stack[ids] = float("inf")                   # no scan of this episode yet: reads as "far"
+    from .vop import vop_mark_reset
+    vop_mark_reset(env, ids)                                  # safe-speed map: rebuilt at once for these worlds
 
 
 def corridor_levels(env: "UsvManagerEnv", env_ids) -> torch.Tensor:

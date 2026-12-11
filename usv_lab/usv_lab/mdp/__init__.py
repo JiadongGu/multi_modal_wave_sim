@@ -20,3 +20,4 @@ from .transit import (goal_distance, goal_error, goal_progress, goal_reached, ne
                       traffic_level_obs, traffic_levels, traffic_plan)
 from .corridor import (channel_pose, corridor_levels, corridor_sea_levels, lidar_stack, nearest_clutter, place_corridor,
                        previous_action)
+from .vop import vop_labels, vop_map, vop_mark_reset, vop_reward  # noqa: F401

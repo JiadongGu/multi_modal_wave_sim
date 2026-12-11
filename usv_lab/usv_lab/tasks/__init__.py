@@ -113,3 +113,51 @@ gym.register(
     kwargs={"env_cfg_entry_point": f"{__name__}.corridor_cfg:CorridorSS4EnvCfg",
             "skrl_cfg_entry_point": f"{__name__}.agents:skrl_corridor_ss4_ppo.yaml"},
 )
+
+gym.register(
+    id="Usv-Corridor-VOP-Rew-v0",
+    entry_point=f"{__name__}.usv_manager_env:UsvManagerEnv",
+    disable_env_checker=True,
+    kwargs={"env_cfg_entry_point": f"{__name__}.corridor_cfg:CorridorVopRewEnvCfg",
+            "skrl_cfg_entry_point": f"{__name__}.agents:skrl_corridor_vop_rew_ppo.yaml"},
+)
+
+gym.register(
+    id="Usv-Corridor-VOP-In-v0",
+    entry_point=f"{__name__}.usv_manager_env:UsvManagerEnv",
+    disable_env_checker=True,
+    kwargs={"env_cfg_entry_point": f"{__name__}.corridor_cfg:CorridorVopInEnvCfg",
+            "skrl_cfg_entry_point": f"{__name__}.agents:skrl_corridor_vop_in_ppo.yaml"},
+)
+
+gym.register(
+    id="Usv-Corridor-VOP-Both-v0",
+    entry_point=f"{__name__}.usv_manager_env:UsvManagerEnv",
+    disable_env_checker=True,
+    kwargs={"env_cfg_entry_point": f"{__name__}.corridor_cfg:CorridorVopBothEnvCfg",
+            "skrl_cfg_entry_point": f"{__name__}.agents:skrl_corridor_vop_both_ppo.yaml"},
+)
+
+gym.register(
+    id="Usv-Corridor-Waves-VOP-Both-v0",
+    entry_point=f"{__name__}.usv_manager_env:UsvManagerEnv",
+    disable_env_checker=True,
+    kwargs={"env_cfg_entry_point": f"{__name__}.corridor_cfg:CorridorWavesVopBothEnvCfg",
+            "skrl_cfg_entry_point": f"{__name__}.agents:skrl_corridor_waves_vop_both_ppo.yaml"},
+)
+
+gym.register(
+    id="Usv-Corridor-Waves-VOP-Wave-v0",
+    entry_point=f"{__name__}.usv_manager_env:UsvManagerEnv",
+    disable_env_checker=True,
+    kwargs={"env_cfg_entry_point": f"{__name__}.corridor_cfg:CorridorWavesVopWaveEnvCfg",
+            "skrl_cfg_entry_point": f"{__name__}.agents:skrl_corridor_waves_vop_wave_ppo.yaml"},
+)
+
+gym.register(
+    id="Usv-Corridor-Waves-L10-v0",
+    entry_point=f"{__name__}.usv_manager_env:UsvManagerEnv",
+    disable_env_checker=True,
+    kwargs={"env_cfg_entry_point": f"{__name__}.corridor_cfg:CorridorWavesL10EnvCfg",
+            "skrl_cfg_entry_point": f"{__name__}.agents:skrl_corridor_waves_l10_ppo.yaml"},
+)
