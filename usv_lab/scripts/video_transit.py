@@ -49,7 +49,7 @@ ours.add_argument("--band", type=float, default=0.0, help="highest wave frequenc
 ours.add_argument("--waves", type=int, default=0, help="wave components (default 32)")
 ours.add_argument("--busy", action="store_true", help="corridor: the top of the task's ranges (6 traffic boats, 4-5 "
                   "fairway intrusions): more to dodge")
-ours.add_argument("--task", default="Usv-Transit-v0", choices=["Usv-Transit-v0", "Usv-Transit-Critic-v0", "Usv-Corridor-v0"])
+ours.add_argument("--task", default="Usv-Transit-v0", help="any registered Usv-Transit*/Usv-Corridor* task; must match the checkpoint's observations (e.g. Usv-Corridor-VOP-Both-v0 for a safe-speed-map policy)")
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
 add_launcher_args(parser)

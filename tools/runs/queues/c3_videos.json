@@ -2,11 +2,11 @@
  {
   "name": "video usv_corridor_waves_vop_wave sea state 4 wind wide",
   "kind": "other",
-  "task": "Usv-Corridor-v0",
+  "task": "Usv-Corridor-Waves-VOP-Wave-v0",
   "script": "usv_lab/scripts/video_transit.py",
   "args": [
    "--task",
-   "Usv-Corridor-v0",
+   "Usv-Corridor-Waves-VOP-Wave-v0",
    "--checkpoint",
    "/home/multy-surya/IsaacLab/logs/skrl/usv_corridor_waves_vop_wave/2026-12-11_01-45-50_ppo_torch/checkpoints/agent_34560.pt",
    "--label",
@@ -39,11 +39,11 @@
  {
   "name": "video usv_corridor_waves_vop_wave sea state 4 wind close",
   "kind": "other",
-  "task": "Usv-Corridor-v0",
+  "task": "Usv-Corridor-Waves-VOP-Wave-v0",
   "script": "usv_lab/scripts/video_transit.py",
   "args": [
    "--task",
-   "Usv-Corridor-v0",
+   "Usv-Corridor-Waves-VOP-Wave-v0",
    "--checkpoint",
    "/home/multy-surya/IsaacLab/logs/skrl/usv_corridor_waves_vop_wave/2026-12-11_01-45-50_ppo_torch/checkpoints/agent_34560.pt",
    "--label",
@@ -76,11 +76,11 @@
  {
   "name": "video usv_corridor_vop_both sea state 2 wind wide",
   "kind": "other",
-  "task": "Usv-Corridor-v0",
+  "task": "Usv-Corridor-VOP-Both-v0",
   "script": "usv_lab/scripts/video_transit.py",
   "args": [
    "--task",
-   "Usv-Corridor-v0",
+   "Usv-Corridor-VOP-Both-v0",
    "--checkpoint",
    "/home/multy-surya/IsaacLab/logs/skrl/usv_corridor_vop_both/2026-12-11_01-45-38_ppo_torch/checkpoints/agent_34560.pt",
    "--label",
