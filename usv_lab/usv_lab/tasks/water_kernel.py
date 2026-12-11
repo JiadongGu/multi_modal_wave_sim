@@ -77,3 +77,80 @@ def write_water(points, normals, env_of, num_vertices: int, grid: torch.Tensor, 
             wp.launch(_water_kernel, dim=dim, inputs=inputs)
     else:
         wp.launch(_water_kernel, dim=dim, inputs=inputs, device="cpu")
+
+
+# ---------------------------------------------------------------- foam (render-only, 10 Dec)
+# Breaking-wave whitecaps as in the extension's field/fft.py: foam is born where the surface accelerates downward
+# faster than FOAM_ACCEL g (each component oscillates at its own omega, so d2(eta)/dt2 = -sum omega^2 a sin(psi)),
+# is fully white FOAM_SPAN g above that (the extension used 0.35 g, tuned on its FFT sea; a 48-wave sum peaks lower,
+# so foam stayed at 20-40 % grey: coverage ~1 % of the surface at SS3-5, as real whitecaps, but faint), and lingers, fading with time constant FOAM_DECAY s: the brighter of "breaking now" and
+# "was breaking recently" wins (a maximum, so passing waves do not pile up into a white sea). The colour goes from
+# the deep-water colour to white; the water material reads it as displayColor.
+FOAM_ACCEL = 0.35
+FOAM_SPAN = 0.10
+FOAM_DECAY = 0.8
+GRAVITY = 9.81
+
+
+@wp.kernel
+def _water_foam_kernel(
+    points: wp.fabricarrayarray(dtype=wp.vec3),
+    normals: wp.fabricarrayarray(dtype=wp.vec3),
+    colors: wp.fabricarrayarray(dtype=wp.vec3),
+    env_of: wp.fabricarray(dtype=wp.int32),
+    foam: wp.array2d(dtype=float),
+    grid: wp.array(dtype=wp.vec2),
+    centre: wp.array(dtype=wp.vec2),
+    offset: wp.array(dtype=wp.vec2),
+    amp: wp.array2d(dtype=float),
+    wavenumber: wp.array2d(dtype=float),
+    omega: wp.array2d(dtype=float),
+    phase: wp.array2d(dtype=float),
+    cos_dir: wp.array2d(dtype=float),
+    sin_dir: wp.array2d(dtype=float),
+    t: float,
+    fade: float,
+    deep: wp.vec3,
+):
+    i, j = wp.tid()
+    e = env_of[i]
+    local = grid[j] + centre[e]
+    voyage = local + offset[e]
+    eta = float(0.0)
+    sx = float(0.0)
+    sy = float(0.0)
+    acc = float(0.0)
+    for c in range(amp.shape[1]):
+        cd = cos_dir[e, c]
+        sd = sin_dir[e, c]
+        psi = wavenumber[e, c] * (voyage[0] * cd + voyage[1] * sd) - omega[e, c] * t + phase[e, c]
+        s = wp.sin(psi)
+        eta += amp[e, c] * s
+        acc -= omega[e, c] * omega[e, c] * amp[e, c] * s
+        g = amp[e, c] * wavenumber[e, c] * wp.cos(psi)
+        sx += g * cd
+        sy += g * sd
+    down = -acc / GRAVITY
+    born = wp.clamp((down - FOAM_ACCEL) / FOAM_SPAN, 0.0, 1.0)
+    f = wp.max(foam[e, j] * fade, born)
+    foam[e, j] = f
+    points[i][j] = wp.vec3(local[0], local[1], eta)
+    normals[i][j] = wp.normalize(wp.vec3(-sx, -sy, 1.0))
+    colors[i][j] = deep * (1.0 - f) + wp.vec3(0.9, 0.92, 0.95) * f
+
+
+def write_water_foam(points, normals, colors, env_of, foam: torch.Tensor, num_vertices: int, grid: torch.Tensor, waves,
+                     centre: torch.Tensor, offset: torch.Tensor, t: float, dt: float, deep=(0.0, 0.05, 0.12)) -> None:
+    """write_water plus per-vertex foam colours. foam: [envs, M] float32 torch tensor kept between frames (0 at start)."""
+    import math
+    f = lambda x: wp.from_torch(x.float().contiguous())
+    fade = math.exp(-max(dt, 0.0) / FOAM_DECAY) if dt > 0 else 0.0
+    inputs = [points, normals, colors, env_of, wp.from_torch(foam), _vec2(grid), _vec2(centre), _vec2(offset),
+              f(waves.amp), f(waves.k), f(waves.omega), f(waves.phase), f(waves.cos_dir), f(waves.sin_dir), float(t),
+              float(fade), wp.vec3(*deep)]
+    dim = (env_of.size, num_vertices)
+    if grid.device.type == "cuda":
+        with wp.ScopedStream(wp.stream_from_torch(grid.device)):
+            wp.launch(_water_foam_kernel, dim=dim, inputs=inputs)
+    else:
+        wp.launch(_water_foam_kernel, dim=dim, inputs=inputs, device="cpu")

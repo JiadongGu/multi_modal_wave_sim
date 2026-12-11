@@ -151,6 +151,11 @@ class UsvFloatManagerEnvCfg(ManagerBasedRLEnvCfg):
     water_resolution = 96                # vertices per side
     water_gpu = True                     # write the meshes on the GPU (water_kernel.py); False: through the CPU
     water_stretch = 0.0                  # > 0: graded patch, fine at the boat, coarse to the horizon (water_visual.py)
+    # Render-only looks (10 Dec; off by default, so training and evaluation are untouched): a water material
+    # (ior 1.33; roughness 0.06 for videos, ~0.2 for policy cameras), breaking-wave foam, and a painted sky with sun.
+    water_roughness = None               # None: the renderer's default material
+    water_foam = False
+    sky = None                           # tasks/sky.py SkyCfg, or None for the plain dome light
 
     def __post_init__(self):
         self.sim.default_visualizer_cfg = VisualizerCfg(eye=(-230.0, -230.0, 170.0), lookat=(0.0, 0.0, 0.0))

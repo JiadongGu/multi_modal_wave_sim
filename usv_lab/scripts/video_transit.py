@@ -37,6 +37,7 @@ ours.add_argument("--spacing", type=float, default=7000.0, help="world spacing [
                   "shot, and more than --water so the patches never overlap")
 ours.add_argument("--water", type=float, default=6000.0, help="drawn water patch [m] (0: the task's); with --stretch it "
                   "reaches the horizon")
+ours.add_argument("--plain", action="store_true", help="the old look: no sky picture, water material or foam")
 ours.add_argument("--stretch", type=float, default=5.5, help="graded water grid (water_visual.py): ~0.7 m cells at the "
                   "boat, ~55 m at a 6 km patch's edge (600 x 600); 0: even cells")
 ours.add_argument("--period", type=float, nargs=2, default=None, help="peak period range [s] (default: the sea state's "
@@ -72,6 +73,9 @@ cfg.draw_water_envs = args.worlds
 cfg.seed = cfg.sea_seed = args.seed
 cfg.random_episode_start = False
 cfg.curriculum = None                                        # the full task, as the evaluation
+if not args.plain:                                           # render-only looks (sky.py, water_visual.py)
+    from usv_lab.tasks.sky import SkyCfg
+    cfg.sky, cfg.water_roughness, cfg.water_foam = SkyCfg(seed=args.seed % 97), 0.06, True
 if args.busy and getattr(cfg, "corridor", None) is not None:
     cfg.corridor.traffic.count = (cfg.corridor.traffic.count[1],) * 2
     cfg.corridor.channel.intrusions = (max(cfg.corridor.channel.intrusions[1] - 1, 0), cfg.corridor.channel.intrusions[1])

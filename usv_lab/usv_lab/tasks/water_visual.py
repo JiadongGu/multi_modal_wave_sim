@@ -52,11 +52,19 @@ from usv_core import SineWaveField, WaveComponents
 
 class WaterPatches:
     def __init__(self, env_ids: list[int], size: float, resolution: int,
-                 reach: float, device, color=(0.02, 0.12, 0.22), gpu: bool = True, stretch: float = 0.0):
+                 reach: float, device, color=(0.02, 0.12, 0.22), gpu: bool = True, stretch: float = 0.0,
+                 roughness: float | None = None, foam: bool = False, deep=(0.0, 0.05, 0.12)):
         """reach: how far [m] the patch centre can move from the env origin (the treadmill radius).
         stretch > 0: vertices fine at the centre and coarser outwards (x = size/2 sinh(stretch u) / sinh(stretch),
         u even in [-1, 1]), so one patch reaches the horizon and still shows chop at the boat (5.5 with size 6 km and
-        resolution 400: ~0.7 m cells at the boat, ~80 m at the edge)."""
+        resolution 400: ~0.7 m cells at the boat, ~80 m at the edge).
+        roughness: bind a water material (sky.water_material: ior 1.33, diffuse from displayColor); None: the
+        renderer's default, as before. foam: per-vertex displayColor, white where waves break (water_kernel,
+        GPU path only). Both render-only."""
+        self.foam_on = foam and roughness is not None
+        self.deep = tuple(deep)
+        self._foam = None
+        self._last_t = None
         self.env_ids = list(env_ids)
         self.device = device
         self.gpu = gpu and torch.device(device).type == "cuda"
@@ -82,7 +90,13 @@ class WaterPatches:
         up = np.zeros_like(flat)
         up[:, 2] = 1.0
         up_normals = Vt.Vec3fArray.FromNumpy(up)
-        colour = Vt.Vec3fArray([Gf.Vec3f(*color)])
+        colour = Vt.Vec3fArray([Gf.Vec3f(*(deep if roughness is not None else color))])
+        if self.foam_on:                                   # one colour per vertex, rewritten every frame
+            colour = Vt.Vec3fArray([Gf.Vec3f(*deep)] * (n * n))
+        material = None
+        if roughness is not None:
+            from .sky import water_material
+            material = water_material(stage, roughness=roughness, deep=deep)
         extent = Vt.Vec3fArray([Gf.Vec3f(-half, -half, -20.0), Gf.Vec3f(half, half, 20.0)])
         paths = []
         for i in self.env_ids:
@@ -93,6 +107,11 @@ class WaterPatches:
             mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
             mesh.CreateDoubleSidedAttr(True)
             mesh.CreateDisplayColorAttr(colour)
+            if self.foam_on:
+                UsdGeom.PrimvarsAPI(mesh.GetPrim()).GetPrimvar("displayColor").SetInterpolation(UsdGeom.Tokens.vertex)
+            if material is not None:
+                from pxr import UsdShade
+                UsdShade.MaterialBindingAPI.Apply(mesh.GetPrim()).Bind(material)
             mesh.CreatePointsAttr(flat_points)
             mesh.CreateNormalsAttr(up_normals)
             mesh.SetNormalsInterpolation(UsdGeom.Tokens.vertex)
@@ -150,6 +169,12 @@ class WaterPatches:
         from .water_kernel import write_water
 
         stage = sim_utils.get_current_stage(fabric=True)
+        if self.foam_on:
+            try:
+                return self._update_gpu_foam(stage, sea, t, plot_xy, sea_offset)
+            except Exception as err:                     # foam is decoration: say so once and draw without it
+                print(f"[water] foam drawing failed, drawing without foam: {type(err).__name__}: {err}", flush=True)
+                self.foam_on = False
         # every water mesh at once, on the GPU; selected each frame since Fabric may move its storage
         self._selection = stage.SelectPrims(               # kept: the kernel follows pointers it owns
             require_attrs=[
@@ -167,3 +192,32 @@ class WaterPatches:
             raise RuntimeError(f"Fabric returned {env_of.size} water meshes, expected {len(self.env_ids)}")
         write_water(points, normals, env_of, self.grid.shape[0], self.grid, sea.waves,
                     plot_xy, sea_offset[:, :2], t)
+
+    def _update_gpu_foam(self, stage, sea, t: float, plot_xy: torch.Tensor, sea_offset: torch.Tensor) -> None:
+        """As _update_gpu, plus per-vertex foam colours (primvars:displayColor) from water_kernel.write_water_foam."""
+        import warp as wp
+
+        from .water_kernel import write_water_foam
+
+        self._selection = stage.SelectPrims(
+            require_attrs=[
+                (usdrt.Sdf.ValueTypeNames.Point3fArray, "points", usdrt.Usd.Access.ReadWrite),
+                (usdrt.Sdf.ValueTypeNames.Float3Array, "normals", usdrt.Usd.Access.ReadWrite),
+                (usdrt.Sdf.ValueTypeNames.Color3fArray, "primvars:displayColor", usdrt.Usd.Access.ReadWrite),
+                (usdrt.Sdf.ValueTypeNames.Int, "mmws:waterEnv", usdrt.Usd.Access.Read),
+            ],
+            device=str(self.device),
+        )
+        points = wp.fabricarrayarray(data=self._selection, attrib="points", dtype=wp.vec3)
+        normals = wp.fabricarrayarray(data=self._selection, attrib="normals", dtype=wp.vec3)
+        colors = wp.fabricarrayarray(data=self._selection, attrib="primvars:displayColor", dtype=wp.vec3)
+        env_of = wp.fabricarray(data=self._selection, attrib="mmws:waterEnv", dtype=wp.int32)
+        if env_of.size != len(self.env_ids):
+            raise RuntimeError(f"Fabric returned {env_of.size} water meshes with a displayColor array, expected "
+                               f"{len(self.env_ids)}")
+        if self._foam is None:
+            self._foam = torch.zeros(max(self.env_ids) + 1, self.grid.shape[0], device=self.device, dtype=torch.float32)
+        dt = 0.0 if self._last_t is None else max(t - self._last_t, 0.0)
+        self._last_t = t
+        write_water_foam(points, normals, colors, env_of, self._foam, self.grid.shape[0], self.grid, sea.waves,
+                         plot_xy, sea_offset[:, :2], t, dt, deep=self.deep)

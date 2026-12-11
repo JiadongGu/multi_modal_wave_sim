@@ -31,7 +31,13 @@ def create_water(env: "UsvManagerEnv", env_ids=None) -> None:
     n = env.scene.num_envs
     env.water = WaterPatches(list(range(min(env.cfg.draw_water_envs, n))), env.cfg.water_patch_size,
                              env.cfg.water_resolution, env.cfg.recenter_radius, env.scene.env_origins.device,
-                             gpu=env.cfg.water_gpu, stretch=getattr(env.cfg, "water_stretch", 0.0))
+                             gpu=env.cfg.water_gpu, stretch=getattr(env.cfg, "water_stretch", 0.0),
+                             roughness=getattr(env.cfg, "water_roughness", None),
+                             foam=getattr(env.cfg, "water_foam", False))
+    if getattr(env.cfg, "sky", None) is not None:          # render-only: painted sky texture on the dome, sun aimed
+        import isaaclab.sim as sim_utils
+        from usv_lab.tasks.sky import apply_sky
+        print(f"[sky] {apply_sky(sim_utils.get_current_stage(), env.cfg.sky)}", flush=True)
 
 
 def reset_boats(env: "UsvManagerEnv", env_ids) -> None:

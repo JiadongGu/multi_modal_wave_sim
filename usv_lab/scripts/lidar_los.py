@@ -27,6 +27,7 @@ ours.add_argument("--seconds", type=float, default=20.0)
 ours.add_argument("--seed", type=int, default=11)
 ours.add_argument("--lidar_height", type=float, default=None, help="above the calm waterline [m] (default: the task's)")
 ours.add_argument("--height", type=float, default=110.0, help="camera height above the boat [m]")
+ours.add_argument("--plain", action="store_true", help="the old look: no sky picture, water material or foam")
 ours.add_argument("--res", type=int, default=1100)
 ours.add_argument("--out", default=os.path.expanduser("~/videos/lidar_los.png"))
 mine, rest = ours.parse_known_args()
@@ -54,6 +55,9 @@ cfg.draw_water_envs = args.worlds
 cfg.seed = cfg.sea_seed = args.seed
 cfg.random_episode_start = False
 cfg.curriculum = None
+if not args.plain:                                           # render-only looks (sky.py, water_visual.py)
+    from usv_lab.tasks.sky import SkyCfg
+    cfg.sky, cfg.water_roughness, cfg.water_foam = SkyCfg(seed=args.seed % 97), 0.06, True
 cfg.scene.env_spacing = 7000.0
 cfg.water_patch_size, cfg.water_stretch, cfg.water_resolution = 6000.0, 5.5, 600
 from usv_core import sea_state  # noqa: E402
