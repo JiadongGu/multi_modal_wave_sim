@@ -20,7 +20,9 @@
    "--tag",
    "basic-calm-l06_sea0",
    "--out",
-   "~/eval/c3"
+   "~/eval/c3",
+   "--checkpoint",
+   "agent_34560.pt"
   ],
   "timeout_s": 2400
  },
@@ -45,7 +47,9 @@
    "--tag",
    "basic-waves-l06_sea0",
    "--out",
-   "~/eval/c3"
+   "~/eval/c3",
+   "--checkpoint",
+   "agent_34560.pt"
   ],
   "timeout_s": 2400
  },
@@ -70,7 +74,9 @@
    "--tag",
    "vopboth-calm-l06_sea0",
    "--out",
-   "~/eval/c3"
+   "~/eval/c3",
+   "--checkpoint",
+   "agent_34560.pt"
   ],
   "timeout_s": 2400
  },
@@ -95,7 +101,9 @@
    "--tag",
    "vopwave-waves-l06_sea0",
    "--out",
-   "~/eval/c3"
+   "~/eval/c3",
+   "--checkpoint",
+   "agent_34560.pt"
   ],
   "timeout_s": 2400
  },
@@ -206,212 +214,6 @@
   "timeout_s": 3600
  },
  {
-  "name": "c3 basic-calm-l06 ss2swell",
-  "kind": "eval",
-  "task": "Usv-Corridor-v0",
-  "script": "usv_lab/scripts/eval_task.py",
-  "args": [
-   "--task",
-   "Usv-Corridor-v0",
-   "--policy",
-   "trained",
-   "--run_index",
-   "0",
-   "--sea_state",
-   "2",
-   "--num_envs",
-   "512",
-   "--seed",
-   "11",
-   "--tag",
-   "basic-calm-l06_ss2swell",
-   "--out",
-   "~/eval/c3"
-  ],
-  "timeout_s": 2400
- },
- {
-  "name": "c3 basic-waves-l06 ss2swell",
-  "kind": "eval",
-  "task": "Usv-Corridor-Waves-v0",
-  "script": "usv_lab/scripts/eval_task.py",
-  "args": [
-   "--task",
-   "Usv-Corridor-Waves-v0",
-   "--policy",
-   "trained",
-   "--run_index",
-   "0",
-   "--sea_state",
-   "2",
-   "--num_envs",
-   "512",
-   "--seed",
-   "11",
-   "--tag",
-   "basic-waves-l06_ss2swell",
-   "--out",
-   "~/eval/c3"
-  ],
-  "timeout_s": 2400
- },
- {
-  "name": "c3 vopboth-calm-l06 ss2swell",
-  "kind": "eval",
-  "task": "Usv-Corridor-VOP-Both-v0",
-  "script": "usv_lab/scripts/eval_task.py",
-  "args": [
-   "--task",
-   "Usv-Corridor-VOP-Both-v0",
-   "--policy",
-   "trained",
-   "--run_index",
-   "0",
-   "--sea_state",
-   "2",
-   "--num_envs",
-   "512",
-   "--seed",
-   "11",
-   "--tag",
-   "vopboth-calm-l06_ss2swell",
-   "--out",
-   "~/eval/c3"
-  ],
-  "timeout_s": 2400
- },
- {
-  "name": "c3 vopwave-waves-l06 ss2swell",
-  "kind": "eval",
-  "task": "Usv-Corridor-Waves-VOP-Wave-v0",
-  "script": "usv_lab/scripts/eval_task.py",
-  "args": [
-   "--task",
-   "Usv-Corridor-Waves-VOP-Wave-v0",
-   "--policy",
-   "trained",
-   "--run_index",
-   "0",
-   "--sea_state",
-   "2",
-   "--num_envs",
-   "512",
-   "--seed",
-   "11",
-   "--tag",
-   "vopwave-waves-l06_ss2swell",
-   "--out",
-   "~/eval/c3"
-  ],
-  "timeout_s": 2400
- },
- {
-  "name": "c3 basic-waves-l14-s1 ss2swell",
-  "kind": "eval",
-  "task": "Usv-Corridor-Waves-v0",
-  "script": "usv_lab/scripts/eval_task.py",
-  "args": [
-   "--task",
-   "Usv-Corridor-Waves-v0",
-   "--policy",
-   "trained",
-   "--run",
-   "/home/multy-surya/IsaacLab/logs/skrl/usv_corridor_waves/2026-12-09_23-58-51_ppo_torch",
-   "--checkpoint",
-   "agent_57600.pt",
-   "--lidar_height",
-   "1.4",
-   "--sea_state",
-   "2",
-   "--num_envs",
-   "512",
-   "--seed",
-   "11",
-   "--tag",
-   "basic-waves-l14-s1_ss2swell",
-   "--out",
-   "~/eval/c3"
-  ],
-  "timeout_s": 2400
- },
- {
-  "name": "c3 basic-calm-l14-s1 ss2swell",
-  "kind": "eval",
-  "task": "Usv-Corridor-v0",
-  "script": "usv_lab/scripts/eval_task.py",
-  "args": [
-   "--task",
-   "Usv-Corridor-v0",
-   "--policy",
-   "trained",
-   "--run",
-   "/home/multy-surya/IsaacLab/logs/skrl/usv_corridor/2026-12-08_19-57-49_ppo_torch",
-   "--checkpoint",
-   "agent_76800.pt",
-   "--lidar_height",
-   "1.4",
-   "--sea_state",
-   "2",
-   "--num_envs",
-   "512",
-   "--seed",
-   "11",
-   "--tag",
-   "basic-calm-l14-s1_ss2swell",
-   "--out",
-   "~/eval/c3"
-  ],
-  "timeout_s": 2400
- },
- {
-  "name": "c3 safespeed-plain ss2swell",
-  "kind": "eval",
-  "task": "Usv-Corridor-v0",
-  "script": "usv_lab/scripts/eval_task.py",
-  "args": [
-   "--task",
-   "Usv-Corridor-v0",
-   "--policy",
-   "vo",
-   "--sea_state",
-   "2",
-   "--num_envs",
-   "128",
-   "--seed",
-   "11",
-   "--tag",
-   "safespeed-plain_ss2swell",
-   "--out",
-   "~/eval/c3"
-  ],
-  "timeout_s": 3600
- },
- {
-  "name": "c3 safespeed-waveaware ss2swell",
-  "kind": "eval",
-  "task": "Usv-Corridor-v0",
-  "script": "usv_lab/scripts/eval_task.py",
-  "args": [
-   "--task",
-   "Usv-Corridor-v0",
-   "--policy",
-   "vo",
-   "--vop_wave_k",
-   "1.9",
-   "--sea_state",
-   "2",
-   "--num_envs",
-   "128",
-   "--seed",
-   "11",
-   "--tag",
-   "safespeed-waveaware_ss2swell",
-   "--out",
-   "~/eval/c3"
-  ],
-  "timeout_s": 3600
- },
- {
   "name": "c3 basic-calm-l06 sea2w",
   "kind": "eval",
   "task": "Usv-Corridor-v0",
@@ -433,7 +235,9 @@
    "--tag",
    "basic-calm-l06_sea2w",
    "--out",
-   "~/eval/c3"
+   "~/eval/c3",
+   "--checkpoint",
+   "agent_34560.pt"
   ],
   "timeout_s": 2400
  },
@@ -459,7 +263,9 @@
    "--tag",
    "basic-waves-l06_sea2w",
    "--out",
-   "~/eval/c3"
+   "~/eval/c3",
+   "--checkpoint",
+   "agent_34560.pt"
   ],
   "timeout_s": 2400
  },
@@ -485,7 +291,9 @@
    "--tag",
    "vopboth-calm-l06_sea2w",
    "--out",
-   "~/eval/c3"
+   "~/eval/c3",
+   "--checkpoint",
+   "agent_34560.pt"
   ],
   "timeout_s": 2400
  },
@@ -511,7 +319,9 @@
    "--tag",
    "vopwave-waves-l06_sea2w",
    "--out",
-   "~/eval/c3"
+   "~/eval/c3",
+   "--checkpoint",
+   "agent_34560.pt"
   ],
   "timeout_s": 2400
  },
@@ -647,7 +457,9 @@
    "--tag",
    "basic-calm-l06_sea3w",
    "--out",
-   "~/eval/c3"
+   "~/eval/c3",
+   "--checkpoint",
+   "agent_34560.pt"
   ],
   "timeout_s": 2400
  },
@@ -673,7 +485,9 @@
    "--tag",
    "basic-waves-l06_sea3w",
    "--out",
-   "~/eval/c3"
+   "~/eval/c3",
+   "--checkpoint",
+   "agent_34560.pt"
   ],
   "timeout_s": 2400
  },
@@ -699,7 +513,9 @@
    "--tag",
    "vopboth-calm-l06_sea3w",
    "--out",
-   "~/eval/c3"
+   "~/eval/c3",
+   "--checkpoint",
+   "agent_34560.pt"
   ],
   "timeout_s": 2400
  },
@@ -725,7 +541,9 @@
    "--tag",
    "vopwave-waves-l06_sea3w",
    "--out",
-   "~/eval/c3"
+   "~/eval/c3",
+   "--checkpoint",
+   "agent_34560.pt"
   ],
   "timeout_s": 2400
  },
@@ -861,7 +679,9 @@
    "--tag",
    "basic-calm-l06_sea4w",
    "--out",
-   "~/eval/c3"
+   "~/eval/c3",
+   "--checkpoint",
+   "agent_34560.pt"
   ],
   "timeout_s": 2400
  },
@@ -887,7 +707,9 @@
    "--tag",
    "basic-waves-l06_sea4w",
    "--out",
-   "~/eval/c3"
+   "~/eval/c3",
+   "--checkpoint",
+   "agent_34560.pt"
   ],
   "timeout_s": 2400
  },
@@ -913,7 +735,9 @@
    "--tag",
    "vopboth-calm-l06_sea4w",
    "--out",
-   "~/eval/c3"
+   "~/eval/c3",
+   "--checkpoint",
+   "agent_34560.pt"
   ],
   "timeout_s": 2400
  },
@@ -939,7 +763,9 @@
    "--tag",
    "vopwave-waves-l06_sea4w",
    "--out",
-   "~/eval/c3"
+   "~/eval/c3",
+   "--checkpoint",
+   "agent_34560.pt"
   ],
   "timeout_s": 2400
  },
@@ -1075,7 +901,9 @@
    "--tag",
    "basic-calm-l06_sea5w",
    "--out",
-   "~/eval/c3"
+   "~/eval/c3",
+   "--checkpoint",
+   "agent_34560.pt"
   ],
   "timeout_s": 2400
  },
@@ -1101,7 +929,9 @@
    "--tag",
    "basic-waves-l06_sea5w",
    "--out",
-   "~/eval/c3"
+   "~/eval/c3",
+   "--checkpoint",
+   "agent_34560.pt"
   ],
   "timeout_s": 2400
  },
@@ -1127,7 +957,9 @@
    "--tag",
    "vopboth-calm-l06_sea5w",
    "--out",
-   "~/eval/c3"
+   "~/eval/c3",
+   "--checkpoint",
+   "agent_34560.pt"
   ],
   "timeout_s": 2400
  },
@@ -1153,7 +985,9 @@
    "--tag",
    "vopwave-waves-l06_sea5w",
    "--out",
-   "~/eval/c3"
+   "~/eval/c3",
+   "--checkpoint",
+   "agent_34560.pt"
   ],
   "timeout_s": 2400
  },
@@ -1266,5 +1100,107 @@
    "~/eval/c3"
   ],
   "timeout_s": 3600
+ },
+ {
+  "name": "c3 basic-calm-l06-final sea0",
+  "kind": "eval",
+  "task": "Usv-Corridor-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Corridor-v0",
+   "--policy",
+   "trained",
+   "--run_index",
+   "0",
+   "--sea_state",
+   "0",
+   "--num_envs",
+   "512",
+   "--seed",
+   "11",
+   "--tag",
+   "basic-calm-l06-final_sea0",
+   "--out",
+   "~/eval/c3"
+  ],
+  "timeout_s": 2400
+ },
+ {
+  "name": "c3 basic-calm-l06-final sea4w",
+  "kind": "eval",
+  "task": "Usv-Corridor-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Corridor-v0",
+   "--policy",
+   "trained",
+   "--run_index",
+   "0",
+   "--sea_state",
+   "4",
+   "--wind",
+   "--num_envs",
+   "512",
+   "--seed",
+   "11",
+   "--tag",
+   "basic-calm-l06-final_sea4w",
+   "--out",
+   "~/eval/c3"
+  ],
+  "timeout_s": 2400
+ },
+ {
+  "name": "c3 basic-waves-l06-final sea0",
+  "kind": "eval",
+  "task": "Usv-Corridor-Waves-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Corridor-Waves-v0",
+   "--policy",
+   "trained",
+   "--run_index",
+   "0",
+   "--sea_state",
+   "0",
+   "--num_envs",
+   "512",
+   "--seed",
+   "11",
+   "--tag",
+   "basic-waves-l06-final_sea0",
+   "--out",
+   "~/eval/c3"
+  ],
+  "timeout_s": 2400
+ },
+ {
+  "name": "c3 basic-waves-l06-final sea4w",
+  "kind": "eval",
+  "task": "Usv-Corridor-Waves-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Corridor-Waves-v0",
+   "--policy",
+   "trained",
+   "--run_index",
+   "0",
+   "--sea_state",
+   "4",
+   "--wind",
+   "--num_envs",
+   "512",
+   "--seed",
+   "11",
+   "--tag",
+   "basic-waves-l06-final_sea4w",
+   "--out",
+   "~/eval/c3"
+  ],
+  "timeout_s": 2400
  }
 ]

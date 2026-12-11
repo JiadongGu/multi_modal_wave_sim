@@ -90,15 +90,16 @@ def test_rebuilt_on_schedule_and_at_once_after_a_reset():
     env.common_step_counter = 3
     vop.vop_map(env)
     assert torch.equal(torch.nan_to_num(env._vop["lo"], nan=-9), torch.nan_to_num(first, nan=-9))
-    vop.vop_mark_reset(env, torch.tensor([2]))                             # world 2 reset: rebuilt now
+    vop.vop_mark_reset(env, torch.tensor([2]))                             # world 2 reset: neutral until the rebuild
     env.common_step_counter = 4
-    vop.vop_map(env)
+    m = vop.vop_map(env)
     others = torch.tensor([0, 1, 3, 4, 5, 6, 7])
     assert torch.equal(torch.nan_to_num(env._vop["lo"][others], nan=-9), torch.nan_to_num(first[others], nan=-9))
-    assert not bool(env._vop["dirty"].any())
+    assert bool((m[2, :72] == 0).all()) and bool((m[2, 72:] == 1).all())    # every speed allowed
+    assert float(vop.vop_reward(env)[2]) == 0.0
     env.common_step_counter = 15                                           # 0.5 s later: every world rebuilt
     vop.vop_map(env)
-    assert env._vop["built"] == 15
+    assert env._vop["built"] == 15 and not bool(env._vop["dirty"].any())
 
 
 def test_wave_aware_maps_mark_fewer_cells_safe():

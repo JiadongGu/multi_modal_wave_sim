@@ -6,8 +6,9 @@ Settings: env.cfg.vop (VopCfg, tasks/corridor_cfg.py). The map is the bow-relati
 keeps `margin` m off every wall, obstacle and traffic hull (traffic holding course) for `horizon` s. Wave-aware maps
 grow every shape by `wave_k * sqrt(Hs)` m (Hs: this world's significant wave height): the typical push of wind chop
 over ~5 s on this hull (tools/analysis/drift_wind.py, 10 Dec: mean drift after 5 s ~1.9 sqrt(Hs)).
-The map costs ~440 ms for 2,048 worlds on the lab GPU, so it is rebuilt every `period` s for every world, and at
-once for worlds that were just reset; between rebuilds the policy sees the last one (like a sensor at 2 Hz).
+The map costs ~440 ms for 2,048 worlds on the lab GPU, so it is rebuilt every `period` s for every world; between
+rebuilds the policy sees the last one (like a sensor at 2 Hz), and a world reset in between sees a neutral map
+(every speed allowed) until the next rebuild.
 """
 
 from __future__ import annotations
@@ -50,7 +51,13 @@ def vop_labels(env: "UsvManagerEnv") -> dict:
         rows = torch.arange(n, device=dev)
         cache["built"] = step
     else:
-        rows = cache["dirty"].nonzero().squeeze(-1)
+        # A world reset since the last rebuild gets a neutral map (every speed allowed: no penalty, no false alarm)
+        # until the next scheduled one, at most `period` later. Rebuilding those few worlds at once on every step cost
+        # far more than their share: paired Study C trainings fell from ~5 to ~2 it/s (11 Dec).
+        d = cache["dirty"]
+        if bool(d.any()):
+            cache["lo"][d], cache["hi"][d] = 0.0, c.v_max
+        rows = torch.zeros(0, dtype=torch.long, device=dev)
     if rows.numel():
         s = env.boat_state()
         q = s.quat[rows]

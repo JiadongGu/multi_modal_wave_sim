@@ -1,42 +1,5 @@
 [
  {
-  "name": "video usv_corridor_waves sea state 4 wind wide",
-  "kind": "other",
-  "task": "Usv-Corridor-v0",
-  "script": "usv_lab/scripts/video_transit.py",
-  "args": [
-   "--task",
-   "Usv-Corridor-v0",
-   "--checkpoint",
-   "latest:usv_corridor_waves:0",
-   "--label",
-   "PPO trained in waves (lidar 0.6 m)",
-   "--sea_state",
-   "4",
-   "--wind",
-   "--worlds",
-   "12",
-   "--seconds",
-   "100",
-   "--seed",
-   "61",
-   "--eye",
-   "-45",
-   "0",
-   "45",
-   "--aim",
-   "40",
-   "0",
-   "0",
-   "--out",
-   "~/videos/c3_usv_corridor_waves_ss4w_wide.mp4"
-  ],
-  "timeout_s": 2400,
-  "media": [
-   "~/videos/c3_usv_corridor_waves_ss4w_wide.mp4"
-  ]
- },
- {
   "name": "video usv_corridor_waves_vop_wave sea state 4 wind wide",
   "kind": "other",
   "task": "Usv-Corridor-v0",
@@ -45,7 +8,7 @@
    "--task",
    "Usv-Corridor-v0",
    "--checkpoint",
-   "latest:usv_corridor_waves_vop_wave:0",
+   "/home/multy-surya/IsaacLab/logs/skrl/usv_corridor_waves_vop_wave/2026-12-11_01-45-50_ppo_torch/checkpoints/agent_34560.pt",
    "--label",
    "PPO + wave-aware safe-speed map",
    "--sea_state",
@@ -82,7 +45,7 @@
    "--task",
    "Usv-Corridor-v0",
    "--checkpoint",
-   "latest:usv_corridor_waves_vop_wave:0",
+   "/home/multy-surya/IsaacLab/logs/skrl/usv_corridor_waves_vop_wave/2026-12-11_01-45-50_ppo_torch/checkpoints/agent_34560.pt",
    "--label",
    "PPO + wave-aware safe-speed map",
    "--sea_state",
@@ -119,7 +82,7 @@
    "--task",
    "Usv-Corridor-v0",
    "--checkpoint",
-   "latest:usv_corridor_vop_both:0",
+   "/home/multy-surya/IsaacLab/logs/skrl/usv_corridor_vop_both/2026-12-11_01-45-38_ppo_torch/checkpoints/agent_34560.pt",
    "--label",
    "PPO + safe-speed map (calm-trained)",
    "--sea_state",
@@ -145,166 +108,6 @@
   "timeout_s": 2400,
   "media": [
    "~/videos/c3_usv_corridor_vop_both_ss2w_wide.mp4"
-  ]
- },
- {
-  "name": "video usv_corridor sea state 2 wind wide",
-  "kind": "other",
-  "task": "Usv-Corridor-v0",
-  "script": "usv_lab/scripts/video_transit.py",
-  "args": [
-   "--task",
-   "Usv-Corridor-v0",
-   "--checkpoint",
-   "latest:usv_corridor:0",
-   "--label",
-   "PPO basic (calm-trained, lidar 0.6 m)",
-   "--sea_state",
-   "2",
-   "--wind",
-   "--worlds",
-   "12",
-   "--seconds",
-   "100",
-   "--seed",
-   "61",
-   "--eye",
-   "-45",
-   "0",
-   "45",
-   "--aim",
-   "40",
-   "0",
-   "0",
-   "--out",
-   "~/videos/c3_usv_corridor_ss2w_wide.mp4"
-  ],
-  "timeout_s": 2400,
-  "media": [
-   "~/videos/c3_usv_corridor_ss2w_wide.mp4"
-  ]
- },
- {
-  "name": "lidar LOS 0.6 m sea state 0",
-  "kind": "other",
-  "task": "Usv-Corridor-v0",
-  "script": "usv_lab/scripts/lidar_los.py",
-  "args": [
-   "--sea_state",
-   "0",
-   "--lidar_height",
-   "0.6",
-   "--worlds",
-   "4",
-   "--seconds",
-   "12",
-   "--seed",
-   "11",
-   "--out",
-   "~/videos/c3_los_0.6m_ss0.png"
-  ],
-  "timeout_s": 1200,
-  "media": [
-   "~/videos/c3_los_0.6m_ss0.png"
-  ]
- },
- {
-  "name": "lidar LOS 0.6 m sea state 2",
-  "kind": "other",
-  "task": "Usv-Corridor-v0",
-  "script": "usv_lab/scripts/lidar_los.py",
-  "args": [
-   "--sea_state",
-   "2",
-   "--wind",
-   "--lidar_height",
-   "0.6",
-   "--worlds",
-   "4",
-   "--seconds",
-   "12",
-   "--seed",
-   "11",
-   "--out",
-   "~/videos/c3_los_0.6m_ss2.png"
-  ],
-  "timeout_s": 1200,
-  "media": [
-   "~/videos/c3_los_0.6m_ss2.png"
-  ]
- },
- {
-  "name": "lidar LOS 0.6 m sea state 4",
-  "kind": "other",
-  "task": "Usv-Corridor-v0",
-  "script": "usv_lab/scripts/lidar_los.py",
-  "args": [
-   "--sea_state",
-   "4",
-   "--wind",
-   "--lidar_height",
-   "0.6",
-   "--worlds",
-   "4",
-   "--seconds",
-   "12",
-   "--seed",
-   "11",
-   "--out",
-   "~/videos/c3_los_0.6m_ss4.png"
-  ],
-  "timeout_s": 1200,
-  "media": [
-   "~/videos/c3_los_0.6m_ss4.png"
-  ]
- },
- {
-  "name": "lidar LOS 1.4 m sea state 0",
-  "kind": "other",
-  "task": "Usv-Corridor-v0",
-  "script": "usv_lab/scripts/lidar_los.py",
-  "args": [
-   "--sea_state",
-   "0",
-   "--lidar_height",
-   "1.4",
-   "--worlds",
-   "4",
-   "--seconds",
-   "12",
-   "--seed",
-   "11",
-   "--out",
-   "~/videos/c3_los_1.4m_ss0.png"
-  ],
-  "timeout_s": 1200,
-  "media": [
-   "~/videos/c3_los_1.4m_ss0.png"
-  ]
- },
- {
-  "name": "lidar LOS 1.4 m sea state 4",
-  "kind": "other",
-  "task": "Usv-Corridor-v0",
-  "script": "usv_lab/scripts/lidar_los.py",
-  "args": [
-   "--sea_state",
-   "4",
-   "--wind",
-   "--lidar_height",
-   "1.4",
-   "--worlds",
-   "4",
-   "--seconds",
-   "12",
-   "--seed",
-   "11",
-   "--out",
-   "~/videos/c3_los_1.4m_ss4.png"
-  ],
-  "timeout_s": 1200,
-  "media": [
-   "~/videos/c3_los_1.4m_ss4.png"
   ]
  }
 ]
