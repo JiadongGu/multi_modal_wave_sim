@@ -139,9 +139,9 @@ def main():
                 if "buoy" in d:
                     buoy[i, j] = d["buoy"][0]
         fig, axes = plt.subplots(1, 2, figsize=(11, 0.55 * len(hs) + 1.8))
-        heat(axes[0], [f"{h} m" for h in hs], [("flat" if s == 0 else f"SS{s} chop") for s in ss], pooled,
+        heat(axes[0], [f"{h} m" for h in hs], [("flat" if s == 0 else f"SS{s}") for s in ss], pooled,
              "Obstacle beams seen (%), all kinds")
-        im = heat(axes[1], [f"{h} m" for h in hs], [("flat" if s == 0 else f"SS{s} chop") for s in ss], buoy, "Buoy beams seen (%)")
+        im = heat(axes[1], [f"{h} m" for h in hs], [("flat" if s == 0 else f"SS{s}") for s in ss], buoy, "Buoy beams seen (%)")
         fig.colorbar(im, ax=axes), fig.savefig(local / "heat_elev_sensor.png", dpi=140, bbox_inches="tight"), plt.close(fig)
     # 4. VOP-Nav: success and collisions, basic vs both, by sea
     pairs = [("basic-calm-l06", "vopboth-calm-l06"), ("basic-waves-l06", "vopwave-waves-l06")]
