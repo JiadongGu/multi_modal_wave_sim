@@ -99,6 +99,7 @@ def _water_foam_kernel(
     colors: wp.fabricarrayarray(dtype=wp.vec3),
     env_of: wp.fabricarray(dtype=wp.int32),
     foam: wp.array2d(dtype=float),
+    fine: wp.array(dtype=float),
     grid: wp.array(dtype=wp.vec2),
     centre: wp.array(dtype=wp.vec2),
     offset: wp.array(dtype=wp.vec2),
@@ -136,16 +137,33 @@ def _water_foam_kernel(
     foam[e, j] = f
     points[i][j] = wp.vec3(local[0], local[1], eta)
     normals[i][j] = wp.normalize(wp.vec3(-sx, -sy, 1.0))
-    colors[i][j] = deep * (1.0 - f) + wp.vec3(0.9, 0.92, 0.95) * f
+    shown = f * fine[j]                                  # coarse far cells: a whitecap is smaller than a cell
+    colors[i][j] = deep * (1.0 - shown) + wp.vec3(0.9, 0.92, 0.95) * shown
+
+
+def foam_fineness(grid: torch.Tensor, cell: float = 1.5) -> torch.Tensor:
+    """[M] 1 where the grid's local spacing is under `cell` m, falling as cell / spacing (to 0.05) beyond: whitecaps are
+    a few metres across, so on a coarse far cell (the stretched grid reaches ~50 m) one would paint a white tile."""
+    xs = torch.unique(grid[:, 0])
+    gap = torch.diff(xs)
+    sp = torch.cat([gap[:1], torch.maximum(gap[:-1], gap[1:]), gap[-1:]])            # local spacing per x line
+    spx = sp[torch.searchsorted(xs, grid[:, 0].contiguous())]
+    spy = sp[torch.searchsorted(xs, grid[:, 1].clamp(xs[0], xs[-1]).contiguous())]
+    return (cell / torch.maximum(spx, spy).clamp_min(1e-6)).clamp(0.05, 1.0).float()
 
 
 def write_water_foam(points, normals, colors, env_of, foam: torch.Tensor, num_vertices: int, grid: torch.Tensor, waves,
-                     centre: torch.Tensor, offset: torch.Tensor, t: float, dt: float, deep=(0.0, 0.05, 0.12)) -> None:
-    """write_water plus per-vertex foam colours. foam: [envs, M] float32 torch tensor kept between frames (0 at start)."""
+                     centre: torch.Tensor, offset: torch.Tensor, t: float, dt: float, deep=(0.0, 0.05, 0.12),
+                     fine: torch.Tensor | None = None) -> None:
+    """write_water plus per-vertex foam colours. foam: [envs, M] float32 torch tensor kept between frames (0 at start);
+    fine: [M] foam_fineness (default: all 1)."""
     import math
     f = lambda x: wp.from_torch(x.float().contiguous())
     fade = math.exp(-max(dt, 0.0) / FOAM_DECAY) if dt > 0 else 0.0
-    inputs = [points, normals, colors, env_of, wp.from_torch(foam), _vec2(grid), _vec2(centre), _vec2(offset),
+    if fine is None:
+        fine = torch.ones(grid.shape[0], device=grid.device)
+    inputs = [points, normals, colors, env_of, wp.from_torch(foam), wp.from_torch(fine.float().contiguous()),
+              _vec2(grid), _vec2(centre), _vec2(offset),
               f(waves.amp), f(waves.k), f(waves.omega), f(waves.phase), f(waves.cos_dir), f(waves.sin_dir), float(t),
               float(fade), wp.vec3(*deep)]
     dim = (env_of.size, num_vertices)

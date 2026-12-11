@@ -216,8 +216,10 @@ class WaterPatches:
             raise RuntimeError(f"Fabric returned {env_of.size} water meshes with a displayColor array, expected "
                                f"{len(self.env_ids)}")
         if self._foam is None:
+            from .water_kernel import foam_fineness
             self._foam = torch.zeros(max(self.env_ids) + 1, self.grid.shape[0], device=self.device, dtype=torch.float32)
+            self._fine = foam_fineness(self.grid)
         dt = 0.0 if self._last_t is None else max(t - self._last_t, 0.0)
         self._last_t = t
         write_water_foam(points, normals, colors, env_of, self._foam, self.grid.shape[0], self.grid, sea.waves,
-                         plot_xy, sea_offset[:, :2], t, dt, deep=self.deep)
+                         plot_xy, sea_offset[:, :2], t, dt, deep=self.deep, fine=self._fine)
