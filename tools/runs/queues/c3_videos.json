@@ -257,5 +257,54 @@
   "media": [
    "~/videos/c3_los_0.6m_ss4.png"
   ]
+ },
+ {
+  "name": "lidar LOS 1.4 m sea state 0",
+  "kind": "other",
+  "task": "Usv-Corridor-v0",
+  "script": "usv_lab/scripts/lidar_los.py",
+  "args": [
+   "--sea_state",
+   "0",
+   "--lidar_height",
+   "1.4",
+   "--worlds",
+   "4",
+   "--seconds",
+   "12",
+   "--seed",
+   "11",
+   "--out",
+   "~/videos/c3_los_1.4m_ss0.png"
+  ],
+  "timeout_s": 1200,
+  "media": [
+   "~/videos/c3_los_1.4m_ss0.png"
+  ]
+ },
+ {
+  "name": "lidar LOS 1.4 m sea state 4",
+  "kind": "other",
+  "task": "Usv-Corridor-v0",
+  "script": "usv_lab/scripts/lidar_los.py",
+  "args": [
+   "--sea_state",
+   "4",
+   "--wind",
+   "--lidar_height",
+   "1.4",
+   "--worlds",
+   "4",
+   "--seconds",
+   "12",
+   "--seed",
+   "11",
+   "--out",
+   "~/videos/c3_los_1.4m_ss4.png"
+  ],
+  "timeout_s": 1200,
+  "media": [
+   "~/videos/c3_los_1.4m_ss4.png"
+  ]
  }
 ]
