@@ -49,6 +49,8 @@ ours.add_argument("--band", type=float, default=0.0, help="highest wave frequenc
 ours.add_argument("--waves", type=int, default=0, help="wave components (default 32)")
 ours.add_argument("--busy", action="store_true", help="corridor: the top of the task's ranges (6 traffic boats, 4-5 "
                   "fairway intrusions): more to dodge")
+ours.add_argument("--lidar_height", type=float, default=None, help="corridor lidar height above the calm waterline "
+                  "[m]; use the height the policy trained with (1.4 before 10 Dec, 0.6 after)")
 ours.add_argument("--task", default="Usv-Transit-v0", help="any registered Usv-Transit*/Usv-Corridor* task; must match the checkpoint's observations (e.g. Usv-Corridor-VOP-Both-v0 for a safe-speed-map policy)")
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
@@ -88,6 +90,9 @@ if look["sky"]:
     from usv_lab.tasks.sky import SkyCfg
     cfg.sky = SkyCfg(seed=args.seed % 97)
 cfg.water_roughness, cfg.water_foam = look["mat"], look["foam"]
+if args.lidar_height is not None and getattr(cfg, "lidar", None) is not None:
+    m = cfg.lidar.mount
+    cfg.lidar.mount = (m[0], m[1], args.lidar_height + 0.1)            # COM_BELOW_WATER (corridor_cfg.py)
 if args.busy and getattr(cfg, "corridor", None) is not None:
     cfg.corridor.traffic.count = (cfg.corridor.traffic.count[1],) * 2
     cfg.corridor.channel.intrusions = (max(cfg.corridor.channel.intrusions[1] - 1, 0), cfg.corridor.channel.intrusions[1])
