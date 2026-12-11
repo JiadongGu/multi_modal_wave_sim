@@ -274,7 +274,18 @@ Status in brackets.
    61/57/54/39/25; curriculum 2->5 65/62/52/39/24 (wave policies 1800 it; SS3, SS4 one seed). Training in
    waves doubles-to-triples success at SS3-5; SS3 costs nothing in calm water; SS4 / curriculum lose ~10 points
    there. Lidar returns on water: 9.5 % at SS4, 22 % at SS5. Report: claude.ai artifact "Corridor in Waves".
-   Next: second seeds SS3/SS4; study B (obstacle transfer); study C (safe speeds as reward / input / both)]
+   Study C + lidar height (10-11 Dec; lidar now 0.6 m, was 1.4 m and blind to 1 m buoys). Policies compared at
+   34,560 of 57,600 steps (time budget), 512 boats, flat / SS2-5 wind, goal %: basic calm 62/46/18/5/4; basic
+   waves 0/0/0/0/0 (still on the short-channel curriculum at that step; full budget: flat 48, SS4 0); VOP both
+   (map input + penalty, weight 1) calm 12/6/2/0/0, 63 % time-outs: the penalty taught it to hang back; VOP both
+   with wave-aware map (margin 1.9 sqrt(Hs)) in waves 52/31/10/2/0, fewest collisions of any policy (10 % flat)
+   but 39-58 % time-outs. SafeSpeedPilot plain 91/72/52/41/38, wave-aware 91/61/41/30/16 (the wider margin hurts).
+   Lidar height: 0.6 m returns water on 43 % of beams at SS4 (1.4 m: 10 %); full-budget policies at SS4: 0.6 m
+   calm 4, waves 0; 1.4 m calm 21, waves 38 (the 0.6 m waves run only reached sea level 2.16 vs 3.3; one seed).
+   Sensor grid (out/sweeps/lidar_heights_all.txt): 1.0 m sees all buoys in flat water and 75 % of obstacle beams
+   at SS4. Report: claude.ai artifact "Corridor Maps and Lidar"; figures tools/analysis/c3_report.py.
+   Next: 1.0 m lidar in waves (Usv-Corridor-Waves-L10-v0); retune the map penalty against waiting; second
+   seeds; map policies at full budget; study B (obstacle transfer)]
 5. Stage 1 and the shortcut in the corridor on the lab (2,048 worlds).
 6. VOP-Net (stage 2), then stage 3. Compare against the acceptance test.
 

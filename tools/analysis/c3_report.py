@@ -18,11 +18,15 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "tools"))
 from wandb_sync import LAB, api_key  # noqa: E402
 
-CONDS = [("sea0", "flat"), ("ss2swell", "SS2 swell"), ("sea2w", "SS2 chop"), ("sea3w", "SS3"), ("sea4w", "SS4"), ("sea5w", "SS5")]
-NAMES = {"basic-calm-l06": "basic, trained calm (lidar 0.6 m)", "basic-waves-l06": "basic, trained in waves (lidar 0.6 m)",
-         "vopboth-calm-l06": "VOP-Nav both, trained calm", "vopwave-waves-l06": "VOP-Nav both + wave-aware map, trained in waves",
-         "basic-waves-l14-s1": "basic, trained in waves (lidar 1.4 m)", "basic-calm-l14-s1": "basic, trained calm (lidar 1.4 m)",
-         "safespeed-plain": "SafeSpeedPilot, plain map", "safespeed-waveaware": "SafeSpeedPilot, wave-aware map"}
+CONDS = [("sea0", "flat"), ("sea2w", "SS2 chop"), ("sea3w", "SS3"), ("sea4w", "SS4"), ("sea5w", "SS5")]
+NAMES = {"basic-calm-l06": "basic, trained calm (0.6 m), 34,560 steps", "basic-waves-l06": "basic, trained in waves (0.6 m), 34,560 steps",
+         "vopboth-calm-l06": "VOP-Nav both, trained calm, 34,560 steps", "vopwave-waves-l06": "VOP-Nav both + wave-aware map, in waves, 34,560 steps",
+         "basic-waves-l14-s1": "basic, trained in waves (1.4 m), full 57,600", "basic-calm-l14-s1": "basic, trained calm (1.4 m), full 76,800",
+         "safespeed-plain": "SafeSpeedPilot, plain map", "safespeed-waveaware": "SafeSpeedPilot, wave-aware map",
+         "basic-calm-l06-final": "basic, trained calm (0.6 m), full 57,600 steps",
+         "basic-waves-l06-final": "basic, trained in waves (0.6 m), full 57,600 steps"}
+# Study C policies are compared at checkpoint agent_34560 (60 % of the planned 57,600 steps; 11 Dec time budget); the
+# basic 0.6 m runs also have full-budget rows ("-final"). The 1.4 m runs are full-budget runs from 8-9 Dec.
 KEYS = ["success_pct", "collision_pct", "timeout_pct", "time_to_goal_s", "mean_speed_ms", "speed_weighted_success_pct",
         "collision_traffic_pct", "collision_obstacle_pct", "min_clearance_m", "roll_rms_deg", "lidar_water_pct", "success_ci95"]
 T_REF = 45.0
@@ -56,6 +60,8 @@ def breaking(points):
     if pts[0][1] < 50:
         return f"<{pts[0][0]}"
     for (x0, s0), (x1, s1) in zip(pts, pts[1:]):
+        if s0 >= 50 > s1 and x1 - x0 > 2:
+            return None                                       # crossing inside an untested gap (flat -> SS4 only)
         if s0 >= 50 > s1:
             return round(x0 + (s0 - 50) / (s0 - s1) * (x1 - x0), 1)
     return f">{pts[-1][0]}"
@@ -110,14 +116,15 @@ def main():
     get = lambda who, cond, k="success_pct": (res[(who, cond)].get(k) if (who, cond) in res else None)
     G = lambda whos_, k="success_pct": np.array([[np.nan if get(w, c, k) is None else get(w, c, k) for c, _ in CONDS] for w in whos_], float)
     # 1. trained sea x tested sea (lidar 0.6 m, plus the 1.4 m ones and SafeSpeedPilot as references)
-    rows = [w for w in ("basic-calm-l06", "basic-waves-l06", "vopboth-calm-l06", "vopwave-waves-l06", "safespeed-plain",
+    rows = [w for w in ("basic-calm-l06", "basic-waves-l06", "vopboth-calm-l06", "vopwave-waves-l06", "basic-waves-l14-s1", "safespeed-plain",
                         "safespeed-waveaware") if w in whos]
     if rows:
         fig, ax = plt.subplots(figsize=(10, 0.6 * len(rows) + 1.6))
         im = heat(ax, [NAMES[r] for r in rows], [n for _, n in CONDS], G(rows), "Reached the goal (%): policy x tested sea")
         fig.colorbar(im, ax=ax), fig.tight_layout(), fig.savefig(local / "heat_sea.png", dpi=140), plt.close(fig)
     # 2. elevation, policy: same training, lidar 0.6 vs 1.4 m
-    er = [w for w in ("basic-calm-l06", "basic-calm-l14-s1", "basic-waves-l06", "basic-waves-l14-s1") if w in whos]
+    # full-budget runs on both sides (the 0.6 m waves run at 34,560 steps had not yet left the short-channel curriculum)
+    er = [w for w in ("basic-calm-l06-final", "basic-calm-l14-s1", "basic-waves-l06-final", "basic-waves-l14-s1") if w in whos]
     if er:
         fig, ax = plt.subplots(figsize=(10, 0.6 * len(er) + 1.6))
         im = heat(ax, [NAMES[r] for r in er], [n for _, n in CONDS], G(er), "Lidar height: reached the goal (%)")
@@ -156,6 +163,21 @@ def main():
     axes[0].legend(fontsize=7)
     fig.suptitle("VOP-Nav in the corridor: safe-speed map as input + reward vs basic")
     fig.tight_layout(), fig.savefig(local / "vop.png", dpi=140), plt.close(fig)
+    # 5. outcomes: goal / collision / time-out, flat and SS4
+    ow = [w for w in NAMES if (w, "sea0") in res]
+    fig, axes = plt.subplots(1, 2, figsize=(12, 0.42 * len(ow) + 1.6), sharey=True)
+    for ax, cond, title in zip(axes, ("sea0", "sea4w"), ("flat water", "sea state 4 (wind chop)")):
+        y = np.arange(len(ow))
+        left = np.zeros(len(ow))
+        for k, col, lab in (("success_pct", "#2e7d4f", "goal"), ("collision_pct", "#b5482f", "collision"),
+                            ("timeout_pct", "#9aa8b2", "time-out")):
+            v = np.array([np.nan_to_num(get(w, cond, k) if get(w, cond, k) is not None else np.nan) for w in ow])
+            ax.barh(y, v, left=left, color=col, label=lab)
+            left += v
+        ax.set_yticks(y, [NAMES[w] for w in ow], fontsize=8), ax.invert_yaxis(), ax.set_xlim(0, 100)
+        ax.set_title(title, fontsize=10), ax.set_xlabel("% of 512 boats")
+    axes[1].legend(fontsize=8, loc="lower right")
+    fig.tight_layout(), fig.savefig(local / "outcomes.png", dpi=140), plt.close(fig)
     # tables
     md = ["| Policy / controller | " + " | ".join(n for _, n in CONDS) + " | Breaks at sea state | Safe-and-fast flat / SS4 |",
           "|---|" + "---|" * (len(CONDS) + 2)]

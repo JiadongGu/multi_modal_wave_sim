@@ -71,7 +71,7 @@ def vop_labels(env: "UsvManagerEnv") -> dict:
 
 
 def vop_mark_reset(env: "UsvManagerEnv", ids: torch.Tensor) -> None:
-    """Worlds just reset: their next map is rebuilt at once (called by mdp.place_corridor)."""
+    """Worlds just reset: they see a neutral map until the next scheduled rebuild (called by mdp.place_corridor)."""
     cache = getattr(env, "_vop", None)
     if cache is not None:
         cache["dirty"][ids] = True
