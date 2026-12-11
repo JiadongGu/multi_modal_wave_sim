@@ -28,7 +28,7 @@ ours.add_argument("--seed", type=int, default=11)
 ours.add_argument("--lidar_height", type=float, default=None, help="above the calm waterline [m] (default: the task's)")
 ours.add_argument("--height", type=float, default=110.0, help="camera height above the boat [m]")
 ours.add_argument("--plain", action="store_true", help="the old look (same as --look plain)")
-ours.add_argument("--look", default="sky_foam", choices=["plain", "sky", "sky_mat", "sky_foam", "full"],
+ours.add_argument("--look", default="plain_foam", choices=["plain", "plain_foam", "sky", "sky_mat", "sky_foam", "full"],
                   help="render-only look: sky picture, water material, foam (see LOOKS)")
 ours.add_argument("--res", type=int, default=1100)
 ours.add_argument("--out", default=os.path.expanduser("~/videos/lidar_los.png"))
@@ -62,6 +62,7 @@ LOOKS = {   # render-only looks to compare (10 Dec): sky picture, water material
     "sky": dict(sky=True, mat=None, foam=False),
     "sky_mat": dict(sky=True, mat=0.06, foam=False),
     "sky_foam": dict(sky=True, mat=None, foam=dict(accel=0.45, span=0.2, alpha=0.55)),
+    "plain_foam": dict(sky=False, mat=None, foam=dict(accel=0.45, span=0.2, alpha=0.55)),   # Jiadong's pick, 10 Dec
     "full": dict(sky=True, mat=0.06, foam=True),
 }
 look = LOOKS["plain" if args.plain else args.look]          # render-only (sky.py, water_visual.py)

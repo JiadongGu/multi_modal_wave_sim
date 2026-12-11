@@ -38,7 +38,7 @@ ours.add_argument("--spacing", type=float, default=7000.0, help="world spacing [
 ours.add_argument("--water", type=float, default=6000.0, help="drawn water patch [m] (0: the task's); with --stretch it "
                   "reaches the horizon")
 ours.add_argument("--plain", action="store_true", help="the old look (same as --look plain)")
-ours.add_argument("--look", default="sky_foam", choices=["plain", "sky", "sky_mat", "sky_foam", "full"],
+ours.add_argument("--look", default="plain_foam", choices=["plain", "plain_foam", "sky", "sky_mat", "sky_foam", "full"],
                   help="render-only look: sky picture, water material, foam (see LOOKS)")
 ours.add_argument("--stretch", type=float, default=5.5, help="graded water grid (water_visual.py): ~0.7 m cells at the "
                   "boat, ~55 m at a 6 km patch's edge (600 x 600); 0: even cells")
@@ -80,6 +80,7 @@ LOOKS = {   # render-only looks to compare (10 Dec): sky picture, water material
     "sky": dict(sky=True, mat=None, foam=False),
     "sky_mat": dict(sky=True, mat=0.06, foam=False),
     "sky_foam": dict(sky=True, mat=None, foam=dict(accel=0.45, span=0.2, alpha=0.55)),
+    "plain_foam": dict(sky=False, mat=None, foam=dict(accel=0.45, span=0.2, alpha=0.55)),   # Jiadong's pick, 10 Dec
     "full": dict(sky=True, mat=0.06, foam=True),
 }
 look = LOOKS["plain" if args.plain else args.look]          # render-only (sky.py, water_visual.py)
