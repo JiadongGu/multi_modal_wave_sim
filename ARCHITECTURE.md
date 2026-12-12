@@ -369,6 +369,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-12: tools/analysis/lh_report.py (lidar study heatmaps: height x tested sea per seed and mean; trained x tested at the picked height; W&B lidar-height-study).
 - 2026-12-12: eval_task takes the run folder's experiment from the task's agent yaml (its fixed table missed the L10/L14 tasks and every 1.0 / 1.4 m test crashed); lidar_study pick needs every height complete, evalq --skip_done, chain resumes at a stage (lidar_study.sh <stage> <T0>).
 - 2026-12-11: lidar height study: corridor_cfg._lidar_at(h) and Usv-Corridor[-SS3|-SS4|-Waves]-L10/-L14-v0 (1.0 / 1.4 m; plain tasks 0.6 m; log folders usv_corridor[_<sea>]_l10/_l14); tools/runs/lidar_study.py (round-1/2 queues, runs found by seed in params/agent.yaml, smoke check of the saved lidar height, best height by mean goal rate) + test_lidar_study.py; tools/runs/chains/lidar_study.sh (smoke -> SS3 x 3 heights x 2 seeds -> tests -> pick -> calm/SS4/curriculum at the pick -> tests); video_transit --lidar_height.
 - 2026-12-11: mdp/vop.py: a world reset between 2 Hz map rebuilds sees a neutral map (every speed allowed) until the next rebuild, instead of an immediate per-world rebuild (paired trainings fell to ~2 it/s); video_transit.py --task takes any registered Usv task (VOP policies need their own task's 360 inputs); tools/analysis/c3_report.py (Study C + lidar height: heat_sea, heat_elev_policy/sensor, vop, outcomes, tables; W&B c3-corridor); queues c2_pair1/2, c3_eval, c3_videos.
