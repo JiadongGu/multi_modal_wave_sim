@@ -107,7 +107,10 @@ if args.width is not None or args.traffic is not None:
 
 run = None
 if args.policy == "trained":
-    runs = sorted(glob.glob(os.path.expanduser(f"~/IsaacLab/logs/skrl/{EXPERIMENT[args.task]}/*/")))
+    # the log folder comes from the task's own agent yaml (the table above is only a fallback; new tasks crashed here
+    # before, 12 Dec); with --run it is not needed at all
+    exp = agent_cfg["agent"]["experiment"].get("directory") or EXPERIMENT.get(args.task, "")
+    runs = [] if args.run else sorted(glob.glob(os.path.expanduser(f"~/IsaacLab/logs/skrl/{exp}/*/")))
     run = (args.run or (runs[-1 - args.run_index] if len(runs) > args.run_index else "")).rstrip("/")
     if not run:
         sys.exit(f"no trained run for {args.task}")

@@ -98,9 +98,9 @@ def test_pick_needs_complete_rows_and_takes_best_mean():
                 res[("ss3", h, s, c)] = {"success_pct": base + s}
     best, scores = ls.pick(res)
     assert best == 1.0 and abs(scores[1.0] - 46.5) < 1e-9
-    del res[("ss3", 1.0, 2, "sea5w")]                      # an incomplete row is not a candidate
+    del res[("ss3", 1.0, 2, "sea5w")]                      # one missing test: no pick at all (12 Dec)
     best, scores = ls.pick(res)
-    assert best == 1.4 and 1.0 not in scores
+    assert best is None and 1.0 not in scores and set(scores) == {0.6, 1.4}
 
 
 def test_results_parse_tags(tmp_path):

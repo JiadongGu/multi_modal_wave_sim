@@ -8,7 +8,7 @@ trained x tested table. Every policy is tested on 512 boats at flat / SS2-5 wind
     python3 tools/runs/lidar_study.py train1 --out q.json            # round 1 training queue
     python3 tools/runs/lidar_study.py smoke --out q.json             # 2-iteration smoke of two new tasks
     python3 tools/runs/lidar_study.py check --since <stamp>          # the smoke runs carry the right lidar height
-    python3 tools/runs/lidar_study.py evalq --round 1 --since <stamp> --out q.json
+    python3 tools/runs/lidar_study.py evalq --round 1 --since <stamp> --out q.json [--skip_done]
     python3 tools/runs/lidar_study.py pick                           # prints the table, writes ~/runs/lidar_study_pick.json
     python3 tools/runs/lidar_study.py train2 --out q.json            # round 2 at the picked height
     python3 tools/runs/lidar_study.py evalq --round 2 --since <stamp> --out q.json
@@ -125,7 +125,9 @@ def pick(res: dict) -> tuple[float | None, dict]:
         vals = [res[("ss3", h, s, c)]["success_pct"] for s in SEEDS1 for c, _, _ in TESTS if ("ss3", h, s, c) in res]
         if len(vals) == len(SEEDS1) * len(TESTS):
             scores[h] = sum(vals) / len(vals)
-    best = max(scores, key=scores.get) if scores else None
+    # every height must be complete: a crashed test must stop the study, not quietly hand the pick to the heights that
+    # ran (12 Dec: the 1.0 / 1.4 m tests crashed and 0.6 m was picked as the only complete row)
+    best = max(scores, key=scores.get) if len(scores) == len(HEIGHTS) else None
     return best, scores
 
 
@@ -136,6 +138,7 @@ def main() -> int:
     ap.add_argument("--since", default="")
     ap.add_argument("--round", type=int, default=1)
     ap.add_argument("--height", type=float, default=None, help="train2 / evalq 2: override the picked height")
+    ap.add_argument("--skip_done", action="store_true", help="evalq: leave out tests whose result is already in ~/eval/lh")
     a = ap.parse_args()
 
     def write(jobs):
@@ -163,6 +166,9 @@ def main() -> int:
     elif a.cmd == "evalq":
         runs = round1() if a.round == 1 else round2(picked())
         jobs, missing = eval_jobs(runs, a.since)
+        if a.skip_done:
+            done = {f"lh-{k[0]}-h{int(round(k[1] * 10)):02d}-s{k[2]}_{k[3]}" for k in results()}
+            jobs = [j for j in jobs if j["args"][j["args"].index("--tag") + 1] not in done]
         for m in missing:
             print(f"missing (no finished run since {a.since}): {m}")
         write(jobs)
@@ -172,7 +178,7 @@ def main() -> int:
         for h, s in sorted(scores.items()):
             print(f"lidar {h} m: mean goal {s:.1f} % (flat, SS2-5; seeds {SEEDS1})")
         if best is None:
-            print("no complete height: nothing picked")
+            print(f"incomplete: {sorted(set(HEIGHTS) - set(scores))} m lack full results; nothing picked")
             return 1
         PICK.write_text(json.dumps({"height": best, "scores": {str(k): v for k, v in scores.items()}}))
         print(f"picked {best} m -> {PICK}")
