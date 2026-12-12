@@ -284,8 +284,12 @@ Status in brackets.
    calm 4, waves 0; 1.4 m calm 21, waves 38 (the 0.6 m waves run only reached sea level 2.16 vs 3.3; one seed).
    Sensor grid (out/sweeps/lidar_heights_all.txt): 1.0 m sees all buoys in flat water and 75 % of obstacle beams
    at SS4. Report: claude.ai artifact "Corridor Maps and Lidar"; figures tools/analysis/c3_report.py.
-   Next: 1.0 m lidar in waves (Usv-Corridor-Waves-L10-v0); retune the map penalty against waiting; second
-   seeds; map policies at full budget; study B (obstacle transfer)]
+   Lidar height study (11-12 Dec, controlled: fixed SS3, 57,600 steps, seeds 1-2, tools/runs/lidar_study.py):
+   mean goal % over flat/SS2-5: 0.6 m 49.3, 1.0 m 37.1 (seed 2 weak), 1.4 m 50.2 -> 0.6 and 1.4 m tie; 0.6 m better
+   at SS5 (23 vs 14), 1.4 m at SS3 (58 vs 52). Trained x tested at 1.4 m: calm 64/55/38/11/1, fixed SS3 76/69/59/
+   34/12 (seed 2: 73/67/57/40/15), fixed SS4 61/57/54/39/25, curriculum 58/58/50/38/28. Training at SS3 is the best
+   all-round choice; SS4 / curriculum trade ~15 points in calm water for ~10-15 at SS5. Figures tools/analysis/lh_report.py.
+   Next: retune the map penalty against waiting; map policies at full budget; study B (obstacle transfer)]
 5. Stage 1 and the shortcut in the corridor on the lab (2,048 worlds).
 6. VOP-Net (stage 2), then stage 3. Compare against the acceptance test.
 
