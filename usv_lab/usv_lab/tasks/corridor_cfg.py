@@ -241,8 +241,48 @@ class CorridorWavesVopWaveEnvCfg(CorridorWavesEnvCfg):
     observations: VopObservationsCfg = VopObservationsCfg()
 
 
+def _lidar_at(height: float) -> LidarCfg:
+    """The corridor lidar with its centre `height` m above the calm waterline (everything else as CorridorEnvCfg)."""
+    return LidarCfg(channels=1, vertical_fov=(0.0, 0.0), horizontal_res=9.0, max_range=60.0,
+                    mount=(0.0, 0.0, height + COM_BELOW_WATER), level=True, update_period=0.1, noise_std=0.05, dropout=0.01)
+
+
+# Lidar height study (11 Dec): every training sea at 1.0 m (-L10) and 1.4 m (-L14); 0.6 m is the plain task.
+@configclass
+class CorridorL10EnvCfg(CorridorEnvCfg):
+    lidar: LidarCfg = _lidar_at(1.0)
+
+
+@configclass
+class CorridorSS3L10EnvCfg(CorridorSS3EnvCfg):
+    lidar: LidarCfg = _lidar_at(1.0)
+
+
+@configclass
+class CorridorSS4L10EnvCfg(CorridorSS4EnvCfg):
+    lidar: LidarCfg = _lidar_at(1.0)
+
+
 @configclass
 class CorridorWavesL10EnvCfg(CorridorWavesEnvCfg):
-    lidar: LidarCfg = LidarCfg(channels=1, vertical_fov=(0.0, 0.0), horizontal_res=9.0, max_range=60.0,
-                               mount=(0.0, 0.0, 1.0 + COM_BELOW_WATER), level=True, update_period=0.1,
-                               noise_std=0.05, dropout=0.01)
+    lidar: LidarCfg = _lidar_at(1.0)
+
+
+@configclass
+class CorridorL14EnvCfg(CorridorEnvCfg):
+    lidar: LidarCfg = _lidar_at(1.4)
+
+
+@configclass
+class CorridorSS3L14EnvCfg(CorridorSS3EnvCfg):
+    lidar: LidarCfg = _lidar_at(1.4)
+
+
+@configclass
+class CorridorSS4L14EnvCfg(CorridorSS4EnvCfg):
+    lidar: LidarCfg = _lidar_at(1.4)
+
+
+@configclass
+class CorridorWavesL14EnvCfg(CorridorWavesEnvCfg):
+    lidar: LidarCfg = _lidar_at(1.4)

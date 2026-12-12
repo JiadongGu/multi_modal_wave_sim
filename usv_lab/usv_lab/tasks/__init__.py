@@ -154,10 +154,13 @@ gym.register(
             "skrl_cfg_entry_point": f"{__name__}.agents:skrl_corridor_waves_vop_wave_ppo.yaml"},
 )
 
-gym.register(
-    id="Usv-Corridor-Waves-L10-v0",
-    entry_point=f"{__name__}.usv_manager_env:UsvManagerEnv",
-    disable_env_checker=True,
-    kwargs={"env_cfg_entry_point": f"{__name__}.corridor_cfg:CorridorWavesL10EnvCfg",
-            "skrl_cfg_entry_point": f"{__name__}.agents:skrl_corridor_waves_l10_ppo.yaml"},
-)
+# Lidar height study (11 Dec): Usv-Corridor[-SS3|-SS4|-Waves]-L10/-L14-v0 (lidar 1.0 / 1.4 m; plain tasks 0.6 m).
+for _sea, _cls in (("", ""), ("SS3-", "SS3"), ("SS4-", "SS4"), ("Waves-", "Waves")):
+    for _h in ("L10", "L14"):
+        gym.register(
+            id=f"Usv-Corridor-{_sea}{_h}-v0",
+            entry_point=f"{__name__}.usv_manager_env:UsvManagerEnv",
+            disable_env_checker=True,
+            kwargs={"env_cfg_entry_point": f"{__name__}.corridor_cfg:Corridor{_cls}{_h}EnvCfg",
+                    "skrl_cfg_entry_point": f"{__name__}.agents:skrl_corridor_{_sea.lower().replace('-', '_')}{_h.lower()}_ppo.yaml"},
+        )

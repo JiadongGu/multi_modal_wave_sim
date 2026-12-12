@@ -24,7 +24,8 @@ NAMES = {"basic-calm-l06": "basic, trained calm (0.6 m), 34,560 steps", "basic-w
          "basic-waves-l14-s1": "basic, trained in waves (1.4 m), full 57,600", "basic-calm-l14-s1": "basic, trained calm (1.4 m), full 76,800",
          "safespeed-plain": "SafeSpeedPilot, plain map", "safespeed-waveaware": "SafeSpeedPilot, wave-aware map",
          "basic-calm-l06-final": "basic, trained calm (0.6 m), full 57,600 steps",
-         "basic-waves-l06-final": "basic, trained in waves (0.6 m), full 57,600 steps"}
+         "basic-waves-l06-final": "basic, trained in waves (0.6 m), full 57,600 steps",
+         "basic-ss3-l14": "basic, trained fixed SS3 (1.4 m), full 57,600", "basic-ss4-l14": "basic, trained fixed SS4 (1.4 m), full 57,600"}
 # Study C policies are compared at checkpoint agent_34560 (60 % of the planned 57,600 steps; 11 Dec time budget); the
 # basic 0.6 m runs also have full-budget rows ("-final"). The 1.4 m runs are full-budget runs from 8-9 Dec.
 KEYS = ["success_pct", "collision_pct", "timeout_pct", "time_to_goal_s", "mean_speed_ms", "speed_weighted_success_pct",
@@ -116,8 +117,10 @@ def main():
     get = lambda who, cond, k="success_pct": (res[(who, cond)].get(k) if (who, cond) in res else None)
     G = lambda whos_, k="success_pct": np.array([[np.nan if get(w, c, k) is None else get(w, c, k) for c, _ in CONDS] for w in whos_], float)
     # 1. trained sea x tested sea (lidar 0.6 m, plus the 1.4 m ones and SafeSpeedPilot as references)
-    rows = [w for w in ("basic-calm-l06", "basic-waves-l06", "vopboth-calm-l06", "vopwave-waves-l06", "basic-waves-l14-s1", "safespeed-plain",
-                        "safespeed-waveaware") if w in whos]
+    # full-budget basic policies by training sea (0.6 m, then 1.4 m), the map policies (34,560 steps only), the controllers
+    rows = [w for w in ("basic-calm-l06-final", "basic-waves-l06-final", "basic-calm-l14-s1", "basic-ss3-l14", "basic-ss4-l14",
+                        "basic-waves-l14-s1", "vopboth-calm-l06", "vopwave-waves-l06", "safespeed-plain", "safespeed-waveaware")
+            if w in whos]
     if rows:
         fig, ax = plt.subplots(figsize=(10, 0.6 * len(rows) + 1.6))
         im = heat(ax, [NAMES[r] for r in rows], [n for _, n in CONDS], G(rows), "Reached the goal (%): policy x tested sea")
