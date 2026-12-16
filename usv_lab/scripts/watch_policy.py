@@ -70,6 +70,8 @@ from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
 launcher_argv, sys.argv = sys.argv, sys.argv[:1]
 cfg, agent_cfg = resolve_task_config(args.task, "skrl_cfg_entry_point")
 sys.argv = launcher_argv
+# the task's training log folder, read now: the runner below points the agent's own folder at logs/skrl/watch
+EXP = agent_cfg["agent"]["experiment"].get("directory") or EXPERIMENT.get(args.task, "")
 cfg.scene.num_envs = args.num_envs
 cfg.draw_water_envs = args.num_envs
 cfg.random_episode_start = False
@@ -100,8 +102,7 @@ if args.traffic_level is not None and getattr(cfg, "traffic", None) is not None 
 def newest_checkpoint():
     if args.checkpoint:
         return os.path.expanduser(args.checkpoint)
-    exp = agent_cfg["agent"]["experiment"].get("directory") or EXPERIMENT.get(args.task, "")
-    runs = sorted(glob.glob(os.path.expanduser(f"~/IsaacLab/logs/skrl/{exp}/*/")))
+    runs = sorted(glob.glob(os.path.expanduser(f"~/IsaacLab/logs/skrl/{EXP}/*/")))
     for run in reversed(runs):
         ckpts = glob.glob(os.path.join(run, "checkpoints", "agent_*.pt"))
         if ckpts:
