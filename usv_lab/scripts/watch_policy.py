@@ -39,6 +39,9 @@ ours.add_argument("--task", default="Usv-Refuel-v0", help="any registered Usv ta
 ours.add_argument("--checkpoint", default=None, help="play this agent_*.pt and never reload (default: newest of the task)")
 ours.add_argument("--camera", action="store_true", help="keep each boat's own camera (128 x 96, on the hull; the corridor "
                   "turns it off): V switches the view to the followed boat's camera and back")
+ours.add_argument("--cam_res", type=int, nargs=2, default=None, help="with --camera: sensor width height (default 128 96)")
+ours.add_argument("--cam_dump", type=float, default=0.0, help="with --camera: every this many seconds, save the followed "
+                  "boat's camera image (what a policy would get) to ~/runs/cam/boat<k>.png")
 ours.add_argument("--water", type=float, default=6000.0, help="drawn water patch [m] per boat (0: the task's 80 m); "
                   "graded like the videos, so the cameras see sea to the horizon, not the patch edge")
 ours.add_argument("--stretch", type=float, default=5.5, help="graded water grid (water_visual.py): fine at the boat")
@@ -85,6 +88,8 @@ if args.camera and getattr(cfg.scene, "top_cam", "absent") is None:
     cfg.scene.top_cam = f.default_factory() if callable(f.default_factory) else copy.deepcopy(f.default)
     if hasattr(args, "enable_cameras"):
         args.enable_cameras = True
+    if args.cam_res:
+        cfg.scene.top_cam.width, cfg.scene.top_cam.height = args.cam_res
 if not args.plain:
     cfg.water_foam = dict(accel=0.45, span=0.2, alpha=0.55)            # the videos' look (render only)
 if not args.treadmill:
@@ -277,6 +282,15 @@ with launch_simulation(cfg, args):
                 draw_target()
             if shapes is not None:
                 draw_shapes()
+            if args.camera and args.cam_dump and now - view.get("dumped", 0.0) > args.cam_dump:
+                view["dumped"] = now
+                try:
+                    import imageio.v2 as imageio
+                    rgb = u.scene["top_cam"].data.output["rgb"][view["world"], ..., :3].cpu().numpy()
+                    os.makedirs(os.path.expanduser("~/runs/cam"), exist_ok=True)
+                    imageio.imwrite(os.path.expanduser(f"~/runs/cam/boat{view['world']}.png"), rgb)
+                except Exception as err:                    # a viewer extra: report, never stop
+                    print(f"WATCH camera dump failed: {err}", flush=True)
             if view.pop("reset", False):
                 focus, heading = None, None                                 # re-centre on the chosen boat
             if not view["follow"]:
