@@ -39,6 +39,9 @@ ours.add_argument("--task", default="Usv-Refuel-v0", help="any registered Usv ta
 ours.add_argument("--checkpoint", default=None, help="play this agent_*.pt and never reload (default: newest of the task)")
 ours.add_argument("--camera", action="store_true", help="keep each boat's own camera (128 x 96, on the hull; the corridor "
                   "turns it off): V switches the view to the followed boat's camera and back")
+ours.add_argument("--water", type=float, default=6000.0, help="drawn water patch [m] per boat (0: the task's 80 m); "
+                  "graded like the videos, so the cameras see sea to the horizon, not the patch edge")
+ours.add_argument("--stretch", type=float, default=5.5, help="graded water grid (water_visual.py): fine at the boat")
 ours.add_argument("--plain", action="store_true", help="the old water look (default: plain + subtle foam, as the videos)")
 ours.add_argument("--num_envs", type=int, default=4)
 ours.add_argument("--sea_state", type=int, default=None)
@@ -89,6 +92,11 @@ if not args.treadmill:
     # apart so a boat never sails into a neighbour's tile; the drawn water follows its boat either way.
     cfg.recenter_radius = 400.0
     cfg.scene.env_spacing = 1000.0
+if args.water:                                                      # as video_transit.py: visual only
+    cfg.water_patch_size = args.water
+    cfg.water_stretch = args.stretch
+    cfg.water_resolution = 600 if args.stretch > 0 else max(cfg.water_resolution, int(args.water))
+    cfg.scene.env_spacing = max(cfg.scene.env_spacing, args.water + 1000.0)   # neighbours' patches never overlap
 if getattr(cfg, "curriculum", None) is not None:
     cfg.curriculum = None
 if args.sea_state is not None:
