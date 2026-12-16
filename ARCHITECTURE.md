@@ -369,6 +369,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-16: watch_policy.py --camera: keeps each boat's camera (the corridor turns it off); V switches the viewport to the followed boat's camera and back.
 - 2026-12-16: bench.py --lidar_channels / --lidar_vfov / --lidar_hres (3D lidar cost); queue lidar3d_cost (corridor, 2,048 boats, 1-32 rings); lidar_study.py --seed / --seas for round 2; chain tools/runs/chains/seeds2.sh (3D lidar cost with the viewer paused, then seed-2 trainings with the viewer following them, then tests); lh_report shows every seed per row.
 - 2026-12-16: watch_policy.py: any Usv task (log folder from its agent yaml), --checkpoint (fixed policy), corridor channel drawn as markers, videos' water look by default (--plain for the old one).
 - 2026-12-12: tools/analysis/lh_report.py (lidar study heatmaps: height x tested sea per seed and mean; trained x tested at the picked height; W&B lidar-height-study).

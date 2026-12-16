@@ -3,6 +3,7 @@
     DISPLAY=:0 ./isaaclab.sh -p <repo>/usv_lab/scripts/watch_policy.py --task Usv-Refuel-v0 --visualizer kit [--num_envs 4]
         [--sea_state 3] [--reload_s 60]
     ... --task Usv-Corridor-SS3-L14-v0 --checkpoint <run>/checkpoints/agent_57600.pt   # a fixed policy; channel drawn
+    ... --camera                                                     # keep the boats' cameras; V looks through one
 
 Runs beside training (its own small process, a few worlds), so training stays headless and full speed. Every
 --reload_s seconds it looks for a newer checkpoint in the newest skrl run of the task and loads it; the window title
@@ -36,6 +37,8 @@ EXPERIMENT = {"Usv-HoldCourse-v0": "usv_hold_course", "Usv-StationKeep-v0": "usv
 ours = argparse.ArgumentParser(add_help=False)
 ours.add_argument("--task", default="Usv-Refuel-v0", help="any registered Usv task (its log folder comes from its agent yaml)")
 ours.add_argument("--checkpoint", default=None, help="play this agent_*.pt and never reload (default: newest of the task)")
+ours.add_argument("--camera", action="store_true", help="keep each boat's own camera (128 x 96, on the hull; the corridor "
+                  "turns it off): V switches the view to the followed boat's camera and back")
 ours.add_argument("--plain", action="store_true", help="the old water look (default: plain + subtle foam, as the videos)")
 ours.add_argument("--num_envs", type=int, default=4)
 ours.add_argument("--sea_state", type=int, default=None)
@@ -70,6 +73,13 @@ sys.argv = launcher_argv
 cfg.scene.num_envs = args.num_envs
 cfg.draw_water_envs = args.num_envs
 cfg.random_episode_start = False
+if args.camera and getattr(cfg.scene, "top_cam", "absent") is None:
+    import copy
+    from usv_lab.tasks.usv_env_cfg import UsvSceneCfg
+    f = UsvSceneCfg.__dataclass_fields__["top_cam"]                  # the boat camera every scene declares by default
+    cfg.scene.top_cam = f.default_factory() if callable(f.default_factory) else copy.deepcopy(f.default)
+    if hasattr(args, "enable_cameras"):
+        args.enable_cameras = True
 if not args.plain:
     cfg.water_foam = dict(accel=0.45, span=0.2, alpha=0.55)            # the videos' look (render only)
 if not args.treadmill:
@@ -117,7 +127,16 @@ with launch_simulation(cfg, args):
     obs, _ = wrapped.reset()
     eye_b, aim_b = torch.tensor(args.eye, device=u.device), torch.tensor(args.aim, device=u.device)
     focus, heading = None, None
-    view = {"follow": not args.free, "world": 0}
+    view = {"follow": not args.free, "world": 0, "boat_cam": False}
+
+    def set_view_camera():                                  # the viewport looks through the boat camera, or the chase one
+        try:
+            from omni.kit.viewport.utility import get_active_viewport
+            vp = get_active_viewport()
+            vp.camera_path = (f"/World/envs/env_{view['world']}/Boat/top_cam" if view["boat_cam"]
+                              else "/OmniverseKit_Persp")
+        except Exception as err:                            # cosmetics: never stop the viewer for them
+            print(f"WATCH could not switch the view camera: {err}", flush=True)
 
     import carb.input
     import omni.appwindow
@@ -133,6 +152,13 @@ with launch_simulation(cfg, args):
                 view["world"] = (view["world"] + 1) % u.num_envs
                 changed = True
                 print(f"WATCH camera: following world {view['world']}", flush=True)
+                if view["boat_cam"]:
+                    set_view_camera()
+            elif event.input.name == "V" and args.camera:
+                view["boat_cam"] = not view["boat_cam"]
+                set_view_camera()
+                print(f"WATCH view: {'boat ' + str(view['world']) + ' camera' if view['boat_cam'] else 'chase camera'}",
+                      flush=True)
         if changed:
             view["reset"] = True
         return True
@@ -217,7 +243,8 @@ with launch_simulation(cfg, args):
     keyboard_in = carb.input.acquire_input_interface()
     keyboard = omni.appwindow.get_default_app_window().get_keyboard()
     keyboard_sub = keyboard_in.subscribe_to_keyboard_events(keyboard, on_key)
-    print("WATCH keys: C = follow / free camera, N = next world", flush=True)
+    print("WATCH keys: C = follow / free camera, N = next world" + (", V = boat camera / chase" if args.camera else ""),
+          flush=True)
     while True:
         now = time.time()
         if now - last_check > args.reload_s:
