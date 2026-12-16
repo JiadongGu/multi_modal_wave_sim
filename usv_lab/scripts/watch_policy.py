@@ -40,6 +40,8 @@ ours.add_argument("--checkpoint", default=None, help="play this agent_*.pt and n
 ours.add_argument("--camera", action="store_true", help="keep each boat's own camera (128 x 96, on the hull; the corridor "
                   "turns it off): V switches the view to the followed boat's camera and back")
 ours.add_argument("--cam_res", type=int, nargs=2, default=None, help="with --camera: sensor width height (default 128 96)")
+ours.add_argument("--cam_fov", type=float, default=0.0, help="with --camera: horizontal field of view [deg] (default ~47); "
+                  "the vertical one follows from the image's aspect")
 ours.add_argument("--cam_dump", type=float, default=0.0, help="with --camera: every this many seconds, save the followed "
                   "boat's camera image (what a policy would get) to ~/runs/cam/boat<k>.png")
 ours.add_argument("--water", type=float, default=6000.0, help="drawn water patch [m] per boat (0: the task's 80 m); "
@@ -90,6 +92,11 @@ if args.camera and getattr(cfg.scene, "top_cam", "absent") is None:
         args.enable_cameras = True
     if args.cam_res:
         cfg.scene.top_cam.width, cfg.scene.top_cam.height = args.cam_res
+    if args.cam_fov:                                                 # pinhole: f = aperture / (2 tan(fov / 2))
+        sp = cfg.scene.top_cam.spawn
+        sp.focal_length = sp.horizontal_aperture / (2 * math.tan(math.radians(args.cam_fov) / 2))
+        print(f"WATCH camera {cfg.scene.top_cam.width} x {cfg.scene.top_cam.height}, {args.cam_fov:.0f} deg wide "
+              f"(focal {sp.focal_length:.2f} mm)", flush=True)
 if not args.plain:
     cfg.water_foam = dict(accel=0.45, span=0.2, alpha=0.55)            # the videos' look (render only)
 if not args.treadmill:
