@@ -1,0 +1,117 @@
+[
+ {
+  "name": "eval Usv-Refuel-Residual-v0 v4 mid agent_19200 sea state 3",
+  "kind": "eval",
+  "task": "Usv-Refuel-Residual-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-Residual-v0",
+   "--policy",
+   "trained",
+   "--run",
+   "~/IsaacLab/logs/skrl/usv_refuel_residual/2026-12-01_22-04-17_ppo_torch",
+   "--checkpoint",
+   "agent_19200.pt",
+   "--sea_state",
+   "3"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Refuel-Residual-v0 v4 mid agent_19200 sea state 5",
+  "kind": "eval",
+  "task": "Usv-Refuel-Residual-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-Residual-v0",
+   "--policy",
+   "trained",
+   "--run",
+   "~/IsaacLab/logs/skrl/usv_refuel_residual/2026-12-01_22-04-17_ppo_torch",
+   "--checkpoint",
+   "agent_19200.pt",
+   "--sea_state",
+   "5"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "train Usv-Refuel-Residual-v0 v5 overnight (correction -0.1, promote 0.8; 2400 it)",
+  "kind": "train",
+  "task": "Usv-Refuel-Residual-v0",
+  "script": "usv_lab/scripts/train_residual.py",
+  "args": [
+   "--rl_library",
+   "skrl",
+   "--task",
+   "Usv-Refuel-Residual-v0",
+   "--num_envs",
+   "1024",
+   "--max_iterations",
+   "2400"
+  ],
+  "timeout_s": 9000
+ },
+ {
+  "name": "eval Usv-Refuel-Residual-v0 v5 sea state 3",
+  "kind": "eval",
+  "task": "Usv-Refuel-Residual-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-Residual-v0",
+   "--policy",
+   "trained",
+   "--sea_state",
+   "3"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Refuel-Residual-v0 v5 sea state 4",
+  "kind": "eval",
+  "task": "Usv-Refuel-Residual-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-Residual-v0",
+   "--policy",
+   "trained",
+   "--sea_state",
+   "4"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Refuel-Residual-v0 v5 sea state 5",
+  "kind": "eval",
+  "task": "Usv-Refuel-Residual-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-Residual-v0",
+   "--policy",
+   "trained",
+   "--sea_state",
+   "5"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Refuel-Residual-v0 v5 sea state 6",
+  "kind": "eval",
+  "task": "Usv-Refuel-Residual-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-Residual-v0",
+   "--policy",
+   "trained",
+   "--sea_state",
+   "6"
+  ],
+  "timeout_s": 900
+ }
+]

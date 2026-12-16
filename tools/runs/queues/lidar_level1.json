@@ -1,0 +1,33 @@
+[
+ {
+  "name": "check lidar warp vs torch 2048 boats SS0/3/5 (hull-fixed)",
+  "kind": "check",
+  "task": "none",
+  "script": "usv_lab/scripts/check_lidar_warp.py",
+  "args": [
+   "--boats",
+   "2048",
+   "--seas",
+   "0",
+   "3",
+   "5"
+  ],
+  "timeout_s": 1800
+ },
+ {
+  "name": "check lidar warp vs torch 2048 boats SS0/3/5 (level 2D mode)",
+  "kind": "check",
+  "task": "none",
+  "script": "usv_lab/scripts/check_lidar_warp.py",
+  "args": [
+   "--boats",
+   "2048",
+   "--seas",
+   "0",
+   "3",
+   "5",
+   "--level"
+  ],
+  "timeout_s": 1800
+ }
+]

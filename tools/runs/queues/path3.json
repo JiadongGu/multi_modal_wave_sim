@@ -1,0 +1,32 @@
+[
+ {
+  "name": "train Usv-PathFollow-v0 gamma 0.998, 2048 worlds (1200 it)",
+  "kind": "train",
+  "task": "Usv-PathFollow-v0",
+  "script": "isaaclab:train",
+  "args": [
+   "--rl_library",
+   "skrl",
+   "--task",
+   "Usv-PathFollow-v0",
+   "--num_envs",
+   "2048",
+   "--max_iterations",
+   "1200"
+  ],
+  "timeout_s": 9000
+ },
+ {
+  "name": "eval Usv-PathFollow-v0 gamma 0.998",
+  "kind": "eval",
+  "task": "Usv-PathFollow-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-PathFollow-v0",
+   "--policy",
+   "trained"
+  ],
+  "timeout_s": 900
+ }
+]

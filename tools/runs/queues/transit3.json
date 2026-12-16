@@ -1,0 +1,49 @@
+[
+ {
+  "name": "train Usv-Transit-v0 v3 4096 worlds (traffic curriculum, 1200 it)",
+  "kind": "train",
+  "task": "Usv-Transit-v0",
+  "script": "isaaclab:train",
+  "args": [
+   "--rl_library",
+   "skrl",
+   "--task",
+   "Usv-Transit-v0",
+   "--num_envs",
+   "4096",
+   "--max_iterations",
+   "1200"
+  ],
+  "timeout_s": 9000
+ },
+ {
+  "name": "eval Usv-Transit-v0 v3 sea state 3",
+  "kind": "eval",
+  "task": "Usv-Transit-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Transit-v0",
+   "--policy",
+   "trained",
+   "--sea_state",
+   "3"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Transit-v0 v3 sea state 5",
+  "kind": "eval",
+  "task": "Usv-Transit-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Transit-v0",
+   "--policy",
+   "trained",
+   "--sea_state",
+   "5"
+  ],
+  "timeout_s": 900
+ }
+]

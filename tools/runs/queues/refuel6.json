@@ -1,0 +1,49 @@
+[
+ {
+  "name": "eval Usv-Refuel-Residual-v0 random corrections sea state 3",
+  "kind": "eval",
+  "task": "Usv-Refuel-Residual-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-Residual-v0",
+   "--policy",
+   "random",
+   "--sea_state",
+   "3"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "diag residual v3 early agent_3840 sea state 3",
+  "kind": "diag",
+  "task": "Usv-Refuel-Residual-v0",
+  "script": "usv_lab/scripts/diag_refuel.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-Residual-v0",
+   "--run",
+   "~/IsaacLab/logs/skrl/usv_refuel_residual/2026-12-01_21-12-24_ppo_torch",
+   "--checkpoint",
+   "agent_3840.pt",
+   "--sea_state",
+   "3"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "diag residual v3 final sea state 3",
+  "kind": "diag",
+  "task": "Usv-Refuel-Residual-v0",
+  "script": "usv_lab/scripts/diag_refuel.py",
+  "args": [
+   "--task",
+   "Usv-Refuel-Residual-v0",
+   "--run",
+   "~/IsaacLab/logs/skrl/usv_refuel_residual/2026-12-01_21-12-24_ppo_torch",
+   "--sea_state",
+   "3"
+  ],
+  "timeout_s": 900
+ }
+]

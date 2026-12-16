@@ -1,0 +1,51 @@
+[
+ {
+  "name": "train Usv-Transit-v0 v4-resume2 2048 worlds (from v4-resume agent_115200; +3600 it, traffic was 3.1 of 4)",
+  "kind": "train",
+  "task": "Usv-Transit-v0",
+  "script": "isaaclab:train",
+  "args": [
+   "--rl_library",
+   "skrl",
+   "--task",
+   "Usv-Transit-v0",
+   "--num_envs",
+   "2048",
+   "--max_iterations",
+   "3600",
+   "--checkpoint",
+   "/home/multy-surya/IsaacLab/logs/skrl/usv_transit/2026-12-03_15-49-37_ppo_torch/checkpoints/agent_115200.pt"
+  ],
+  "timeout_s": 20000
+ },
+ {
+  "name": "eval Usv-Transit-v0 trained sea state 3 (v4-resume2)",
+  "kind": "eval",
+  "task": "Usv-Transit-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Transit-v0",
+   "--policy",
+   "trained",
+   "--sea_state",
+   "3"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Transit-v0 trained sea state 5 (v4-resume2)",
+  "kind": "eval",
+  "task": "Usv-Transit-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Transit-v0",
+   "--policy",
+   "trained",
+   "--sea_state",
+   "5"
+  ],
+  "timeout_s": 900
+ }
+]

@@ -1,0 +1,16 @@
+[
+ {
+  "name": "obstacle checks (F1, F2, G2, F4, F5)",
+  "kind": "check",
+  "task": "Usv-Float-Obstacles-v0",
+  "script": "usv_lab/scripts/check_objects.py",
+  "args": [
+   "--out",
+   "~/runs_media/objects"
+  ],
+  "timeout_s": 900,
+  "media": [
+   "~/runs_media/objects/*.png"
+  ]
+ }
+]

@@ -1,0 +1,87 @@
+[
+ {
+  "name": "vischeck smoke Usv-Corridor-Waves-v0 64 worlds 5 it",
+  "kind": "smoke",
+  "task": "Usv-Corridor-Waves-v0",
+  "script": "isaaclab:train",
+  "args": [
+   "--rl_library",
+   "skrl",
+   "--task",
+   "Usv-Corridor-Waves-v0",
+   "--num_envs",
+   "64",
+   "--max_iterations",
+   "5"
+  ],
+  "timeout_s": 1500
+ },
+ {
+  "name": "vischeck eval calm s1 sea 3 wind 6 traffic 64 boats",
+  "kind": "eval",
+  "task": "Usv-Corridor-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Corridor-v0",
+   "--policy",
+   "trained",
+   "--run",
+   "/home/multy-surya/IsaacLab/logs/skrl/usv_corridor/2026-12-08_19-57-49_ppo_torch",
+   "--checkpoint",
+   "agent_76800.pt",
+   "--sea_state",
+   "3",
+   "--wind",
+   "--traffic",
+   "6",
+   "--num_envs",
+   "64",
+   "--seed",
+   "11",
+   "--tag",
+   "vischeck",
+   "--out",
+   "~/eval/vischeck"
+  ],
+  "timeout_s": 1500
+ },
+ {
+  "name": "vischeck video busy traffic sea 3 wind",
+  "kind": "other",
+  "task": "Usv-Corridor-v0",
+  "script": "usv_lab/scripts/video_transit.py",
+  "args": [
+   "--task",
+   "Usv-Corridor-v0",
+   "--checkpoint",
+   "/home/multy-surya/IsaacLab/logs/skrl/usv_corridor/2026-12-08_19-57-49_ppo_torch/checkpoints/agent_76800.pt",
+   "--label",
+   "traffic check (busy, sea state 3 chop)",
+   "--sea_state",
+   "3",
+   "--wind",
+   "--busy",
+   "--worlds",
+   "6",
+   "--seconds",
+   "60",
+   "--seed",
+   "51",
+   "--eye",
+   "-45",
+   "0",
+   "45",
+   "--aim",
+   "40",
+   "0",
+   "0",
+   "--out",
+   "~/videos/vischeck_busy_ss3w.mp4"
+  ],
+  "timeout_s": 1800,
+  "media": [
+   "~/videos/vischeck_busy_ss3w.mp4"
+  ]
+ }
+]

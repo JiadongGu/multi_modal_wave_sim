@@ -1,0 +1,13 @@
+[
+ {
+  "name": "traffic checks, waves (float64 attitude)",
+  "kind": "check",
+  "task": "Usv-Float-Traffic-v0",
+  "script": "usv_lab/scripts/check_traffic.py",
+  "args": [
+   "--sea",
+   "waves"
+  ],
+  "timeout_s": 900
+ }
+]

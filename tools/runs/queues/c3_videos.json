@@ -1,0 +1,113 @@
+[
+ {
+  "name": "video usv_corridor_waves_vop_wave sea state 4 wind wide",
+  "kind": "other",
+  "task": "Usv-Corridor-Waves-VOP-Wave-v0",
+  "script": "usv_lab/scripts/video_transit.py",
+  "args": [
+   "--task",
+   "Usv-Corridor-Waves-VOP-Wave-v0",
+   "--checkpoint",
+   "/home/multy-surya/IsaacLab/logs/skrl/usv_corridor_waves_vop_wave/2026-12-11_01-45-50_ppo_torch/checkpoints/agent_34560.pt",
+   "--label",
+   "PPO + wave-aware safe-speed map",
+   "--sea_state",
+   "4",
+   "--wind",
+   "--worlds",
+   "12",
+   "--seconds",
+   "100",
+   "--seed",
+   "61",
+   "--eye",
+   "-45",
+   "0",
+   "45",
+   "--aim",
+   "40",
+   "0",
+   "0",
+   "--out",
+   "~/videos/c3_usv_corridor_waves_vop_wave_ss4w_wide.mp4"
+  ],
+  "timeout_s": 2400,
+  "media": [
+   "~/videos/c3_usv_corridor_waves_vop_wave_ss4w_wide.mp4"
+  ]
+ },
+ {
+  "name": "video usv_corridor_waves_vop_wave sea state 4 wind close",
+  "kind": "other",
+  "task": "Usv-Corridor-Waves-VOP-Wave-v0",
+  "script": "usv_lab/scripts/video_transit.py",
+  "args": [
+   "--task",
+   "Usv-Corridor-Waves-VOP-Wave-v0",
+   "--checkpoint",
+   "/home/multy-surya/IsaacLab/logs/skrl/usv_corridor_waves_vop_wave/2026-12-11_01-45-50_ppo_torch/checkpoints/agent_34560.pt",
+   "--label",
+   "PPO + wave-aware safe-speed map",
+   "--sea_state",
+   "4",
+   "--wind",
+   "--worlds",
+   "4",
+   "--seconds",
+   "100",
+   "--seed",
+   "61",
+   "--eye",
+   "-14",
+   "-8",
+   "6",
+   "--aim",
+   "6",
+   "0",
+   "0",
+   "--out",
+   "~/videos/c3_usv_corridor_waves_vop_wave_ss4w_close.mp4"
+  ],
+  "timeout_s": 2400,
+  "media": [
+   "~/videos/c3_usv_corridor_waves_vop_wave_ss4w_close.mp4"
+  ]
+ },
+ {
+  "name": "video usv_corridor_vop_both sea state 2 wind wide",
+  "kind": "other",
+  "task": "Usv-Corridor-VOP-Both-v0",
+  "script": "usv_lab/scripts/video_transit.py",
+  "args": [
+   "--task",
+   "Usv-Corridor-VOP-Both-v0",
+   "--checkpoint",
+   "/home/multy-surya/IsaacLab/logs/skrl/usv_corridor_vop_both/2026-12-11_01-45-38_ppo_torch/checkpoints/agent_34560.pt",
+   "--label",
+   "PPO + safe-speed map (calm-trained)",
+   "--sea_state",
+   "2",
+   "--wind",
+   "--worlds",
+   "12",
+   "--seconds",
+   "100",
+   "--seed",
+   "61",
+   "--eye",
+   "-45",
+   "0",
+   "45",
+   "--aim",
+   "40",
+   "0",
+   "0",
+   "--out",
+   "~/videos/c3_usv_corridor_vop_both_ss2w_wide.mp4"
+  ],
+  "timeout_s": 2400,
+  "media": [
+   "~/videos/c3_usv_corridor_vop_both_ss2w_wide.mp4"
+  ]
+ }
+]

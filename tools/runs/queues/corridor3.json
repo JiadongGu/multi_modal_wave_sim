@@ -1,0 +1,32 @@
+[
+ {
+  "name": "eval Usv-Corridor-v0 TransitPilot exact shapes (hardened, full task)",
+  "kind": "eval",
+  "task": "Usv-Corridor-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Corridor-v0",
+   "--policy",
+   "autopilot",
+   "--sea_state",
+   "2"
+  ],
+  "timeout_s": 2400
+ },
+ {
+  "name": "eval Usv-Corridor-v0 SafeSpeedPilot (velocity obstacles) (hardened, full task)",
+  "kind": "eval",
+  "task": "Usv-Corridor-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Corridor-v0",
+   "--policy",
+   "vo",
+   "--sea_state",
+   "2"
+  ],
+  "timeout_s": 2400
+ }
+]

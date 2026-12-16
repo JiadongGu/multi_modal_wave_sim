@@ -1,0 +1,66 @@
+[
+ {
+  "name": "smoke Usv-Transit-Critic-v0 64 worlds 5 it (v5: critic group + separate value net)",
+  "kind": "train",
+  "task": "Usv-Transit-Critic-v0",
+  "script": "isaaclab:train",
+  "args": [
+   "--rl_library",
+   "skrl",
+   "--task",
+   "Usv-Transit-Critic-v0",
+   "--num_envs",
+   "64",
+   "--max_iterations",
+   "5"
+  ],
+  "timeout_s": 1200
+ },
+ {
+  "name": "train Usv-Transit-Critic-v0 v5 2048 worlds 2400 it (same budget as v4)",
+  "kind": "train",
+  "task": "Usv-Transit-Critic-v0",
+  "script": "isaaclab:train",
+  "args": [
+   "--rl_library",
+   "skrl",
+   "--task",
+   "Usv-Transit-Critic-v0",
+   "--num_envs",
+   "2048",
+   "--max_iterations",
+   "2400"
+  ],
+  "timeout_s": 14000
+ },
+ {
+  "name": "eval Usv-Transit-Critic-v0 trained sea state 3 (v5)",
+  "kind": "eval",
+  "task": "Usv-Transit-Critic-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Transit-Critic-v0",
+   "--policy",
+   "trained",
+   "--sea_state",
+   "3"
+  ],
+  "timeout_s": 900
+ },
+ {
+  "name": "eval Usv-Transit-Critic-v0 trained sea state 5 (v5)",
+  "kind": "eval",
+  "task": "Usv-Transit-Critic-v0",
+  "script": "usv_lab/scripts/eval_task.py",
+  "args": [
+   "--task",
+   "Usv-Transit-Critic-v0",
+   "--policy",
+   "trained",
+   "--sea_state",
+   "5"
+  ],
+  "timeout_s": 900
+ }
+]

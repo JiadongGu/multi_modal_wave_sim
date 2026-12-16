@@ -1,0 +1,26 @@
+# multi_modal_wave_sim (usv-core)
+
+Wave simulation and USV RL benchmark on Isaac Lab 3.0. Structure and functionality: ARCHITECTURE.md. Plan: PLAN.md.
+
+## Stack
+- Python, PyTorch (usv_core physics, Mac-testable), Isaac Lab 3.0 manager-based envs (usv_lab), skrl PPO.
+
+## Commands
+- Test (Mac): `PYTHONPATH=usv_core python3 -m pytest usv_core/tests usv_lab/tests tools/runs tools/lab tools/dashboard -q`
+  (~4 min)
+- Train/eval (lab only): queues in `tools/runs/queues/*.json`, run with
+  `USV_AVOID_CPUS=10,11 python3 tools/runs/runq.py run <queue>` in tmux (docs/LAB_PROTOCOL.md).
+- W&B mirror (Mac): `~/.venvs/wandb/bin/python tools/wandb_sync.py --recent 12 --watch 300`
+
+## Context files
+- ARCHITECTURE.md: living map of structure, functionality, conventions. Read before changing code.
+- PROGRESS.md: current state. Read first when resuming.
+- DECISIONS.md: settled choices. Don't revisit unless asked.
+- PLAN.md, docs/HARNESS_PLAN.md: ordered work and result tables. ~/gz_ws/bug_log.md: every bug and result, dated.
+
+## Rules
+- Keep ARCHITECTURE.md living: any change to structure, public classes/functions, task configs, observation or
+  reward terms, run tooling or conventions updates the matching section in the same commit, plus a dated line in its
+  change log.
+- Check reward incentives on the Mac with scripted episodes (good > slow > wait > crash) before any GPU training.
+- Lab: pull-only clones, never push from it; 2,048-world cap; sudo and persistent config are Jiadong's.
