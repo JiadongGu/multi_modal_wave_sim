@@ -293,7 +293,9 @@ with launch_simulation(cfg, args):
                     print(f"WATCH camera dump failed: {err}", flush=True)
             if view.pop("reset", False):
                 focus, heading = None, None                                 # re-centre on the chosen boat
-            if not view["follow"]:
+            if not view["follow"] or view["boat_cam"]:
+                # set_camera_view moves whatever camera the viewport looks through: with V on that is the boat's own
+                # camera (a child of the hull), which it would drag away and leave broken (16 Dec: flat grey images)
                 continue
             w = view["world"]
             s = u.boat_state()
