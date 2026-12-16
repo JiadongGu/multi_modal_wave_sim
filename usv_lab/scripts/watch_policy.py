@@ -2,6 +2,7 @@
 
     DISPLAY=:0 ./isaaclab.sh -p <repo>/usv_lab/scripts/watch_policy.py --task Usv-Refuel-v0 --visualizer kit [--num_envs 4]
         [--sea_state 3] [--reload_s 60]
+    ... --task Usv-Corridor-SS3-L14-v0 --checkpoint <run>/checkpoints/agent_57600.pt   # a fixed policy; channel drawn
 
 Runs beside training (its own small process, a few worlds), so training stays headless and full speed. Every
 --reload_s seconds it looks for a newer checkpoint in the newest skrl run of the task and loads it; the window title
@@ -33,7 +34,9 @@ EXPERIMENT = {"Usv-HoldCourse-v0": "usv_hold_course", "Usv-StationKeep-v0": "usv
               "Usv-Refuel-Residual-v0": "usv_refuel_residual", "Usv-Transit-v0": "usv_transit"}
 
 ours = argparse.ArgumentParser(add_help=False)
-ours.add_argument("--task", default="Usv-Refuel-v0", choices=sorted(EXPERIMENT))
+ours.add_argument("--task", default="Usv-Refuel-v0", help="any registered Usv task (its log folder comes from its agent yaml)")
+ours.add_argument("--checkpoint", default=None, help="play this agent_*.pt and never reload (default: newest of the task)")
+ours.add_argument("--plain", action="store_true", help="the old water look (default: plain + subtle foam, as the videos)")
 ours.add_argument("--num_envs", type=int, default=4)
 ours.add_argument("--sea_state", type=int, default=None)
 ours.add_argument("--reload_s", type=float, default=60.0)
@@ -67,6 +70,8 @@ sys.argv = launcher_argv
 cfg.scene.num_envs = args.num_envs
 cfg.draw_water_envs = args.num_envs
 cfg.random_episode_start = False
+if not args.plain:
+    cfg.water_foam = dict(accel=0.45, span=0.2, alpha=0.55)            # the videos' look (render only)
 if not args.treadmill:
     # The treadmill keeps training's numbers small; 4 worlds over one episode (< ~150 m) do not need it. Worlds 1 km
     # apart so a boat never sails into a neighbour's tile; the drawn water follows its boat either way.
@@ -83,7 +88,10 @@ if args.traffic_level is not None and getattr(cfg, "traffic", None) is not None 
 
 
 def newest_checkpoint():
-    runs = sorted(glob.glob(os.path.expanduser(f"~/IsaacLab/logs/skrl/{EXPERIMENT[args.task]}/*/")))
+    if args.checkpoint:
+        return os.path.expanduser(args.checkpoint)
+    exp = agent_cfg["agent"]["experiment"].get("directory") or EXPERIMENT.get(args.task, "")
+    runs = sorted(glob.glob(os.path.expanduser(f"~/IsaacLab/logs/skrl/{exp}/*/")))
     for run in reversed(runs):
         ckpts = glob.glob(os.path.join(run, "checkpoints", "agent_*.pt"))
         if ckpts:
@@ -139,7 +147,7 @@ with launch_simulation(cfg, args):
     # the target marker: (xy [N, 2] voyage frame, ring radius [m]) per task, or None
     def target(env):
         from usv_lab import mdp
-        if args.task == "Usv-Transit-v0":
+        if args.task.startswith("Usv-Transit") or getattr(env.cfg, "corridor", None) is not None:
             mdp.goal_distance(env)                                     # creates the goal buffers if needed
             return env.goal_xy, env.cfg.transit.reach_radius
         if args.task.startswith("Usv-Refuel"):
@@ -174,6 +182,38 @@ with launch_simulation(cfg, args):
         pole = torch.cat([plot, z0 + 3.0], -1)[:, None]                                  # centre 3 m up: 0-6 m
         marker.visualize(translations=torch.cat([beads, pole], 1).reshape(-1, 3), marker_indices=kinds)
 
+    shapes = None
+    if getattr(cfg, "corridor", None) is not None:           # the channel: drawn from the physics' own shape table
+        import isaaclab.sim as sim_utils
+        from isaaclab.markers import VisualizationMarkers, VisualizationMarkersCfg
+        from usv_core.world import BOX, CAPSULE
+        grey = sim_utils.PreviewSurfaceCfg(diffuse_color=(0.3, 0.3, 0.3))
+        brown = sim_utils.PreviewSurfaceCfg(diffuse_color=(0.45, 0.28, 0.15))
+        yellow = sim_utils.PreviewSurfaceCfg(diffuse_color=(0.95, 0.8, 0.1))
+        shapes = VisualizationMarkers(VisualizationMarkersCfg(prim_path="/Visuals/corridor", markers={
+            "wall": sim_utils.CuboidCfg(size=(1.0, 1.0, 1.0), visual_material=grey),
+            "box": sim_utils.CuboidCfg(size=(1.0, 1.0, 1.0), visual_material=brown),
+            "post": sim_utils.CylinderCfg(radius=1.0, height=1.0, axis="Z", visual_material=yellow)}))
+
+    def draw_shapes():                                     # same as video_transit.py
+        o = u.objects
+        a, b, r, top = o.a, o.b, o.radius, o.top
+        seg = b - a
+        cap, box = o.kind == CAPSULE, o.kind == BOX
+        centre = torch.where(cap[..., None], a + seg / 2, a)
+        yaw = torch.where(cap, torch.atan2(seg[..., 1], seg[..., 0]), torch.where(box, o.yaw, torch.zeros_like(o.yaw)))
+        h = top.clamp_min(0.3) + 1.0
+        sx = torch.where(cap, seg.norm(dim=-1) + 2 * r, torch.where(box, 2 * b[..., 0], r))
+        sy = torch.where(cap, 2 * r, torch.where(box, 2 * b[..., 1], r))
+        z0 = u.scene.env_origins[:, None, 2]
+        z = torch.where(o.active, z0 + h / 2 - 1.0, z0 - 100.0)
+        xy = u.scene.env_origins[:, None, :2] + centre - u.sea_offset[:, None, :2]
+        zero = torch.zeros_like(yaw)
+        quat = torch.stack([zero, zero, torch.sin(yaw / 2), torch.cos(yaw / 2)], -1)
+        idx = torch.where(cap, 0, torch.where(box, 1, 2))
+        shapes.visualize(translations=torch.cat([xy, z[..., None]], -1).reshape(-1, 3), orientations=quat.reshape(-1, 4),
+                         scales=torch.stack([sx, sy, h], -1).reshape(-1, 3), marker_indices=idx.reshape(-1))
+
     keyboard_in = carb.input.acquire_input_interface()
     keyboard = omni.appwindow.get_default_app_window().get_keyboard()
     keyboard_sub = keyboard_in.subscribe_to_keyboard_events(keyboard, on_key)
@@ -199,6 +239,8 @@ with launch_simulation(cfg, args):
             obs, _, _, _, _ = wrapped.step(actions)
             if marker is not None:
                 draw_target()
+            if shapes is not None:
+                draw_shapes()
             if view.pop("reset", False):
                 focus, heading = None, None                                 # re-centre on the chosen boat
             if not view["follow"]:
