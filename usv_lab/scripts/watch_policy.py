@@ -154,8 +154,14 @@ with launch_simulation(cfg, args):
         try:
             from omni.kit.viewport.utility import get_active_viewport
             vp = get_active_viewport()
+            if "screen_res" not in view:
+                view["screen_res"] = tuple(vp.resolution)               # the viewport's own render size, to restore
             vp.camera_path = (f"/World/envs/env_{view['world']}/Boat/top_cam" if view["boat_cam"]
                               else "/OmniverseKit_Persp")
+            # through the boat camera the viewport renders at the sensor's own size, so what shows is what a policy
+            # gets (enlarged); otherwise Kit would render that camera at full screen resolution
+            cam = cfg.scene.top_cam
+            vp.resolution = (cam.width, cam.height) if view["boat_cam"] else view["screen_res"]
         except Exception as err:                            # cosmetics: never stop the viewer for them
             print(f"WATCH could not switch the view camera: {err}", flush=True)
 
