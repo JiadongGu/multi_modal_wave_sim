@@ -29,6 +29,9 @@ ours.add_argument("--warmup", type=int, default=50)
 ours.add_argument("--steps", type=int, default=300, help="policy steps per measured phase")
 ours.add_argument("--out", type=str, default="~/bench/adhoc/results.csv")
 ours.add_argument("--tag", type=str, default="")
+ours.add_argument("--lidar_channels", type=int, default=0, help="lidar rings (0: the task's own); 3D lidar cost")
+ours.add_argument("--lidar_vfov", type=float, nargs=2, default=None, help="lidar vertical field of view [deg], low high")
+ours.add_argument("--lidar_hres", type=float, default=0.0, help="lidar horizontal step [deg] (0: the task's own)")
 ours.add_argument("--rom", type=str, default="", help="stand-in ROM size, e.g. 3x256 or 3x256x10 (layers x width x history), run cost-only")
 ours.add_argument("--feed", action="store_true", help="live feed on (to measure its cost)")
 ours.add_argument("--feed_sensors", action="store_true", help="feed also shows camera and lidar")
@@ -140,6 +143,13 @@ else:
     cfg.scene.top_cam.width, cfg.scene.top_cam.height = (int(x) for x in args.cam_res.lower().split("x"))
 if "lidar" not in sensors:
     cfg.lidar = None
+elif args.lidar_channels or args.lidar_vfov or args.lidar_hres:    # 3D lidar cost (16 Dec): same lidar, more rings
+    for k, v in (("channels", args.lidar_channels), ("vertical_fov", tuple(args.lidar_vfov) if args.lidar_vfov else None),
+                 ("horizontal_res", args.lidar_hres)):
+        if v:
+            setattr(cfg.lidar, k, v)                       # before the env exists: SeaLidar is built from these
+    print(f"BENCH lidar {cfg.lidar.channels} rings x {360 / cfg.lidar.horizontal_res:.0f} azimuths, "
+          f"vfov {cfg.lidar.vertical_fov}", flush=True)
 if args.sea == "flat":
     cfg.sea = None
 cfg.draw_water_envs = args.num_envs if args.water < 0 else args.water

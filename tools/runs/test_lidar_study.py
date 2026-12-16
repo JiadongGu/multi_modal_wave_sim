@@ -116,3 +116,8 @@ def test_queues_are_valid_runq_jobs():
             assert j["script"] == "isaaclab:train" and j["kind"] == "train"
             assert re.match(r"Usv-Corridor-", j["task"]) and j["args"][j["args"].index("--task") + 1] == j["task"]
     assert len(ls.round1()) == 6 and {h for _, h, _ in ls.round1()} == set(ls.HEIGHTS)
+
+
+def test_round2_seed_and_seas():
+    assert ls.round2(1.4) == [("calm", 1.4, 1), ("ss4", 1.4, 1), ("waves", 1.4, 1)]
+    assert ls.round2(1.4, 2, ("waves", "calm")) == [("waves", 1.4, 2), ("calm", 1.4, 2)]

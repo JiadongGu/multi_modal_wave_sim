@@ -90,10 +90,10 @@ def main():
     if h_pick is not None:
         rows, grid = [], []
         for sea, name in TRAINED:
-            for s in ((1, 2) if sea == "ss3" else (1,)):
+            for s in (1, 2):                                    # every seed that has results (second seeds: 16 Dec)
                 vals = [S(sea, h_pick, s, c) for c, _ in CONDS]
                 if any(v is not None for v in vals):
-                    rows.append(name + (f", seed {s}" if sea == "ss3" else ""))
+                    rows.append(f"{name}, seed {s}")
                     grid.append([np.nan if v is None else v for v in vals])
         if rows:
             fig, ax = plt.subplots(figsize=(8.5, 0.55 * len(rows) + 1.6))

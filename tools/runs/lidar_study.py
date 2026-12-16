@@ -56,8 +56,8 @@ def round1() -> list[tuple[str, float, int]]:
     return [("ss3", 0.6, 1), ("ss3", 1.0, 1), ("ss3", 1.4, 1), ("ss3", 0.6, 2), ("ss3", 1.0, 2), ("ss3", 1.4, 2)]
 
 
-def round2(h: float) -> list[tuple[str, float, int]]:
-    return [("calm", h, 1), ("ss4", h, 1), ("waves", h, 1)]
+def round2(h: float, seed: int = 1, seas: tuple = ("calm", "ss4", "waves")) -> list[tuple[str, float, int]]:
+    return [(sea, h, seed) for sea in seas]
 
 
 def run_seed(run: Path) -> int | None:
@@ -138,6 +138,8 @@ def main() -> int:
     ap.add_argument("--since", default="")
     ap.add_argument("--round", type=int, default=1)
     ap.add_argument("--height", type=float, default=None, help="train2 / evalq 2: override the picked height")
+    ap.add_argument("--seed", type=int, default=1, help="train2 / evalq 2: training seed (16 Dec: second seeds)")
+    ap.add_argument("--seas", default="calm,ss4,waves", help="train2 / evalq 2: training seas, comma-separated, in order")
     ap.add_argument("--skip_done", action="store_true", help="evalq: leave out tests whose result is already in ~/eval/lh")
     a = ap.parse_args()
 
@@ -164,7 +166,7 @@ def main() -> int:
             bad += not ok
         return 1 if bad else 0
     elif a.cmd == "evalq":
-        runs = round1() if a.round == 1 else round2(picked())
+        runs = round1() if a.round == 1 else round2(picked(), a.seed, tuple(a.seas.split(",")))
         jobs, missing = eval_jobs(runs, a.since)
         if a.skip_done:
             done = {f"lh-{k[0]}-h{int(round(k[1] * 10)):02d}-s{k[2]}_{k[3]}" for k in results()}
@@ -183,7 +185,7 @@ def main() -> int:
         PICK.write_text(json.dumps({"height": best, "scores": {str(k): v for k, v in scores.items()}}))
         print(f"picked {best} m -> {PICK}")
     elif a.cmd == "train2":
-        write([train_job(*r) for r in round2(picked())])
+        write([train_job(*r) for r in round2(picked(), a.seed, tuple(a.seas.split(",")))])
     return 0
 
 
