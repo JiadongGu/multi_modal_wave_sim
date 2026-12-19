@@ -229,7 +229,8 @@ Rule: nothing in mdp/ may import `isaaclab.envs` (settings files import mdp befo
   `traffic_plan`, `traffic_levels`.
 
 Other usv_lab modules: tasks/water_visual.py (one water mesh per env, from usv_core's sea, written into Fabric via
-usdrt), tasks/water_kernel.py (Warp kernel for that on the GPU), tasks/live_feed.py (feed for scripts/live_view.py),
+usdrt), tasks/water_kernel.py (Warp kernel for that on the GPU), tasks/water_look.py (`water_look(waves)`: roughness and
+foam threshold from the wind a sea implies; not connected to the renderer yet), tasks/live_feed.py (feed for scripts/live_view.py),
 tasks/timing.py, assets.py (`wigley_usd`).
 
 ### 4.4 Scripts (usv_lab/scripts/, run with `./isaaclab.sh -p <repo>/usv_lab/scripts/<x>.py`)
@@ -249,7 +250,8 @@ tasks/timing.py, assets.py (`wigley_usd`).
 - bench.py (one benchmark row to CSV), sweep.py (grid of bench.py runs).
 
 Tests (usv_lab/tests, no Isaac): test_alongside, test_rewards, test_transit (scripted episodes on stand-in envs:
-good > lazy > wait > crash), test_assets, test_water_kernel (Warp on CPU).
+good > lazy > wait > crash), test_assets, test_water_kernel (Warp on CPU), test_water_look (foam
+sampled from SineWaveField vs the whitecap fit).
 
 ## 5. Tooling
 
@@ -370,6 +372,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-19: tasks/water_look.py (wind from Hs and Tp by JONSWAP fetch growth, then material roughness by Cox-Munk and foam threshold by the 1980 whitecap fit; nothing imports it yet) and tests/test_water_look.py.
 - 2026-12-19: tools/team/ (team.py orders, gate, verdict, merge; sectors.json file ownership; test_team.py) and docs/TEAM.md; ARCHITECTURE.md merges by union (.gitattributes).
 - 2026-12-19: docs/FIDELITY_PLAN.md (realism plan: perception should fail as at sea; stages, finish lines); tools/analysis/water_optics.py (water roughness and whitecap cover of our wind seas vs Cox-Munk / Monahan).
 - 2026-12-16: watch_policy.py --water / --stretch (default 6 km graded patch, worlds 7 km apart, as the videos): the boat camera sees sea to the horizon.
