@@ -369,6 +369,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-19: docs/FIDELITY_PLAN.md (realism plan: perception should fail as at sea; stages, finish lines); tools/analysis/water_optics.py (water roughness and whitecap cover of our wind seas vs Cox-Munk / Monahan).
 - 2026-12-16: watch_policy.py --water / --stretch (default 6 km graded patch, worlds 7 km apart, as the videos): the boat camera sees sea to the horizon.
 - 2026-12-16: watch_policy.py --camera: keeps each boat's camera (the corridor turns it off); V switches the viewport to the followed boat's camera and back.
 - 2026-12-16: bench.py --lidar_channels / --lidar_vfov / --lidar_hres (3D lidar cost); queue lidar3d_cost (corridor, 2,048 boats, 1-32 rings); lidar_study.py --seed / --seas for round 2; chain tools/runs/chains/seeds2.sh (3D lidar cost with the viewer paused, then seed-2 trainings with the viewer following them, then tests); lh_report shows every seed per row.
