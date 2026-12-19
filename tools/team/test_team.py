@@ -124,3 +124,20 @@ def test_a_conflict_is_left_clean(project):
     git(repo, "commit", "-qam", "someone else")
     assert run("merge", 1) == 1
     assert not git(repo, "status", "--porcelain") and (repo / "usv_core/usv_core/hull.py").read_text() == "X = 9\n"
+
+
+def test_skipped_tests_are_said_out_loud(project):
+    run, home, repo, order, wt = project
+    (wt / "usv_core/tests/test_hull.py").write_text(
+        "import pytest\n\ndef test_ok():\n    pass\n\ndef test_gpu():\n    pytest.skip('needs Warp')\n")
+    change(wt, order)
+    assert run("gate", 1) == 0
+    assert "NOT RUN HERE" in json.loads((home / "orders/001.json").read_text())["gate"]["tests"]
+
+
+def test_a_hanging_test_fails(project, monkeypatch):
+    run, home, repo, order, wt = project
+    monkeypatch.setattr(team, "TEST_LIMIT_S", 2)
+    (wt / "usv_core/tests/test_hull.py").write_text("import time\n\ndef test_ok():\n    time.sleep(30)\n")
+    change(wt, order)
+    assert run("gate", 1) == 1

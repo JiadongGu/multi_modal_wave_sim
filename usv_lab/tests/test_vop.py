@@ -4,6 +4,8 @@ rebuild schedule (every period, and at once for reset worlds), wave-aware maps m
     PYTHONPATH=usv_core:usv_lab python3 -m pytest usv_lab/tests/test_vop.py -q
 """
 
+from __future__ import annotations
+
 import importlib
 import math
 import sys

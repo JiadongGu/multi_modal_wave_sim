@@ -20,6 +20,7 @@ import re
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -28,6 +29,8 @@ TEAM = Path(os.environ.get("USV_TEAM_DIR", "~/gz_ws/team")).expanduser()
 BASE = "usv-core"
 LEVELS = ("mac", "lab", "results", "look")
 STALE_DAYS = 14
+TEST_JOBS = max(2, min(6, (os.cpu_count() or 4) - 2))
+TEST_LIMIT_S = 1800                                        # a test run that hangs is a failure, not a wait
 # what must never be added to a public repo (the lab address and account are spelled in two halves on purpose)
 PRIVATE = [(r"\b100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b", "a private network address"),
            ("multy" + "-surya", "the lab account name"), (r"-----BEGIN [A-Z ]*PRIVATE KEY", "a private key"),
@@ -150,14 +153,31 @@ def problems(n: int, cfg: dict) -> tuple[list[str], list[str], str]:
 
 
 def pytest(paths: list[str], cwd: Path) -> tuple[bool, str]:
-    found = []
+    """Every test file in its own process, TEST_JOBS at a time: several sail boats through minutes of simulated time."""
+    files = set()
     for x in paths:
-        found += [str(h.relative_to(cwd)) for h in cwd.glob(x)] if "*" in x else [x] if (cwd / x).exists() else []
-    if not found:
+        hits = cwd.glob(x) if "*" in x else [cwd / x]
+        files |= {f for h in hits for f in (h.rglob("test_*.py") if h.is_dir() else [h]) if f.exists()}
+    if not files:
         return False, "no tests found"
-    r = subprocess.run([sys.executable, "-m", "pytest", "-q", *found], cwd=cwd, capture_output=True, text=True,
-                       env={**os.environ, "PYTHONPATH": str(cwd / "usv_core")})
-    return r.returncode == 0, "\n".join(r.stdout.strip().splitlines()[-(1 if r.returncode == 0 else 15):])
+    env = {**os.environ, "PYTHONPATH": str(cwd / "usv_core"), "OMP_NUM_THREADS": "1"}
+
+    def one(f: Path) -> tuple[bool, list[str]]:
+        name = str(f.relative_to(cwd))
+        try:
+            r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-rs", name], cwd=cwd, capture_output=True, text=True,
+                               env=env, timeout=TEST_LIMIT_S)
+        except subprocess.TimeoutExpired:
+            return False, [f"{name}: did not finish in {TEST_LIMIT_S / 60:.0f} minutes"]
+        lines = r.stdout.strip().splitlines()
+        skips = [l.replace("SKIPPED", "NOT RUN HERE") for l in lines if l.startswith("SKIPPED")]
+        return r.returncode in (0, 5), skips + ([] if r.returncode in (0, 5) else [name, *lines[-12:]])
+
+    with ThreadPoolExecutor(TEST_JOBS) as pool:                   # exit code 5: the file only skips itself
+        res = list(pool.map(one, sorted(files)))
+    bad = sum(not ok for ok, _ in res)
+    notes = [l for ok, ls in res for l in ls]
+    return not bad, "\n".join([*notes, f"{len(files) - bad} of {len(files)} test files pass"])
 
 
 def unproven(n: int, head: str) -> list[str]:
