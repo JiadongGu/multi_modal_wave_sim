@@ -7,7 +7,7 @@ Wave simulation and USV RL benchmark on Isaac Lab 3.0. Structure and functionali
 
 ## Commands
 - Test (Mac): `PYTHONPATH=usv_core python3 -m pytest usv_core/tests usv_lab/tests tools/runs tools/lab tools/dashboard tools/team -q`
-  (~4 min)
+  (slow: one file alone takes ~12-22 min; `team.py gate N` runs only the sector's files, in parallel)
 - Train/eval (lab only): queues in `tools/runs/queues/*.json`, run with
   `USV_AVOID_CPUS=10,11 python3 tools/runs/runq.py run <queue>` in tmux (docs/LAB_PROTOCOL.md).
 - W&B mirror (Mac): `~/.venvs/wandb/bin/python tools/wandb_sync.py --recent 12 --watch 300`
