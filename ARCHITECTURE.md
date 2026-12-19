@@ -48,6 +48,7 @@ tools/
   runs/                runfmt.py (run folder format), runq.py (queue runner), ingest.py, queues/*.json, tests
   dashboard/           server.py (read-only page on :8770), doctor.py (setup check), static/, tests
   lab/                 health.py, netwatch.py, postmortem.py, watch.sh, install_user.sh, admin_hardening.sh, tests
+  team/                team.py (work orders, gate, verdict, merge), sectors.json (one owner per file), tests
   wandb_sync.py        mirrors lab skrl runs to W&B from the Mac
   analysis/            drift_vs_velocity.py (Mac: wave drift vs held velocity, SS3-5) + drift_summary_*.csv;
                        encounter_fairness.py (Mac: unavoidable T2 traffic encounters) + encounter_summary_*.csv
@@ -369,6 +370,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-19: tools/team/ (team.py orders, gate, verdict, merge; sectors.json file ownership; test_team.py) and docs/TEAM.md; ARCHITECTURE.md merges by union (.gitattributes).
 - 2026-12-19: docs/FIDELITY_PLAN.md (realism plan: perception should fail as at sea; stages, finish lines); tools/analysis/water_optics.py (water roughness and whitecap cover of our wind seas vs Cox-Munk / Monahan).
 - 2026-12-16: watch_policy.py --water / --stretch (default 6 km graded patch, worlds 7 km apart, as the videos): the boat camera sees sea to the horizon.
 - 2026-12-16: watch_policy.py --camera: keeps each boat's camera (the corridor turns it off); V switches the viewport to the followed boat's camera and back.

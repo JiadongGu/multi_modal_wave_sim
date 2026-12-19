@@ -1,0 +1,53 @@
+{
+  "sectors": {
+    "physics": {
+      "does": "waves, hull, buoyancy, drag, thrust, the ROM socket, frames and numerics",
+      "owns": ["usv_core/usv_core/{hull,model,damping,propulsion,waves,spectrum,seastate,rom,adapters,conventions,fleet,constants}.py",
+               "usv_core/tests/{sim6dof,test_hull,test_model_and_adapters,test_damping,test_propulsion,test_waves,test_spectrum,test_seastate,test_rom,test_conventions,test_fleet}.py",
+               "usv_lab/usv_lab/assets.py", "usv_lab/tests/test_assets.py", "usv_lab/scripts/diag_*.py",
+               "tools/analysis/{drift*,sea_motion*}", "docs/{METHODS,ROM_INTERFACE}.md", "docs/rom_example.py"],
+      "tests": ["usv_core/tests", "usv_lab/tests/test_assets.py"]
+    },
+    "perception": {
+      "does": "lidar, cameras as sensors, interference (spray, lens, fog), segmentation and mapping tests",
+      "owns": ["usv_core/usv_core/{lidar,lidar_warp,interference*}.py", "usv_core/tests/{test_lidar*,test_interference*}.py",
+               "usv_lab/usv_lab/perception/**", "usv_lab/tests/test_perception*.py",
+               "usv_lab/scripts/{check_lidar*,check_sensors,lidar_los,profile_sensing}.py",
+               "tools/perception/**", "tools/analysis/lidar_*.py", "docs/PERCEPTION*.md"],
+      "tests": ["usv_core/tests/test_lidar.py", "usv_core/tests/test_lidar_2d.py", "usv_core/tests/test_lidar_objects.py",
+                "usv_core/tests/test_corridor_consistency.py", "usv_core/tests/test_interference*.py", "usv_lab/tests/test_perception*.py"]
+    },
+    "visuals": {
+      "does": "drawn water, foam, sky, light, materials, the viewer and videos (nothing here may change the physics)",
+      "owns": ["usv_lab/usv_lab/tasks/{water_visual,water_kernel,water_look,sky,live_feed}.py",
+               "usv_lab/tests/{test_water*,test_sky*}.py",
+               "usv_lab/scripts/{watch_policy,video_*,view,live_view,snapshot,check_water}.py", "tools/analysis/water_*.py"],
+      "tests": ["usv_lab/tests/test_water*.py", "usv_lab/tests/test_sky*.py"]
+    },
+    "learning": {
+      "does": "tasks, worlds, traffic, rewards, curricula, PPO settings and the scripted pilots",
+      "owns": ["usv_core/usv_core/{corridor,world,traffic,safe_speed,safe_pilot,autopilot}.py",
+               "usv_core/tests/{test_corridor*,test_world,test_traffic,test_safe_speed,test_autopilot,test_transitpilot*,test_slotkeeper}.py",
+               "usv_lab/usv_lab/mdp/**", "usv_lab/usv_lab/tasks/agents/**", "usv_lab/usv_lab/tasks/guard.py",
+               "usv_lab/usv_lab/tasks/{corridor,float_tanker,hold_course,obstacles,refuel,station_keep,traffic,transit,waypoints}_cfg.py",
+               "usv_lab/tests/{test_alongside,test_corridor_task,test_guard,test_rewards,test_transit,test_vop}.py",
+               "usv_lab/scripts/{check_tanker,check_traffic,check_objects}.py",
+               "tools/analysis/{reward_check*,encounter_*,plot_corridor}*", "docs/{CORRIDOR_SPEC,CONTROLLERS,HARNESS_PLAN}.md"],
+      "tests": ["usv_core/tests/test_corridor.py", "usv_core/tests/test_corridor_consistency.py", "usv_core/tests/test_world.py",
+                "usv_core/tests/test_traffic.py", "usv_core/tests/test_safe_speed.py", "usv_core/tests/test_autopilot.py",
+                "usv_core/tests/test_transitpilot*.py", "usv_core/tests/test_slotkeeper.py", "usv_lab/tests"]
+    },
+    "experiments": {
+      "does": "queues, lab runs, evaluation, benchmarks, seeds, W&B, reports",
+      "owns": ["tools/runs/**", "tools/lab/**", "tools/dashboard/**", "tools/wandb_sync.py", "bench/**",
+               "usv_lab/scripts/{eval_*,bench*,sweep,smoke,train_*}.py",
+               "tools/analysis/{c3_report,lh_report,headline_metrics,seaxfer_report,sweep_report}.py",
+               "docs/{LAB_PROTOCOL,LAB_RECOVERY,ISAAC_TEST_PLAN}.md"],
+      "tests": ["tools/runs", "tools/lab", "tools/dashboard"]
+    }
+  },
+  "shared": ["usv_core/usv_core/__init__.py", "usv_lab/usv_lab/__init__.py",
+             "usv_lab/usv_lab/tasks/{__init__,usv_manager_env,usv_manager_env_cfg,usv_env_cfg,timing}.py"],
+  "anyone": ["ARCHITECTURE.md"],
+  "full_tests": ["usv_core/tests", "usv_lab/tests", "tools/runs", "tools/lab", "tools/dashboard", "tools/team"]
+}

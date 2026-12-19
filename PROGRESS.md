@@ -1,32 +1,31 @@
 # multi_modal_wave_sim (usv-core) — progress
 
 ## Now
-T2 best is PPO v4-resume (52 / 47 % at SS3 / SS5 vs TransitPilot 77 / 75 %); 5.3 % of full-task T2 scenes are
-unwinnable (overtaking boats placed too close; fix proposed, not applied). Safe-speed labels and a 15x faster full
-lidar (Warp) are in. T2 v5 (privileged critic) was lost at 58 % when the lab reset itself on 5 Dec 21:26, the third
-silent reset and the first under the 2,048-world cap. Corridor task specified (docs/CORRIDOR_SPEC.md), not built.
+Corridor benchmark complete for lidar policies: five training seas, two seeds, tested from flat water to sea state 5.
+The focus has moved to fidelity: honest water and light, then spray that blocks lidar and camera (docs/FIDELITY_PLAN.md).
 
 ## Next
-1. Jiadong: the lab reset. `sudo ls /sys/fs/pstore` for a saved panic; decide whether to keep running long jobs.
-   Then restart T2 v5 (queue transit_critic1 minus the smoke job) and compare with v4 (30 / 20 %).
-2. Apply the T2 overtaking fix (t_meet floor for >= 50 m closing distance) after v5, then re-measure baselines.
-3. Full lidar as a policy input (sector x row reduction, stacking, noise, water / object tags), detection rate.
-4. T2 safe-speed shortcut (72 x 16 labels every 0.5 s as input + reward; Mac reward check first).
-5. Send Tim the reply and the corridor spec; decide on the dashboard @reboot crontab line.
+1. Lidar returns off water that depend on angle and foam; re-test today's policies.
+2. Ripples and whitecaps from wind; sun and sky by date and hour.
+3. Interference engine: spray from bow slams, lens drops, fog, rain.
+4. Safe-speed-map policy (VOP-Nav) at full budget, with a penalty that does not reward waiting.
+5. Raised bow, then mesh hulls.
 
-## Where things are
-- Code: `~/gz_ws/multi_modal_wave_sim`, branch `usv-core` (pushed). Lab clone `~/dev/mmws-usv-core` (pull-only,
-  runs training); `~/dev/mmws-next` (pull-only worktree, runs the viewer). Never push from the lab.
-- Results: `docs/HARNESS_PLAN.md` (T1/T2 tables), `~/gz_ws/bug_log.md` (every bug and result, dated),
-  W&B https://forge.coreweave.com/wandb/astra-rl/usv-benchmark (sync: `~/.venvs/wandb/bin/python tools/wandb_sync.py
-  --recent 12`; key in macOS Keychain service `wandb`).
-- Lab: `ssh multy-surya@100.77.125.24`; dashboard `http://localhost:8770` (tunnel from the Mac:
-  `ssh -N -L 8770:127.0.0.1:8770 multy-surya@100.77.125.24`); viewer `bash tools/lab/watch.sh <task>` from
-  `~/dev/mmws-next` (keys C free camera, N next world; `--traffic_level N`); queues `tools/runs/queues/*.json` run with
-  `USV_AVOID_CPUS=10,11 python3 tools/runs/runq.py run <queue>` in tmux; protocol `docs/LAB_PROTOCOL.md`.
-- Videos: `~/gz_ws/videos/refuel_long_ss5.mp4` (best: 32 m approach, SS5, 2x).
+## Corridor results (1.4 m lidar, goal % at flat / SS2 / SS3 / SS4 / SS5, seed 1 and seed 2, 512 boats)
+| Trained in | Seed 1 | Seed 2 |
+|---|---|---|
+| Calm | 64 / 55 / 38 / 11 / 1 | 60 / 46 / 29 / 12 / 4 |
+| Fixed SS3 | 76 / 69 / 59 / 34 / 12 | 73 / 67 / 57 / 40 / 15 |
+| Fixed SS4 | 61 / 57 / 54 / 39 / 25 | 66 / 62 / 51 / 42 / 29 |
+| Wave curriculum | 58 / 58 / 50 / 38 / 28 | 71 / 65 / 54 / 40 / 21 |
+| SafeSpeedPilot (perfect knowledge) | 91 / 72 / 52 / 41 / 38 | |
 
-## Results (eval_task.py, 64 boats, seed 11)
+Known doubt: nearly every lidar beam that meets water counts as a hit, which is probably too harsh in rough seas.
+
+## How to work here
+docs/TEAM.md (sectors, orders, gate). Where things are: ARCHITECTURE.md.
+
+## Earlier tasks (eval_task.py, 64 boats, seed 11)
 | Task | Result | Reference |
 |---|---|---|
 | HoldCourse | 89 % | — |
@@ -39,6 +38,10 @@ silent reset and the first under the 2,048-world cap. Corridor task specified (d
 | T2 Transit, PPO v4-resume2 (+3,600 it more) | SS3 41 / SS5 31 % (plateau at traffic level ~3, late dip) | |
 
 ## Log
+- 2026-12-19: fidelity plan, sectors and gate, seed-2 results, water optics check.
+- 2026-12-16: 3D lidar cost; viewer with boat camera and 6 km water; seed-2 trainings.
+- 2026-12-11 to 12: lidar height study (0.6 and 1.4 m tie), trained x tested heatmap at 1.4 m.
+- 2026-12-08 to 11: corridor task, wind seas, traffic that never collides, sea-state transfer, safe-speed maps.
 - 2026-12-05: v4-resume2 worse (41 / 31 %); T2 videos; corridor spec, ARCHITECTURE.md, CLAUDE.md; drift and encounter
   analyses; safe-speed labels; T2 v5 built (lost in the 21:26 lab reset); lidar 15x faster with Warp.
 - 2026-12-03: T2 v4 resumed for 3,600 it (queue transit5): 30 / 20 % -> 52 / 47 %; curriculum reached 3.1 of 4.

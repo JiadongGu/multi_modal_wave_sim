@@ -1,6 +1,6 @@
 # Fidelity plan: a sea that fools perception the way the real one does
 
-Draft 19 Dec 2026, for Jiadong, Tim and Alan. Nothing here is built yet unless it says so.
+Draft 19 Dec 2026. Nothing here is built yet unless it says so.
 
 ## The idea
 
@@ -13,7 +13,7 @@ interference the boat makes itself: the bow slams, spray goes up, and the *same*
 | Work | What it has | What it leaves open |
 |---|---|---|
 | OceanSim (arXiv 2503.01074) | physics formula on top of the Isaac render + depth, on the GPU; checked against a real colour board in the MHL tank | underwater only: no surface, waves or sun |
-| Tim's link (2609.20680, "OceanSim 2.0") | adds realism one factor at a time and measures each on real images | same; its best synthetic result is still well below training on real images |
+| Follow-up (2609.20680, "OceanSim 2.0") | adds realism one factor at a time and measures each on real images | same; its best synthetic result is still well below training on real images |
 | ASTRA (2611.21789) | BlueBoat on Isaac Sim, measured surge/yaw drag, ROS 2, ConvBKI in sim and on a real pond recording | no sensor interference, little on water looks; Isaac Lab is its stated future work |
 | ConvBKI (2209.10663, 2310.16020) | builds a labelled 3D map from lidar points + labels + poses | a *mapper*: it cannot generate splashes. It is the test of whether our splashes cause the right failures |
 | IEEE 11246878 | could not be opened (login); probably OceanSim | |
@@ -49,7 +49,7 @@ interference the boat makes itself: the bow slams, spray goes up, and the *same*
 
 Full fluid simulation (too slow, not tied to our sea); see-through water; nicer videos ahead of stage 1.
 
-## Needed from Tim and Alan
+## Needed from outside
 
 1. The pond recording, and the ConvBKI weights and settings ASTRA used.
 2. The exact camera and lidar on the real boat.

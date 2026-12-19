@@ -22,3 +22,27 @@ Settled choices. Format: date — decision — why — alternatives rejected.
   thousands of worlds would slow training — rendering the training env.
 - 2026-12-02 — W&B destination astra-rl/usv-benchmark (chosen by Jiadong) — the key cannot write to `models` or a
   personal space — other spaces.
+- 2026-12-08 — Environment first, on the 6 m Wigley: build the corridor environment
+  (static + moving obstacles) now; the vessel model, sensor rung and scenario settings stay swappable, so the GPPH or
+  a ROM drops in later — building on the GPPH first (it cannot steer yet: sway, roll, yaw locked).
+- 2026-12-08 — Corridor sensor: a 2D lidar (horizon-level, 40 sectors, last 5 scans), optional 2.5D (2-3 rows),
+  for ranging / obstacle detection only  — replaces the 5 Dec "full 3D lidar" choice — the full lidar
+  (kept for sensor studies; Warp makes it affordable).
+- 2026-12-08 — One queue at a time on the lab: runq takes a machine-wide lock; chain with `runq.py run Q --wait` —
+  tmux waiter loops (one ran a queue twice on 7 Dec).
+- 2026-12-09 — Worlds on the lab: 2,048 per job, 4,096 in total, only with CPU turbo off — stable for a week that way —
+  2,048 in total.
+- 2026-12-09 — Traffic is placed so no two boats ever meet during an episode — crossing hulls made scenes unfair —
+  letting them pass through each other.
+- 2026-12-10 — Corridor lidar defaults to 0.6 m above the water — at 1.4 m it cannot see 1 m buoys — 1.4 m (still an
+  option: the -L14 tasks, used for the main heatmap).
+- 2026-12-10 — Videos and viewer use the plain look with subtle foam — picked from five side by side — painted sky,
+  glossy water.
+- 2026-12-12 — A choice between options needs complete results for every option — crashed tests once handed the pick to
+  the only height that ran — picking among whatever finished.
+- 2026-12-12 — Train at a fixed SS3 when one policy must do everything — best from flat to SS3 over two seeds — calm
+  training (collapses at SS4), curriculum (better only at SS5).
+- 2026-12-19 — Realism is judged by whether perception fails as it does at sea (docs/FIDELITY_PLAN.md) — measurable —
+  judging by looks.
+- 2026-12-19 — Changes go through work orders with an automatic gate and an independent verdict (docs/TEAM.md) — skipped
+  checks caused the costliest mistakes — trusting the author's own test.
