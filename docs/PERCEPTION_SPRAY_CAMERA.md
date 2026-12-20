@@ -36,3 +36,11 @@ soft veil and not a sharp disc. **What it cannot:** how much spray there is (the
 how they run or dry (one patch, no landing seen), thick white bursts, other light. Video compression removes some of the grain, so the real grain is a lower
 limit. Four bursts of one boat on one day and one patch on one lens are a check against gross errors, not a validation.
 "10,5 Knoten" (a ferry's window) turned out to show no drops that can be measured.
+
+## Added before measuring: what changed after looking at our first frames (nothing measured yet, the table above untouched)
+
+The first frames from Isaac showed dark, round balls. Changed by eye, with the clip beside them: light leaves the spray by the easiest way (before: what
+was shaded was lost); a puff is drawn as 16 uneven clumps with ragged edges; the light of single drops differs (GLINT 0.5). So the table can no longer be
+called a blind test for "grain" and "lumps": they were built to look like this clip, though not fitted to its numbers.
+Bursts to be measured: seed 11, slams of 1.5 m/s and more, the first 12; nobody has looked at them. Boxes: 250 x 270 pixels, left and right of the bow.
+Flat control: `lumps=0, grain=False` and no shade (G = 1). Single drops: at the bottom of our dry pictures, whose lowest third is painted dark as the dinghy is.

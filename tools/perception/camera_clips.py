@@ -2,7 +2,8 @@
 numbers mean, and what counts as a miss: docs/PERCEPTION_SPRAY_CAMERA.md, written before our pictures were measured.
 
     python3 tools/perception/camera_clips.py clips ~/datasets/boat_videos                # the two clips (needs OpenCV)
-    python3 tools/perception/camera_clips.py ours FOLDER                                 # from spray_frames.py: dry_*.png, wet_*.png
+    python3 tools/perception/camera_clips.py ours FOLDER                                 # burst_*.npz of spray_frames.py
+    PYTHONPATH=usv_core python3 tools/perception/camera_clips.py lens FOLDER             # single drops on the lens, before its dry pictures
 
 burst()  pictures [T, H, W, 3] of one burst, the same without it, and where the sky is.
 patch()  one wet patch that stays where it is on the lens, along a horizontal line through it.
@@ -99,6 +100,47 @@ def clips(folder):
         show(f"Fireball {s} s, bottom", patch(m, 400, 720, 690))
 
 
+def ours(folder):
+    """Every burst, left and right of the bow: our spray, and the same made flat. Then the median of each measure."""
+    rows = {"air": [], "flat": []}
+    for name in sorted(glob.glob(os.path.join(folder, "burst_*.npz"))):
+        d = np.load(name)
+        for side, box in (("left", (0, 150, 250, 270)), ("right", (470, 150, 250, 270))):
+            for kind in rows:
+                got = burst(d[kind], d["dry"], box, (0, 0, 720, 40), 1 / 30)
+                show(f"{os.path.basename(name)[:8]} {side} {kind}", got)
+                rows[kind] += [got] if got else []
+    for kind, got in rows.items():
+        if got:
+            show(f"median, {kind} ({len(got)})", {k: float(np.median([g[k] for g in got])) for k in got[0]})
+
+
+def lens(folder):
+    """One drop at a time, 1 to 3 mm in radius, on the lens before the first dry picture of every burst, at the bottom as in the clip. The
+    lowest third of the picture is painted dark, as the dinghy is there. `flat`: the same with a pinhole and the drop's disc at its mean light."""
+    import torch
+    from types import SimpleNamespace
+
+    from usv_core.interference_camera import CameraCfg, LensWater, through_spray
+
+    K, none = torch.tensor([[360.0, 0.0, 360.0], [0.0, 360.0, 210.0], [0.0, 0.0, 1.0]]), torch.zeros(1, 1)
+    empty = SimpleNamespace(pos=torch.zeros(1, 1, 3), vel=torch.zeros(1, 1, 3), radius=none, drop=none, depth=lambda: none)
+    rows = {"ours": [], "flat": []}
+    for name in sorted(glob.glob(os.path.join(folder, "burst_*.npz"))):
+        picture = torch.tensor(np.load(name)["dry"][:1])
+        picture[:, 280:] = 30
+        for size in (1.0e-3, 1.5e-3, 2.0e-3, 2.5e-3, 3.0e-3):
+            for kind, cfg in (("ours", CameraCfg()), ("flat", CameraCfg(pupil=1e-4))):
+                glass = LensWater(1, K, (720, 420), cfg)
+                glass.volume[0, 0] = glass.bulk * size ** 3
+                glass.place[0, 0] = torch.tensor([0.0, 180.0 / 360.0 * cfg.glass])
+                v = through_spray(picture, torch.full((1, 420, 720), 100.0), torch.zeros(1, 3), torch.tensor([[0.0, 0.0, 0.0, 1.0]]), K, empty, glass=glass)
+                rows[kind].append(patch(v.rgb[0].numpy(), 180, 540, 390))
+    for kind, got in rows.items():
+        for k in got[0]:
+            a = np.array([g[k] for g in got])
+            print(f"lens, {kind} ({len(a)}): {k} median {np.median(a):.3g}, from {a.min():.3g} to {a.max():.3g}", flush=True)
+
+
 if __name__ == "__main__":
-    if sys.argv[1] == "clips":
-        clips(os.path.expanduser(sys.argv[2]))
+    {"clips": clips, "ours": ours, "lens": lens}[sys.argv[1]](os.path.expanduser(sys.argv[2]))
