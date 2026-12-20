@@ -23,17 +23,18 @@ def quat_mul(a, b):
 
 
 class Boats:
-    """n ego boats at the origin, heading psi0 [n], moving at u0 [n] m/s, in sea state `code` (0: flat)."""
+    """n boats (the ego hull unless given) at the origin, heading psi0 [n], moving at u0 [n] m/s, in sea state
+    `code` (0: flat)."""
 
-    def __init__(self, n, psi0, u0, code=0, seed=0):
-        self.n, self.geo = n, HullGeometry(EGO)
+    def __init__(self, n, psi0, u0, code=0, seed=0, hull=EGO):
+        self.n, self.geo = n, HullGeometry(hull)
         self.model = Composite({"b": ColumnBuoyancy(self.geo), "d": HydroDamping(self.geo, DampingCfg()),
                                 "t": TwinThruster(self.geo, THRUST)})
         self.sea = SineWaveField(sea_state(code), n, dtype=torch.float64, seed=seed) if code > 0 else FlatWater(n, **KW)
         self.act = Actuators(n, ActuatorCfg(), **KW)
         self.quat = torch.stack([torch.zeros(n, **KW), torch.zeros(n, **KW), torch.sin(psi0 / 2), torch.cos(psi0 / 2)], -1)
         self.pos = torch.zeros(n, 3, **KW)
-        self.pos[:, 2] = EGO.com[2]
+        self.pos[:, 2] = hull.com[2]
         self.vel = torch.stack([u0 * torch.cos(psi0), u0 * torch.sin(psi0), torch.zeros(n, **KW)], -1)
         self.omega = torch.zeros(n, 3, **KW)
         self.inertia = torch.tensor(self.geo.inertia(), **KW)
