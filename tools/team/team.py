@@ -180,13 +180,14 @@ def pytest_there(paths: list[str], cwd: Path, h: dict) -> tuple[bool, str]:
             r = subprocess.run(cmd, capture_output=True, text=True)
             if r.returncode:
                 return False, f"the test host did not take the run (USV_TESTS_HERE=1 runs the tests here):\n{r.stderr.strip()}"
-    t0 = time.time()
-    while time.time() - t0 < 2 * TEST_LIMIT_S:
+    asked = 0.0                                                   # waiting counts only while the host answers: a laptop may sleep
+    while asked < 2 * TEST_LIMIT_S:
         time.sleep(POLL_S)
         r = subprocess.run([*ssh, h["host"], f"cd {h['dir']} && cat {run}.exit && cat {run}.out"], capture_output=True, text=True)
         if r.returncode == 0:
             code, _, out = r.stdout.partition("\n")
             return code.strip() == "0", out.strip() + " (on the test host)"
+        asked += POLL_S if r.returncode != 255 else 0                 # 255: ssh itself failed
     return False, f"no result from the test host after {2 * TEST_LIMIT_S / 60:.0f} minutes"
 
 

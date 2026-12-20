@@ -373,6 +373,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-20: tools/team/team.py: time without a connection to the test host no longer counts towards its limit.
 - 2026-12-19: docs/REALISM.md section 1: what the spray cloud covers and what is still unmeasured.
 - 2026-12-19: usv_core/interference.py: SprayCloud, spray from bow slams as a pool of 96 puffs per boat (off: nothing creates one); tests/test_interference.py; tools/perception/spray_strip.py (one slam in five frames, side and front) and bench_spray.py (GPU cost per step).
 - 2026-12-19: LidarCfg.water = "angle" (off by default): returns off water by angle, range and foam share, LidarScan.water keeps the true range; SeaLidar.scan foam= (0-1) / ripple= (0-0.3; numbers outside are refused, per-boat tensors clamped); lidar_warp.hit_cosine; tests/test_lidar_water.py; tools/analysis/lidar_water.py (beams lost to water per sea and lidar height). No task uses it: usv_manager_env does not pass foam yet.
