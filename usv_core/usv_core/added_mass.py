@@ -20,10 +20,15 @@ adds, by strip theory along the hull (Salvesen, Tuck & Faltinsen 1970; slams as 
 Choices
 -------
 Leaving the water   no slam term: it would suck the hull down.
+Buoyancy            use ColumnBuoyancy(slanted=True) with it: a bow pushed under must come back up.
 No box drag         damping.py's heave and pitch drag imitates the same water, so switch it off with
                     `without_heave_pitch`. Nothing quadratic replaces it: the heave damping measured on Wigley hulls is
-                    the same at 25 and 50 mm (Journee 1992, TU Delft report 909, tables 2-III and 2-IV). Only where
-                    the deck is under water its sharp edges drag like a plate, 1/2 rho b v^2 (Cd 1, as damping.py).
+                    the same at 25 and 50 mm (Journee 1992, TU Delft report 909, tables 2-III and 2-IV).
+Deck under water    the terms above are for a hull that cuts the surface. Below it: the waves it makes fade as
+                    e^(-2 k d), d the depth of the deck (amplitude falls as e^(-k d)); the sharp deck edges drag like a plate,
+                    1/2 rho b v^2 (Cd 1, as damping.py); and the flow leaves those edges, so the narrowing stern does
+                    not get the momentum back that the widening bow gave the water (slender wings, R. T. Jones 1946).
+                    Without this a boat that buried its bow was held under and turned on its nose.
 Acceleration        forces that need it are solved, not lagged: (M + A) a = everything else, then the wrench is what makes
                     an engine that only knows M accelerate by a. Gravity goes into the solve and is taken out again.
                     Stable when the water weighs more than the boat.
@@ -164,7 +169,7 @@ class AddedMass(HullModel):
             if abs(omega / last - 1) < 1e-4:
                 break
         lag = np.maximum(m - slow, 0.0) / waves                                                  # [s]
-        self.heave_period = 2 * math.pi / omega
+        self.heave_period, self.wave_number = 2 * math.pi / omega, omega * omega / c.gravity
         deadrise = np.arctan((2 if wedge else 1) * T / b)                                        # at the keel
         ends = np.r_[0.0, (slow[1:] + slow[:-1]) / 2, 0.0]
         self.full = 0.5 if wedge else 2 / 3                                                      # section area / (b T)
@@ -215,7 +220,7 @@ class AddedMass(HullModel):
         else:
             eta, felt, flow, flow_rate = ctx.sea.motion(point, ctx.t)
         flow_rate = (flow_rate @ up[..., None])[..., 0]                                          # [N, S] along `up`
-        deep = (eta - point[..., 2] - self._keel).clamp_min(0.0)
+        deep = ((eta - point[..., 2]) / up[:, 2:3].clamp_min(0.2) - self._keel).clamp_min(0.0)    # along the hull's axis
         h = torch.minimum(deep, k["deck"])
         share, growth, breadth = self.wet(h, k)
 
@@ -225,7 +230,8 @@ class AddedMass(HullModel):
         U = ahead.clamp(-self.fastest, self.fastest)
         m = k["m"] * share
         rate = k["m"] * growth * (-v).clamp_min(0.0) + k["plate"] * (h >= k["deck"]) * v.abs()   # slam: entering only
-        wave = k["waves"] * share * v                                                            # follows v after `lag`
+        over = deep - h                                                                          # water above the deck
+        wave = k["waves"] * share * v * torch.exp(-2 * self.wave_number * over)                  # follows v after `lag`
         if dt > 0:
             old = self._waves_now
             old = torch.zeros_like(v) if old is None or old.shape != v.shape else old.to(v)
@@ -235,8 +241,10 @@ class AddedMass(HullModel):
         # it can stop a section but never throw it back
         heavy = m + rate * dt
         along = torch.gradient(v, spacing=self.geo.cfg.length / x.numel(), dim=1)[0]             # dv/dx
+        shed = U * k["dslow"]
+        shed = torch.where((over > 0) & (shed > 0), 0.0, shed)                                   # see "Deck under water"
         known = (-m * (q * ahead + q * U - p * aside - flow_rate) - rate * v - wave * (h > 0)
-                 + U * share * (k["dslow"] * v - (k["m"] - k["slow"]) * along) + k["lift"] * breadth * (felt - eta)
+                 + share * (shed * v - U * (k["m"] - k["slow"]) * along) + k["lift"] * breadth * (felt - eta)
                  * h / deep.clamp_min(1e-6))                                     # deck under: only its own height's worth
 
         force = (w.force * up).sum(-1) - self.mass * self.geo.cfg.gravity * up[:, 2] + known.sum(-1)

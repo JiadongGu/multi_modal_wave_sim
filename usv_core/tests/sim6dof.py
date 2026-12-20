@@ -30,7 +30,7 @@ class Boats:
     def __init__(self, n, psi0, u0, code=0, seed=0, hull=EGO, added_mass=None):
         self.n, self.geo = n, HullGeometry(hull)
         drag = DampingCfg() if added_mass is None else without_heave_pitch(self.geo, DampingCfg())
-        self.model = Composite({"b": ColumnBuoyancy(self.geo), "d": HydroDamping(self.geo, drag),
+        self.model = Composite({"b": ColumnBuoyancy(self.geo, slanted=added_mass is not None), "d": HydroDamping(self.geo, drag),
                                 "t": TwinThruster(self.geo, THRUST)})
         if added_mass is not None:
             self.model = AddedMass(self.geo, self.model, added_mass)

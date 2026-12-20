@@ -205,19 +205,21 @@ class HullGeometry:
 
 
 class ColumnBuoyancy(HullModel):
-    """Buoyancy and wave-slope force from the hull's columns. Needs ctx.sea (None means still water)."""
+    """Buoyancy and wave-slope force from the hull's columns. Needs ctx.sea (None means still water).
 
-    def __init__(self, geometry: HullGeometry):
-        self.geo = geometry
+    slanted  a column's wet volume is its area times the wet length along the hull's own axis, so a boat under water
+             displaces all its volume at any tilt short of 90 degrees. Off (the physics every policy up to 19 Dec 2026
+             was trained in) it is the area times the wet height straight up: 2 % too little at 10 degrees, 13 % at 30,
+             half at 60, so a boat pushed under nose first may never come back up."""
+
+    def __init__(self, geometry: HullGeometry, slanted: bool = False):
+        self.geo, self.slanted = geometry, slanted
         self._rho_g_area = geometry.cfg.density * geometry.cfg.gravity * geometry.area   # [C]
 
     def wrench(self, state: BodyState, ctx: ModelContext) -> Wrench:
         dtype, dev, n = state.pos.dtype, state.device, state.num_envs
         floor, depth = self.geo.submersion_for(state, ctx)                              # [N, C, 3], [N, C]
         slope = torch.zeros_like(floor[..., :2]) if ctx.sea is None else ctx.sea.slope(floor[..., :2], ctx.t)
-
-        lift = self._rho_g_area.to(dev, dtype) * depth                                  # [N, C]
-        force = torch.cat([-lift[..., None] * slope, lift[..., None]], -1)              # [N, C, 3]
 
         # Apply each column's force at the middle of its wet part, measured up the hull's own vertical
         # axis. On a tilted hull that point sits sideways of the floor; using the floor instead would put
@@ -226,6 +228,8 @@ class ColumnBuoyancy(HullModel):
         up_body[:, 2] = 1.0
         hull_up = body_to_world(state.quat, up_body)                                    # [N, 3]
         along = depth / hull_up[:, 2:3].clamp_min(1e-6)                                 # wet length along the axis
+        lift = self._rho_g_area.to(dev, dtype) * (along if self.slanted else depth)     # [N, C]
+        force = torch.cat([-lift[..., None] * slope, lift[..., None]], -1)              # [N, C, 3]
         r = floor - state.pos[:, None, :] + (0.5 * along)[..., None] * hull_up[:, None, :]
         torque = torch.cross(r, force, dim=-1).sum(1)
         return Wrench(force.sum(1), torque)

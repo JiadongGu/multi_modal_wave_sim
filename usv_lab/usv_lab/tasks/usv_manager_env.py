@@ -120,7 +120,7 @@ class UsvManagerEnv(ManagerBasedRLEnv):
                     else FlatWater(self.num_envs, device=dev))
         added_mass = None if cfg.rom is not None and cfg.rom.mode == "replace" else cfg.added_mass   # that ROM is all of it
         models = {
-            "buoyancy": ColumnBuoyancy(self.geo),
+            "buoyancy": ColumnBuoyancy(self.geo, slanted=added_mass is not None),
             "damping": HydroDamping(self.geo, without_heave_pitch(self.geo, cfg.damping) if added_mass else cfg.damping),
             "thrust": TwinThruster(self.geo, cfg.thruster),
         }
@@ -183,7 +183,7 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         self.tanker.set_masses_index(masses=torch.full((n, 1), self.tanker_geo.mass, device=dev))
         self.tanker.set_inertias_index(inertias=inertia)
         model = Composite({
-            "buoyancy": ColumnBuoyancy(self.tanker_geo),
+            "buoyancy": ColumnBuoyancy(self.tanker_geo, slanted=c.added_mass is not None),
             "damping": HydroDamping(self.tanker_geo, without_heave_pitch(self.tanker_geo, c.damping) if c.added_mass
                                     else c.damping),
             "thrust": TwinThruster(self.tanker_geo, c.thruster),

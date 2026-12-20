@@ -11,6 +11,7 @@ from usv_core import (AddedMass, AddedMassCfg, BodyState, ColumnBuoyancy, Compos
                       HullGeometry, HydroDamping, ModelContext, SineWaveField, Wrench, ZeroModel, sea_state,
                       without_heave_pitch)
 from usv_core.added_mass import ellipsoid_ratios, pile_up, section_coefficients
+from usv_core.conventions import body_to_world
 from usv_core.spectrum import WaveComponents
 
 G = 9.81
@@ -217,6 +218,29 @@ def test_memory_belongs_to_each_boat():
 def test_a_flat_bottom_is_refused():
     with pytest.raises(ValueError):
         AddedMass(HullGeometry(HullCfg(shape="box")), ZeroModel())
+
+
+def test_a_boat_that_buries_its_bow_comes_back_up():
+    """Surfing at 7 m/s, bow 30 deg down and 1.4 m under, as a boat that went on to turn over in SS4 did. With the wave making and
+    the stern's momentum of a hull that cuts the surface, it dived to 4 m and stood at 52 deg."""
+    b = Boats(1, torch.zeros(1, **KW), torch.zeros(1, **KW), added_mass=AddedMassCfg())
+    b.quat = torch.tensor([[0.02, math.sin(math.radians(15)), 0.0, math.cos(math.radians(15))]], **KW)
+    b.pos[0, 2], b.vel = -1.4, body_to_world(b.quat, torch.tensor([[7.0, 0.0, 1.7]], **KW))
+    up, deepest = 1.0, 0.0
+    for _ in range(30 * 8):
+        b.step(lambda s: torch.zeros(1, 2, **KW))
+        up, deepest = min(up, 1 - 2 * float(b.quat[0, 0] ** 2 + b.quat[0, 1] ** 2)), min(deepest, float(b.pos[0, 2]))
+    assert deepest > -2.5 and up > math.cos(math.radians(42))
+    assert float(b.pos[0, 2]) == pytest.approx(EGO.com[2], abs=0.05)
+
+
+def test_a_boat_under_water_keeps_its_buoyancy_at_any_tilt():
+    geo = HullGeometry(EGO)
+    whole = float((geo.top - geo.bottom) @ geo.area) * 1025 * geo.cfg.gravity
+    for pitch in (0.0, 0.5, 1.0, 1.4):
+        s, ctx = state(-9.0, pitch), ModelContext()
+        assert float(ColumnBuoyancy(geo, slanted=True)(s, ctx).force[0, 2]) == pytest.approx(whole, rel=1e-3)
+        assert float(ColumnBuoyancy(geo)(s, ctx).force[0, 2]) == pytest.approx(whole * math.cos(pitch), rel=1e-3)
 
 
 def test_off_leaves_the_old_boat_untouched_to_the_bit():
