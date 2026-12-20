@@ -249,7 +249,7 @@ def test_torch_and_warp_agree():
         assert torch.allclose(a.depth, b.depth, rtol=2e-3, atol=1e-6) and float((a.signal > 0).float().mean()) > 0.2
         assert float(((a.signal - b.signal).abs() > 5e-3 * a.signal + 1e-9).float().mean()) < 2e-3
         assert float(((a.range - b.range).nan_to_num(0.0).abs() > 0.01).float().mean()) < 2e-3
-    depth, p.drop = 1e-3 * depth.clamp(max=1.0), 1e-3 + 2e-3 * r(n, 96)
+    depth, p.drop = 1e-2 * depth.clamp(max=1.0), 1e-3 + 2e-3 * r(n, 96)
     a, b = run(torch.full((n, 200), 60.0, device="cuda"), 0.5, 1.5)
     hit = [v.signal > 0 for v in (a, b)]
     assert 0.02 < float(hit[0].float().mean()) < 0.98 and abs(float(hit[0].float().mean() - hit[1].float().mean())) < 0.02
