@@ -373,6 +373,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 ## 11. Change log
 
 - 2026-12-19: tasks/water_look.py (wind from Hs and Tp by JONSWAP fetch growth, then material roughness by Cox-Munk and foam threshold by the 1980 whitecap fit; nothing imports it yet) and tests/test_water_look.py.
+- 2026-12-19: docs/REALISM.md (six kinds of realism: sources, real data, where we stand, gaps; how much of each source was read).
 - 2026-12-19: tools/team/ (team.py orders, gate, verdict, merge; sectors.json file ownership; test_team.py) and docs/TEAM.md; ARCHITECTURE.md merges by union (.gitattributes).
 - 2026-12-19: docs/FIDELITY_PLAN.md (realism plan: perception should fail as at sea; stages, finish lines); tools/analysis/water_optics.py (water roughness and whitecap cover of our wind seas vs Cox-Munk / Monahan).
 - 2026-12-16: watch_policy.py --water / --stretch (default 6 km graded patch, worlds 7 km apart, as the videos): the boat camera sees sea to the horizon.
