@@ -79,6 +79,7 @@ FOAM_REFLECTANCE = 0.14                                 # whitecaps 0.22 +- 0.11
                                                         # third less near 865 nm (Frouin et al. 1996): range 0.07-0.36
 RIPPLE_RANGE = (1e-6, 0.3)                              # what the clear-water formula can take: a mirror, and twice the
                                                         # ~0.14 of a 40 m/s wind (beyond ~1 it would light up level beams)
+MAX_REF_RANGE = 1000.0                                  # [m] several times any lidar we know; far beyond it water turns solid
 
 
 def _in_range(name: str, value, lo: float, hi: float, floor: float):
@@ -130,8 +131,8 @@ class SeaLidar:
         c = self.cfg
         if c.water not in ("solid", "angle"):
             raise ValueError(f"LidarCfg.water is 'solid' or 'angle', got {c.water!r}")
-        if c.water == "angle" and not 0.0 < c.ref_range < math.inf:
-            raise ValueError(f"LidarCfg.ref_range must be a positive number of metres, got {c.ref_range!r}")
+        if c.water == "angle" and not 0.0 < c.ref_range <= MAX_REF_RANGE:
+            raise ValueError(f"LidarCfg.ref_range must be above 0 and at most {MAX_REF_RANGE:g} m, got {c.ref_range!r}")
         elevation = torch.deg2rad(torch.linspace(c.vertical_fov[0], c.vertical_fov[1], c.channels, device=device, dtype=dtype))
         azimuth_count = int(round(360.0 / c.horizontal_res))
         azimuth = torch.arange(azimuth_count, device=device, dtype=dtype) * 2.0 * math.pi / azimuth_count

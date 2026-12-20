@@ -13,7 +13,7 @@ from tests.test_lidar_2d import F64, objects, pose
 from tests.test_waves import one_wave
 from usv_core import FlatWater, LidarCfg, SeaCfg, SeaLidar, SineWaveField, circle
 from usv_core import lidar_warp
-from usv_core.lidar import NONE, OBJECT, WATER, water_return_chance
+from usv_core.lidar import MAX_REF_RANGE, NONE, OBJECT, WATER, water_return_chance
 
 # Every 7th range of the scan in `rough_scan`, computed with the code as it was before LidarCfg.water existed (e265140).
 BEFORE = [
@@ -148,7 +148,7 @@ def test_settings_that_make_no_sense_are_refused():
                 {"foam": -0.1}, {"foam": 1.1}, {"foam": math.nan}):
         with pytest.raises(ValueError, match="must be within"):
             shares(**bad)
-    for bad in (0.0, -90.0, math.inf, math.nan):
+    for bad in (0.0, -90.0, 1001.0, 1e20, math.inf, math.nan):
         with pytest.raises(ValueError, match="ref_range"):
             SeaLidar(LidarCfg(water="angle", ref_range=bad))
 
@@ -165,8 +165,9 @@ def test_foam_0_and_1_and_extreme_lidars():
     assert shares(foam=0.0) == [0.0, 1.0] and shares(foam=0)[0] == 0.0
     assert shares(foam=1.0)[0] > 0.99 and shares(foam=torch.ones(40))[0] > 0.99
     assert shares(ref_range=1e-3, foam=1.0) == [0.0, 0.0]                  # too weak to see even foam at 1.4 m
-    for strong in (1e6, 1e20, 1e30):
-        assert shares(ref_range=strong)[0] < 0.2                           # a perfect lidar still needs light to come back
+    for ripple in (0.0, 0.003, 0.07, 0.3):                                 # the strongest lidar allowed, calm to roughest
+        for dtype in (torch.float32, F64):
+            assert shares(ref_range=MAX_REF_RANGE, ripple=ripple, dtype=dtype)[0] == 0.0
 
 
 def test_the_slope_of_the_wave_counts():
