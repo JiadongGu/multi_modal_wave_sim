@@ -53,6 +53,14 @@ def test_one_slam_is_one_burst_at_any_step():
         assert torch.allclose(thrown, got[1 / 240][1], rtol=0.03)
 
 
+def test_the_burst_starts_when_keel_and_water_meet_not_at_the_end_of_the_step():
+    for i, c in enumerate(bob(8, 2.2, dt=0.1)):
+        if c.slam.any():
+            break
+    met = math.pi / 2.2                                                                         # the sine comes back through zero
+    assert torch.allclose(c.age[c.mass > 0], torch.tensor(i * 0.1 - met), atol=0.005) and 0.02 < i * 0.1 - met < 0.1
+
+
 def test_harder_slams_throw_more_water_faster():
     out = []
     for speed in (1.0, 2.0, 4.0):
