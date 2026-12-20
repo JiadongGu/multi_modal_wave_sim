@@ -13,8 +13,9 @@ spec.loader.exec_module(assets)
 
 
 class Hull:
-    def __init__(self, length, beam, draft, freeboard, com):
+    def __init__(self, length, beam, draft, freeboard, com, bow_freeboard=None):
         self.length, self.beam, self.draft, self.freeboard, self.com = length, beam, draft, freeboard, com
+        self.bow_freeboard = bow_freeboard
 
 
 def analytic_volume(L, B, T, F):
@@ -57,3 +58,25 @@ def test_usd_file_written_once_and_parsable(tmp_path, monkeypatch):
     assert n_faces > 100
     mtime = p.stat().st_mtime_ns
     assert assets.wigley_usd(Hull(6.1, 2.72, 0.6, 0.4, (0.0, 0.0, -0.1))) == str(p) and p.stat().st_mtime_ns == mtime
+
+
+def test_raised_bow_is_drawn_where_the_physics_puts_it(tmp_path, monkeypatch):
+    """Deck edge on HullCfg's own line at every station, hull below the waterline untouched, right extra volume, its own
+    cached file."""
+    from usv_core import HullCfg
+
+    L, B, T, F, bow = 6.10, 2.72, 0.60, 0.40, 0.97
+    cfg = HullCfg(length=L, beam=B, draft=T, freeboard=F, bow_freeboard=bow)
+    flat, _ = assets.wigley_mesh(L, B, T, F, stations=81, depth_rows=16)
+    pts, quads = assets.wigley_mesh(L, B, T, F, stations=81, depth_rows=16, bow_freeboard=bow)
+    for (x, y, z), (x0, y0, z0) in zip(pts, flat):
+        assert (x, y) == (x0, y0)
+        assert math.isclose(z, F + cfg.bow_rise(x)) if z0 == F else z == z0
+    assert math.isclose(max(z for *_, z in pts), bow)                                      # the stem head
+    want = analytic_volume(L, B, T, F) + (bow - F) * B * L / 15                            # integral of b(x) (2x/L)^2, fore half
+    assert math.isclose(assets.mesh_volume(pts, quads), want, rel_tol=0.01)
+
+    monkeypatch.setattr(assets, "CACHE", tmp_path)
+    low = assets.wigley_usd(Hull(L, B, T, F, (0.0, 0.0, -0.1)))
+    high = assets.wigley_usd(Hull(L, B, T, F, (0.0, 0.0, -0.1), bow))
+    assert low != high and "(3.05000, 1.36000, 1.07000)" in Path(high).read_text()         # extent: stem about the CoM

@@ -39,7 +39,7 @@ usv_core/              pip package `usv_core` (deps: torch, numpy). Physics, pur
 usv_lab/               pip package `usv_lab` (dep: usv_core); entry point `isaaclab.tasks` -> usv_lab.tasks
   usv_lab/tasks/       env class, base cfgs, one *_cfg.py per task, agents/*.yaml, drawn water, timing, live feed
   usv_lab/mdp/         term library (actions, observations, rewards, terminations, events, alongside, transit)
-  usv_lab/assets.py    Wigley visual hull USD, generated from the hull formula
+  usv_lab/assets.py    Wigley visual hull USD, generated from the hull formula (with the raised bow, if set)
   scripts/             eval, viewer, residual training, checks (check_*), diagnostics (diag_*), benchmarks
   tests/               Mac tests with stand-in envs (no Isaac)
 exts/mmws.wave_sim/    LEGACY Isaac Sim extension (spectra, FFT/flat/wake fields, pressure buoyancy, damping,
@@ -106,7 +106,7 @@ Every tensor has a leading batch dim N (one row per env). `__init__.py` re-expor
 | spectrum.py | `pierson_moskowitz`, `jonswap`, `cos2s_spreading`, `SeaCfg`, `WaveComponents`, `sample_components` | Spectrum -> K waves per env (default 32, JONSWAP gamma 3.3, band 0.6-3 omega_p) |
 | waves.py | `WaveField` (socket), `FlatWater`, `SineWaveField`, `SeaView` | height / velocity / slope at points, per env; `select(rows)` gives a `SeaView` (row j answers with world rows[j]) |
 | seastate.py | `sea_state`, `code_of`, `steepness`, `check_steepness` | WMO codes (heights) + NATO modal periods (USNA EN400 Table 8.1; open ocean, mostly swell) -> `SeaCfg`; `period="wind"`: fetch-limited wind sea, Tp from each world's Hs at ECKV steepness (`WIND_STEEPNESS` 1/30-1/19), 48 waves to 5 x omega_p (harbour chop); Froude `scale=` |
-| hull.py | `HullCfg`, `HullGeometry`, `ColumnBuoyancy` | Hull as vertical columns (shape `wigley` or `box`); mass from displacement; inertia from gyration radii; buoyancy + wave-slope force per column |
+| hull.py | `HullCfg`, `HullGeometry`, `ColumnBuoyancy` | Hull as vertical columns (shape `wigley` or `box`); mass from displacement; inertia from gyration radii; buoyancy + wave-slope force per column. `HullCfg.bow_freeboard` (default None: flat deck) raises the deck from midship to the stem; reserve buoyancy only, mass and drag unchanged |
 | damping.py | `DampingCfg`, `derived_coefficients`, `HydroDamping` | Linear + quadratic body-frame damping relative to the water, scaled by wet fraction; coefficients from the bounding box; step-stable form tau = -k nu / (1 + k dt / m) |
 | propulsion.py | `ActuatorCfg`, `Actuators`, `ThrusterCfg`, `TwinThruster` | (surge, turn) in [-1, 1] with lag/rate limit; two swivelling stern screws + small differential; no thrust when a screw is out of water |
 | model.py | `ModelContext`, `HullModel`, `ZeroModel`, `Composite` | The force-model socket; `Composite` sums named parts |
@@ -373,6 +373,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 ## 11. Change log
 
 - 2026-12-19: tools/team/team.py sends the tests to another machine when the team folder's test_host.json names one (USV_TESTS_HERE=1 keeps them here); failing tests are named.
+- 2026-12-19: hull.py `HullCfg.bow_freeboard` / `bow_rise(x)`: optional raised bow (off by default; 0.97 m for the 6.1 m ego, scaled from a 22 ft workboat's 3'-6"); assets.py draws it; tests/sim6dof.py `Boats(hull=)`.
 - 2026-12-19: tasks/water_look.py (wind from Hs and Tp by JONSWAP fetch growth, then material roughness by Cox-Munk and foam threshold by the 1980 whitecap fit; nothing imports it yet) and tests/test_water_look.py.
 - 2026-12-19: docs/REALISM.md (six kinds of realism: sources, real data, where we stand, gaps; how much of each source was read).
 - 2026-12-19: tools/team/ (team.py orders, gate, verdict, merge; sectors.json file ownership; test_team.py) and docs/TEAM.md; ARCHITECTURE.md merges by union (.gitattributes).

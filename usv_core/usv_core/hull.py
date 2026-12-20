@@ -9,7 +9,8 @@ becomes a vertical column (a prism) with
     area    the waterplane area inside the cell at the design draft
     bottom  z of its floor, chosen so the column's volume at the design draft
             equals the hull's true volume over that cell
-    top     z of the deck (design waterline + freeboard)
+    top     z of the deck (design waterline + freeboard, plus the cell's mean
+            sheer if the bow is raised)
 
 Hull frame: x forward, y port, z up, origin at midship on the design
 waterline. The column floors are averages, so the hull's displaced volume,
@@ -59,6 +60,11 @@ class HullCfg:
                wall-sided above it; "box": rectangular
     draft      depth of the keel below the design waterline (T)
     freeboard  deck height above the design waterline
+    bow_freeboard  deck height at the stem, for a raised bow: the deck rises from `freeboard` at midship as
+               (2x/L)^2, the shape of the Load Lines Convention's standard sheer (Reg. 38: 0, 1/9, 4/9, 1 of the
+               bow rise at midship, 1/3 L, 1/6 L and 0 from the stem); flat aft of midship. None: flat deck all along.
+               Adds reserve buoyancy only; mass, inertia and CoM stay as set by the other fields.
+               For the 6.1 m ego use 0.97: a 22'-0" workboat with 3'-6" at the bow (glen-l.com/eagle), scaled by length.
     columns    (along, across) grid of buoyancy columns
     com        centre of mass in the hull frame (z measured from the design waterline)
     gyration   radii of gyration about x, y, z as fractions of (beam, length, length);
@@ -76,6 +82,16 @@ class HullCfg:
     gravity: float = GRAVITY
     gyration: tuple[float, float, float] = (0.35, 0.25, 0.25)
     integration_samples: int = 64  # per cell side, for the exact per-cell volume at construction
+    bow_freeboard: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.bow_freeboard is not None and self.bow_freeboard < self.freeboard:
+            raise ValueError("bow_freeboard must be at least freeboard: the deck rises toward the bow")
+
+    def bow_rise(self, x):
+        """Deck height above `freeboard` at x (hull frame; a float or a tensor)."""
+        rise = 0.0 if self.bow_freeboard is None else self.bow_freeboard - self.freeboard
+        return rise * ((x > 0) * 2 * x / self.length) ** 2
 
 
 class HullGeometry:
@@ -114,7 +130,9 @@ class HullGeometry:
         self.area = area[keep].to(device, dtype)
         self.xy = torch.stack([xs[keep], ys[keep]], -1).to(device, dtype)
         self.bottom = (-volume[keep] / area[keep]).to(device, dtype)          # floor z: volume / area below z = 0
-        self.top = torch.full_like(self.bottom, cfg.freeboard)
+        # each cell's mean deck rise, so the volume between waterline and deck is right too (zero for a flat deck)
+        self._rise = (cfg.bow_rise(x) * inside).sum((-1, -2))[keep] * dA / area[keep]
+        self.top = torch.full_like(self.bottom, cfg.freeboard) + self._rise.to(self.bottom)
 
         self.volume = volume[keep].sum().item()                              # design displacement [m^3]
         self.waterplane_area = area[keep].sum().item()
@@ -144,7 +162,7 @@ class HullGeometry:
             xy = self.xy.to(dev, dtype)
             zeros = torch.zeros_like(xy[:, :1])
             floor = torch.cat([xy, self.bottom.to(dev, dtype)[:, None]], -1) - com
-            deck = torch.cat([xy, zeros + self.cfg.freeboard], -1) - com
+            deck = torch.cat([xy, zeros + self.cfg.freeboard + self._rise.to(dev, dtype)[:, None]], -1) - com
             cache[key] = (floor, deck)
         return cache[key]
 
