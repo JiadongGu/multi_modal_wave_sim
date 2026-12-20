@@ -3,7 +3,9 @@ on a wet airstrip seen by a roof lidar 20-30 m behind. Cars are not bows: this t
 
     python -I tools/perception/road_spray.py unpack DATA OUT        .mcap files to one .npz a drive (needs zstandard)
     PYTHONPATH=usv_core python tools/perception/road_spray.py fit OUT [SEED] choose the settings on the fitting half
-    PYTHONPATH=usv_core python tools/perception/road_spray.py test OUT "{'puff': ..}"     the held-out half, with those settings
+    PYTHONPATH=usv_core python tools/perception/road_spray.py test OUT "{'puff': ..}" [first] [middle]     the held-out half, with those settings
+        first: the search for the water starts at 0.001 per m, as in the first reading (too high for drives with little spray)
+        middle: the window and the 200 returns of the first plan (the middle of the car's rear face) for every measure
 
 Beams looked at: aimed at the rear face of the car ahead, so each has a known target. Measures, per drive: see `measures`. The water of
 our road cloud is set per drive so that as many beams return spray as in the drive; nothing else is taken from the held-out half.
@@ -24,8 +26,11 @@ FIT = ("Crafter_20_50 Golf_30_50 Crafter_30_60 Golf_20_60 Crafter_20_70 Golf_30_
 SENSOR = np.array([1.333, 0.009, 1.686])                 # the lidar in the frame of the points (the files' own /tf)
 STEP = 0.2                                               # [deg] between beams of a ring at 10 turns a second
 NEAR = 3.0                                               # [m] returns closer than this are left out: water on the car itself
-NAMES = ("cost", "dim", "bright", "jump", "next", "spread")
-ENOUGH = 100                                             # spray returns a drive needs to be scored
+PLAN = ("replaced", "dim", "bright", "jump", "patchy", "spread")     # the six measures of the first plan: the score counts these
+LATER = ("cost", "next")                                 # put in for replaced and patchy once the real fitting drives had been measured
+FITTED = ("cost", "dim", "bright", "jump", "next", "spread")         # what `fit` looked at
+NAMES = PLAN + LATER
+ENOUGH = {"all": 100, "car": 200}                        # spray returns a drive needs to be scored, per window
 
 
 # ---- the files ------------------------------------------------------------------------------------------------------------
@@ -140,20 +145,24 @@ def load(out, name):
     return out
 
 
-def measures(d):
-    """Per drive, real or ours. In the beams aimed at the car: cost. In a window 0.5 m wider and up to 1 m above it: the others.
+def measures(d, window="all"):
+    """Per drive, real or ours. In the beams aimed at the car: replaced and cost. In `window` ("all": 0.5 m wider and up to 1 m above the
+    car; "car": the beams aimed at it): the others.
+    replaced    of the beams aimed at the car that do not return it, the share that returns spray
+    patchy  next / share of the beams that return spray: 1 if returns were scattered at random
     cost    car returns lost per spray return: minus the slope of their shares over the scans of the drive
     dim     share of spray returns with a reflectivity of 0 or 1 %;  bright: the 99th percentile [%]
     jump    median range difference [m] of neighbouring beams that both return spray
     next    chance that the next beam returns spray when this one does
     spread  90th - 10th percentile of their range / distance to the car"""
-    a = d["all"]
+    a = d[window]
     spray = a["label"] == 2
     e, out = int(spray.sum()), dict.fromkeys(("car", "spray") + NAMES, math.nan)
     out.update(returns=e, spray=e / a["beams"].sum(), car=(d["car"]["label"] == 0).sum() / d["car"]["beams"].sum())
-    if e < ENOUGH:
+    if e < ENOUGH[window]:
         return out
     c = d["car"]
+    out["replaced"] = (c["label"] == 2).sum() / max(c["beams"].sum() - (c["label"] == 0).sum(), 1)
     count = lambda kind: np.bincount(c["scan"][c["label"] == kind], minlength=len(c["beams"])) / c["beams"].clip(1)
     x, y = count(2), count(0)
     out["cost"] = -np.cov(x, y)[0, 1] / x.var(ddof=1) if x.std() > 0 else math.nan
@@ -163,6 +172,7 @@ def measures(d):
     lo, hi = np.percentile(a["r"][spray], [10, 90])
     out.update(dim=float(np.mean(a["bright"][spray] < 1.5)), bright=float(np.percentile(a["bright"][spray], 99)),
                jump=float(np.median(np.abs(np.diff(r))[both])) if both.any() else math.nan, next=both.sum() / e, spread=(hi - lo) / d["gap"])
+    out["patchy"] = out["next"] / out["spray"]
     return out
 
 
@@ -175,7 +185,7 @@ NOTHING_FITTED = dict(puff=0.30, fill=1.0, drop=1e-3, ref_range=90.0, drop_ratio
 SCANS = 64
 
 
-def ours(d, share, clear, puff, fill, drop, ref_range, drop_ratio, pulse=1.5, seed=0):
+def ours(d, share, clear, puff, fill, drop, ref_range, drop_ratio, pulse=1.5, seed=0, window="all", first=False):
     """The same beams through our rule: SeaLidar with the drive's rings, car and distance, SCANS separate scans. share: spray returns
     per beam to reach by choosing the water; clear: share of the beams at this car that it returns in clear air."""
     import torch
@@ -206,16 +216,21 @@ def ours(d, share, clear, puff, fill, drop, ref_range, drop_ratio, pulse=1.5, se
                                 depth=lambda: 2 * radius * thick / fill)                    # thick: mean extinction [1/m]
         return lid.scan(state, FlatWater(n, **kw), 0.0, objects=car, spray=cloud, generator=torch.Generator(dev).manual_seed(seed + 1))
 
+    ring, step = np.divmod(np.arange(lid.num_rays), len(az))
+    within = {key: np.isin(np.round(a["rows"], 3), np.round(d[key]["rows"], 3))[ring] & (az[step] >= d[key]["side"][0])
+              & (az[step] <= d[key]["side"][1]) for key in ("car", "all")}
+    counted = torch.tensor(within[window], device=dev)
+
     def reach(thick):
         s = run(thick)
-        return float(((s.source == SPRAY) & (s.ranges > NEAR) & (s.ranges < gap - 0.5)).float().mean())
+        return float(((s.source == SPRAY) & (s.ranges > NEAR) & (s.ranges < gap - 0.5))[:, counted].float().mean())
 
-    grid = np.geomspace(1e-5, 10.0, 13)                                                     # then halve the step that crosses it
+    grid = np.geomspace(1e-3, 10.0, 9) if first else np.geomspace(1e-5, 10.0, 13)           # then halve the step that crosses it
     got = [reach(g) for g in grid]
     k = next((i for i, v in enumerate(got) if v >= share), None)
     reached = k is not None
     lo, hi = (grid[max(k - 1, 0)], grid[k]) if reached else (grid[int(np.argmax(got))],) * 2
-    for _ in range(7 if reached else 0):
+    for _ in range((6 if first else 7) if reached else 0):
         mid = math.sqrt(lo * hi)
         lo, hi = (lo, mid) if reach(mid) >= share else (mid, hi)
     thick = hi
@@ -225,30 +240,25 @@ def ours(d, share, clear, puff, fill, drop, ref_range, drop_ratio, pulse=1.5, se
     lidar.cross = cross
     kept = torch.rand(s.ranges.shape, generator=gen, device=dev) < clear
     label = torch.where((s.source == SPRAY) & (s.ranges < gap - 0.5), 2, torch.where((s.source == OBJECT) & kept, 0, 1)).cpu().numpy()
-    beams = label.shape[1]
     out = dict(name=d["name"], gap=gap, thick=thick, reached=reached)
     r, bright = s.ranges.cpu().numpy(), (echoes[0].signal * 100 * s.ranges ** 2).round().cpu().numpy()
-    ring, turn = np.divmod(np.arange(beams), len(az))
-    for key in ("car", "all"):
-        w = d[key]
-        rows = np.isin(np.round(a["rows"], 3), np.round(w["rows"], 3))
-        inside = rows[ring] & (az[turn] >= w["side"][0]) & (az[turn] <= w["side"][1])
+    for key, inside in within.items():
         seen = inside & np.isfinite(r) & (r > NEAR)
         scan, ray = np.nonzero(seen)
-        out[key] = dict(beams=np.full(n, inside.sum()), scan=scan, ring=ring[ray], az=az[turn[ray]], r=r[seen], label=label[seen],
+        out[key] = dict(beams=np.full(n, inside.sum()), scan=scan, ring=ring[ray], az=az[step[ray]], r=r[seen], label=label[seen],
                         bright=bright[seen])
     return out
 
 
-def compare(drives, settings, clear, verbose=True):
+def compare(drives, settings, clear, verbose=True, window="all", first=False):
     rows = []
     for d in drives:
-        name, real = d["name"], measures(d)
-        if real["returns"] < ENOUGH:
+        name, real = d["name"], measures(d, window)
+        if real["returns"] < ENOUGH[window]:
             print(f"{name:16s} only {real['returns']} spray returns: left out")
             continue
-        sim = ours(d, real["spray"], clear[name.split("_")[0]], **settings)
-        mine = measures(sim)
+        sim = ours(d, real["spray"], clear[name.split("_")[0]], window=window, first=first, **settings)
+        mine = measures(sim, window)
         rows.append((name, real, mine, sim["reached"]))
         if verbose:
             show(name, real)
@@ -278,7 +288,7 @@ def show(name, m):
     print(f"{name:16s}" + "".join(f" {k} {m[k]:6.3f}" for k in ("car", "spray") + NAMES) + f" n {m.get('returns', 0):6.0f}", flush=True)
 
 
-def scattered(d, real, seed=0):
+def scattered(d, real, seed=0, window="all"):
     """The plain baseline: each beam returns spray by chance, at the drive's own rate and anywhere before the car, whatever its
     neighbours do; the others return the car at the drive's own rate. It says nothing about reflectivity."""
     rng, a = np.random.default_rng(seed), d["all"]
@@ -294,14 +304,25 @@ def scattered(d, real, seed=0):
         scan, ring, turn = np.nonzero(np.broadcast_to(inside, u.shape))
         out[key] = dict(beams=np.full(n, inside.sum()), scan=scan, ring=ring, az=az[turn], r=r[scan, ring, turn], label=label[scan, ring, turn],
                         bright=np.full(len(scan), np.nan))
-    return measures(out) | {"dim": math.nan, "bright": math.nan}
+    return measures(out, window) | {"dim": math.nan, "bright": math.nan}
+
+
+def report(rows, who):
+    """The six measures of the first plan, misses first, with their score; then the two put in later."""
+    found = verdict(rows)
+    for title, names in (("first plan", PLAN), ("added later", LATER)):
+        for m in sorted(names, key=lambda m: found[m][4]):
+            lo, mid, hi, me, inside = found[m]
+            print(f"{m:8s} real {lo:6.3f} {mid:6.3f} {hi:6.3f}   {who} {me:6.3f} {'inside' if inside else 'OUTSIDE'}")
+        print(f"         {title}: {sum(found[m][4] for m in names)} of {len(names)} inside, {len(rows)} drives scored")
 
 
 def misfit(rows):
     """Distance of our medians from the real ones, in units of the real drives' spread, worst counted fully; a drive whose share of
     spray returns cannot be reached costs 1."""
     total = sum(not row[3] for row in rows)
-    for lo, mid, hi, me, _ in verdict(rows).values():
+    found = verdict(rows)
+    for lo, mid, hi, me, _ in (found[m] for m in FITTED):
         total += min(((me - mid) / max(hi - lo, 1e-9)) ** 2, 4.0) if math.isfinite(me) else 4.0
     return total
 
@@ -342,19 +363,16 @@ if __name__ == "__main__":
         clear = clear_share(drives)
         print("share of beams the cars return in clear air:", clear)
         if what == "fit":
-            choose([d for d in drives if measures(d)["returns"] >= ENOUGH], clear, int((sys.argv[3:] + ["0"])[0]))
+            choose([d for d in drives if measures(d)["returns"] >= ENOUGH["all"]], clear, int((sys.argv[3:] + ["0"])[0]))
         else:                                            # "try": the fitting half with given settings; "test": the half held out
             if what == "test":
                 drives = [load(out, os.path.basename(f)[:-4]) for f in sorted(glob(out + "/*.npz")) if os.path.basename(f)[:-4] not in FIT]
                 assert len(drives) == 18
+            how = dict(window="car" if "middle" in sys.argv[4:] else "all", first="first" in sys.argv[4:])
             for title, settings in (("nothing fitted", {}), ("fitted", eval(sys.argv[3]))):
-                print(f"---- {title}: {NOTHING_FITTED | settings}")
-                rows = compare(drives, NOTHING_FITTED | settings, clear)
-                for k, v in sorted(verdict(rows).items(), key=lambda x: x[1][4]):
-                    print(f"{k:8s} real {v[0]:6.3f} {v[1]:6.3f} {v[2]:6.3f}   ours {v[3]:6.3f} {'inside' if v[4] else 'OUTSIDE'}")
-                print(f"misfit {misfit(rows):.2f}")
+                print(f"---- {title}: {NOTHING_FITTED | settings} {how}")
+                rows = compare(drives, NOTHING_FITTED | settings, clear, **how)
+                report(rows, "ours")
             by = {d["name"]: d for d in drives}
             print("---- returns scattered at random")
-            rows = [(name, real, scattered(by[name], real), True) for name, real, *_ in rows]
-            for k, v in sorted(verdict(rows).items(), key=lambda x: x[1][4]):
-                print(f"{k:8s} real {v[0]:6.3f} {v[1]:6.3f} {v[2]:6.3f}   random {v[3]:6.3f} {'inside' if v[4] else 'OUTSIDE'}")
+            report([(name, real, scattered(by[name], real, window=how["window"]), True) for name, real, *_ in rows], "random")

@@ -42,8 +42,11 @@ D up to what it hits and the strongest echo of the spray, S, where a matt target
   the spray    returns with the foam formula's chance: 0.9^((needed at 1 m / S)^5).
   both seen    the stronger one is reported, as lidars with one return do (Ouster OS1: "strongest"); the fog model of Hahner et al.
                2021 (arXiv 2108.05249) for cars' lidars does the same.
-Against real scans of cars on a wet road (tools/perception/road_spray.py, SemanticSpray++): how far neighbouring echoes lie apart and how
-many car returns an echo costs come out right on drives held out; our echoes are too evenly faint (real ones: 2-4 % at the bright end).
+Against real scans of cars on a wet road, on drives held out (tools/perception/road_spray.py, SemanticSpray++): 2 of the 6 measures planned
+at the start match: the range step between neighbouring echoes, and the share of spray among beams that miss the car, which returns
+scattered at random match too and which fails once a mistake in the tool is repaired. Misses: echoes too evenly faint (two measures), too
+little clumped, spread a little too wide along the beam (inside after the repair). Of two measures added later, car returns lost per
+echo matches, but chance does as well; "the next beam returns spray too" matched and misses after the repair. Echoes within 4 m: untested.
 """
 
 from __future__ import annotations
