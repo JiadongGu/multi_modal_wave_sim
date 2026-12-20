@@ -15,6 +15,7 @@ import torch
 
 _wp = None
 _kernel = None
+_slope_kernel = None
 
 
 def available(device) -> bool:
@@ -29,7 +30,7 @@ def available(device) -> bool:
 
 
 def _load():
-    global _wp, _kernel
+    global _wp, _kernel, _slope_kernel
     if _kernel is not None:
         return
     import warp as wp
@@ -89,7 +90,23 @@ def _load():
                 low = mid
         out[i, r] = high
 
-    _wp, _kernel = wp, sea_march
+    @wp.kernel
+    def slope_at(at: wp.array3d(dtype=float), wet: wp.array2d(dtype=wp.bool),
+                 amp: wp.array2d(dtype=float), kx: wp.array2d(dtype=float), ky: wp.array2d(dtype=float),
+                 omega: wp.array2d(dtype=float), phase: wp.array2d(dtype=float), times: wp.array(dtype=float),
+                 nwaves: int, out: wp.array3d(dtype=float)):
+        i, r = wp.tid()
+        sx = float(0.0)
+        sy = float(0.0)
+        if wet[i, r]:
+            for j in range(nwaves):
+                g = amp[i, j] * wp.cos(kx[i, j] * at[i, r, 0] + ky[i, j] * at[i, r, 1] - omega[i, j] * times[i] + phase[i, j])
+                sx += g * kx[i, j]
+                sy += g * ky[i, j]
+        out[i, r, 0] = sx
+        out[i, r, 1] = sy
+
+    _wp, _kernel, _slope_kernel = wp, sea_march, slope_at
 
 
 def waves_of(sea, t, n: int, device, dtype):
@@ -134,3 +151,17 @@ def sea_ranges(origin, dirs, sea, t, start, end, march_steps: int, refine_steps:
               outputs=[wp.from_torch(out)])
     out = torch.where(out > 1.0e29, torch.full_like(out, math.inf), out)
     return out.to(dirs.dtype)
+
+
+def sea_slope(at, wet, sea, t):
+    """[N, R, 2] slope of the sea (as sea.slope) at the points `at` [N, R, 2] where `wet` [N, R]; 0 elsewhere. For seas
+    that sea_ranges takes."""
+    n, r = wet.shape
+    amp, kx, ky, omega, phase, times = waves_of(sea, t, n, at.device, at.dtype)
+    out = torch.empty(n, r, 2, device=at.device, dtype=torch.float32)
+    arr = _wp.from_torch
+    _wp.launch(_slope_kernel, dim=(n, r), device=_wp.device_from_torch(at.device),
+               inputs=[arr(at.to(torch.float32).contiguous()), arr(wet.contiguous()), arr(amp), arr(kx), arr(ky), arr(omega),
+                       arr(phase), arr(times), int(amp.shape[1])],
+               outputs=[arr(out)])
+    return out.to(at.dtype)
