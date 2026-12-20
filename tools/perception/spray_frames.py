@@ -110,11 +110,11 @@ with launch_simulation(cfg, args):
             quiet = i - last[b] > 2 / dt
             last[b] = i
             if quiet and float(cloud.closing[b]) >= args.closing and b not in open_ and made + len(open_) < args.bursts and len(past) > BEFORE:
-                open_[b] = ([[v[b] for v in p] for p in past[:-1]], float(cloud.closing[b]), i,
+                open_[b] = ([[v[b].copy() for v in p] for p in past[:-1]], float(cloud.closing[b]), i,
                             float((cloud.draw["water"][b] * 1025 * hull.length ** 2 / 9.81 * cloud.closing[b] ** 2)))
         for b in list(open_):
             frames, closing, start, kg = open_[b]
-            frames.append([v[b] for v in past[-1]])
+            frames.append([v[b].copy() for v in past[-1]])
             if len(frames) == BEFORE + AFTER + 1:
                 name = os.path.join(args.out, f"burst_{made:02d}.npz")
                 np.savez(name, **{k: np.stack([f[j] for f in frames]) for j, k in enumerate(KEPT)})

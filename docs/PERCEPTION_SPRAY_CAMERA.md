@@ -44,3 +44,30 @@ was shaded was lost); a puff is drawn as 16 uneven clumps with ragged edges; the
 called a blind test for "grain" and "lumps": they were built to look like this clip, though not fitted to its numbers.
 Bursts to be measured: seed 11, slams of 1.5 m/s and more, the first 12; nobody has looked at them. Boxes: 250 x 270 pixels, left and right of the bow.
 Flat control: `lumps=0, grain=False` and no shade (G = 1). Single drops: at the bottom of our dry pictures, whose lowest third is painted dark as the dinghy is.
+
+## Result (20 Dec 2026, model as committed with the section above; the same numbers again with the final code)
+
+23 views of 12 bursts (one side of one burst showed no spray); flat control: 20 views.
+
+| Measure | Real | Ours, median | Flat control | Verdict by the plan |
+|---|---|---|---|---|
+| white | 0.49-0.86 | 0.91 | 0.82 | inside, but so is the control: says nothing |
+| life | 0.32-0.64 s | 0.23 s | 0.23 s | inside, barely; so is the control: says nothing |
+| grain | 0.10-0.23 | 0.38 | 0.075 | **miss** (limit 0.34): ours is about twice as grainy |
+| lumps | 0.15-0.23 | 0.23 | 0.18 | inside, but so is the control: says nothing |
+| streaks | 0.07-0.22 | 0.18 | 0.80 | **match** |
+| edge (lens) | 0.48-0.54 | nothing to measure | nothing to measure | **miss** |
+| veil (lens) | 0.10-0.27 | 0.00 | 0.00 | **miss** |
+
+So one of seven measures matches in a way the flat control does not, three say nothing, and three miss.
+
+**Why the lens misses.** A drop of 1 to 3 mm at the bottom, over a dark boat, adds no light with us, while the real patch is a light veil there. Our drops
+are flat (25 degrees then, 32 now) and turn light by 13 degrees at most, so there they show more of the dark boat; and light from outside the picture (sky,
+sun) is not in our model at all. What the patch on the dinghy is (one drop, many small ones, salt) the clip does not tell.
+
+**Looked at afterwards, so not evidence of the same weight.** (1) Our frames sent through the clip's kind of compression (Theora, 0.7 Mbit/s): grain 0.36, still a
+miss. (2) How soft the share of light behind water is at its edge: 0.39 (0.25 to 0.74), real patch 0.48-0.54, with a pinhole instead of a real pupil 0.04. The soft
+shape is right, the light in it is not. (3) A coated lens, whose drops are round: veil 0.04 (0.02 to 0.24). (4) The angle of a drop at rest is now 0.8 of the
+advancing angle, as measured in arXiv 2009.04059, instead of halfway between the two; it does not change any verdict.
+
+Nothing was tuned to these numbers. GLINT (the light of single drops differs by half) is the first suspect for the grain.

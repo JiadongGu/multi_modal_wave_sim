@@ -129,6 +129,18 @@ def test_thick_spray_has_light_and_shade():
     assert float(column[inside[H // 3:]][-4:].mean()) > float(column[inside[H // 3:]][:4].mean())
 
 
+@pytest.mark.parametrize("cfg", [EVEN, {}])
+def test_boats_left_out_have_no_spray_in_view(cfg, monkeypatch):
+    """Puffs all around the camera, many at the very edge of the view: looking at every boat gives the same light lost."""
+    g, n = torch.Generator().manual_seed(4), 300
+    p = torch.cat([torch.rand(n, 1, 3, generator=g) * 12 - 6, torch.rand(n, 1, 1, generator=g) * 1.5, torch.full((n, 1, 1), 2.0)], -1)
+    c = SimpleNamespace(pos=p[..., :3], radius=p[..., 3], drop=torch.full((n, 1), 1e-3), depth=lambda: p[..., 4], vel=torch.zeros(n, 1, 3))
+    cfg = dict(cfg, grain=False)
+    seen = look(c, n, **cfg).lost
+    monkeypatch.setattr(ic, "_in_view", lambda to, *rest: torch.ones(n, dtype=torch.bool))
+    assert torch.equal(look(c, n, **cfg).lost > 1e-6, seen > 1e-6) and 10 < int((seen.amax((1, 2)) > 0).sum()) < 150
+
+
 def test_what_hides_what():
     """A dark near puff before a bright far one is not the same as the other way round; far beyond the wall neither counts."""
     blue = torch.tensor([0.2, 0.4, 1.0])
@@ -268,7 +280,7 @@ def test_mist_fogs_the_glass_and_dries_at_once():
     v = look(cloud([[4.0, 0.0, 0.0, 1.0, 0.0]]), glass=glass)
     assert torch.allclose(v.wet, 1 - torch.exp(-glass.haze[0]), atol=1e-5) and not v.lost.any()
     was = float(glass.haze[0])
-    assert float(idle(glass, 60.0).haze[0]) < 0.1 * was
+    assert float(idle(glass, 120.0).haze[0]) < 0.1 * was
 
 
 def test_a_drop_is_a_soft_veil_of_the_scene_around_it():

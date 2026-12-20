@@ -60,7 +60,7 @@ def burst(pictures, without, box, sky, seconds):
 
 def patch(picture, x0, x1, y):
     """Excess light along row y (mean of 5 rows) between x0 and x1, over a straight line from end to end."""
-    full = luminance(picture)
+    full = picture if picture.ndim == 2 else luminance(picture)
     row = np.convolve(full[y - 2:y + 3, x0:x1].mean(0), np.ones(5) / 5, "valid")
     n = len(row)
     more = row - np.linspace(row[:n // 12].mean(), row[-(n // 12):].mean(), n)
@@ -117,7 +117,8 @@ def ours(folder):
 
 def lens(folder):
     """One drop at a time, 1 to 3 mm in radius, on the lens before the first dry picture of every burst, at the bottom as in the clip. The
-    lowest third of the picture is painted dark, as the dinghy is there. `flat`: the same with a pinhole and the drop's disc at its mean light."""
+    lowest third of the picture is painted dark, as the dinghy is there. `flat`: the same with a pinhole. `share` (added after the first run): the
+    share of light that came through water, instead of the light itself."""
     import torch
     from types import SimpleNamespace
 
@@ -125,17 +126,19 @@ def lens(folder):
 
     K, none = torch.tensor([[360.0, 0.0, 360.0], [0.0, 360.0, 210.0], [0.0, 0.0, 1.0]]), torch.zeros(1, 1)
     empty = SimpleNamespace(pos=torch.zeros(1, 1, 3), vel=torch.zeros(1, 1, 3), radius=none, drop=none, depth=lambda: none)
-    rows = {"ours": [], "flat": []}
+    rows = {"ours": [], "flat": [], "share": [], "flat share": [], "coated": []}
     for name in sorted(glob.glob(os.path.join(folder, "burst_*.npz"))):
         picture = torch.tensor(np.load(name)["dry"][:1])
         picture[:, 280:] = 30
         for size in (1.0e-3, 1.5e-3, 2.0e-3, 2.5e-3, 3.0e-3):
-            for kind, cfg in (("ours", CameraCfg()), ("flat", CameraCfg(pupil=1e-4))):
+            for kind, cfg in (("ours", CameraCfg()), ("flat", CameraCfg(pupil=1e-4)), ("coated", CameraCfg(coated=True))):
                 glass = LensWater(1, K, (720, 420), cfg)
                 glass.volume[0, 0] = glass.bulk * size ** 3
                 glass.place[0, 0] = torch.tensor([0.0, 180.0 / 360.0 * cfg.glass])
                 v = through_spray(picture, torch.full((1, 420, 720), 100.0), torch.zeros(1, 3), torch.tensor([[0.0, 0.0, 0.0, 1.0]]), K, empty, glass=glass)
                 rows[kind].append(patch(v.rgb[0].numpy(), 180, 540, 390))
+                if kind != "coated":
+                    rows["share" if kind == "ours" else "flat share"].append(patch(v.wet[0].numpy(), 180, 540, 390))
     for kind, got in rows.items():
         for k in got[0]:
             a = np.array([g[k] for g in got])

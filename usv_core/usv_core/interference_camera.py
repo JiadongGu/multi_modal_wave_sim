@@ -31,9 +31,10 @@ random. Drops from FINE up are kept one by one as caps of a sphere; finer ones w
   dry       rho dV/dt = -pi a D (1 - humidity) c (0.27 theta^2 + 1.30) x ventilation, a: base radius (Hu & Larson 2002, seen only quoted),
             ventilation 1 + 0.3 sqrt(Re) Sc^(1/3) as for a drop in the open (Ranz & Marshall)
   seen      the pupil looks at a distant point through a disc of glass as wide as itself. The share of it under water shows the scene
-            through the curved surface (Snell), turned by tens of degrees: a soft veil, not a sharp drop, as in footage.
+            through the curved surface (Snell), turned by up to 13 deg (42 if coated) at the rim: a soft veil, not a sharp drop.
 Pupil, glass distance, humidity and angles are settings. Contact angles: 40 / 10 deg by default (16-67 advancing read for glass; receding
-8 on aluminium [1]: our range 5-30), `coated` 109 / 88 (a silanised slide, seen quoted). `wiper`: the glass is dry again every so many seconds.
+8 on aluminium [1]: our range 5-30), a drop at rest 0.8 of the first [1]; `coated` 109 / 88 (a silanised slide, seen quoted). `wiper`: the
+glass is dry again every so many seconds.
 
 Read, the parts used: [1] White & Schmucker 2020, arXiv 2009.04059. [2] Le Grand et al. 2005, J. Fluid Mech. 541 (slopes 0.0067-0.011, oils;
 water is our extrapolation). Seen quoted only: Raindrop Clarity, 2407.16957 (drops are blurred when the background is sharp).
@@ -59,8 +60,8 @@ from .interference import AIR_VISCOSITY
 NEAR = (0.05, 0.1, 0.2, 0.4, 0.8, 1.6)                  # [m] along the axis: ranges in which drops are drawn one by one
 EACH = 64                                               # at most so many places looked at in each of them
 LAYERS, REACH = 8, (0.3, 12.0)                          # [m] the spray is sorted into so many layers, for what hides what
-SIDES = torch.tensor([[math.cos(a) * 0.75 ** 0.5, math.sin(a) * 0.75 ** 0.5, 0.5] for a in (math.pi / 4, 3 * math.pi / 4, 5 * math.pi / 4, 7 * math.pi / 4)]
-                     + [[0.0, 0.0, 1.0]])               # five directions of the sky; their opposites end in the sea
+SIDES = torch.tensor([[0.0, 0.0, 1.0]] + [[x * 0.375 ** 0.5, y * 0.375 ** 0.5, 0.5] for x in (-1, 1) for y in (-1, 1)])
+                                                        # five directions of the sky; their opposites end in the sea
 GLINT = 0.5                                             # how much the light of single drops differs: each shows sky and sea upside down
 G = 0.85                                                # mean cosine of the light scattered by a drop
 GAMMA = 2.2                                             # pictures to light and back
@@ -195,9 +196,9 @@ def through_spray(rgb, depth, pos, quat, K, cloud, vel=None, cfg: CameraCfg | No
     spray = cloud.depth().float()
     spray = torch.where((cloud.radius > 0) & (spray > 0), spray, 0.0)
     damp = glass.wet() if glass is not None else torch.zeros(n, dtype=torch.bool, device=dev)
-    busy = ((spray > 0).any(-1) | damp).nonzero()[:, 0]
+    busy = (_in_view(cloud.pos - pos[:, None], cloud.radius, spray, quat, lens, h, w, cfg) | damp).nonzero()[:, 0]
     vel = torch.zeros(n, 3, device=dev) if vel is None else vel
-    rows = max(1, int(6e7 if dev.type == "cuda" else 1e7) // (h * w * LAYERS))
+    rows = max(1, int(2.4e7 if dev.type == "cuda" else 1e7) // (h * w * LAYERS))
     for ids in busy.split(rows) if len(busy) else ():
         clean = (rgb[ids].float() / 255) ** GAMMA
         light = _sky(clean, far[ids]) if sky is None else torch.as_tensor(sky, device=dev, dtype=torch.float32).expand(n, 3)[ids]
@@ -214,6 +215,18 @@ def through_spray(rgb, depth, pos, quat, K, cloud, vel=None, cfg: CameraCfg | No
         new = new.round().to(rgb.dtype) if not rgb.is_floating_point() else new.to(rgb.dtype)
         out[ids] = torch.where(touched[..., None], new, rgb[ids])
     return SprayView(out, lost, wet)
+
+
+def _in_view(to, radius, spray, quat, lens, h, w, cfg):
+    """[N] may any spray be in the picture? Balls as wide as the furthest clump, against the four sides of the view."""
+    size = radius.float()
+    if cfg.lumps > 0:
+        size = size * (CLUMP + float(_clumps(cfg.lumps, radius.shape[1], radius.device)[0].norm(dim=-1).max()))
+    c, (fx, fy, cx, cy) = to.float() @ quat_to_matrix(quat.float()), lens                       # forward, left, up
+    inside = (spray > 0) & (c[..., 0] + size > 0)
+    for side, edge in ((-c[..., 1], (w - cx) / fx), (c[..., 1], cx / fx), (-c[..., 2], (h - cy) / fy), (c[..., 2], cy / fy)):
+        inside &= (side - edge * c[..., 0]) < size * math.hypot(1.0, edge)
+    return inside.any(-1)
 
 
 def _sky(clean, far):
@@ -434,7 +447,7 @@ class LensWater:
         self.window = (-cx / fx * c.glass - edge, (w - cx) / fx * c.glass + edge, -cy / fy * c.glass - edge, (h - cy) / fy * c.glass + edge)
         self.area = (self.window[1] - self.window[0]) * (self.window[3] - self.window[2])
         a, r = math.radians(c.advancing), math.radians(c.receding)
-        self.angle = min((a + r) / 2, math.radians(120))                            # of a drop at rest
+        self.angle = max(min(0.8 * a, math.radians(120)), r)                        # of a drop at rest: 51 deg where 64 advances [1]
         self.bulk = math.pi * (2 + math.cos(self.angle)) * (1 - math.cos(self.angle)) ** 2 / (3 * math.sin(self.angle) ** 3)     # V / a^3
         self.hold = 2 * (math.cos(r) - math.cos(a)) * TENSION                       # [N per m of base radius]
         self.place = torch.zeros(num_boats, c.slots, 2, device=self.device)
