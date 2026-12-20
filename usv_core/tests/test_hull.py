@@ -154,6 +154,92 @@ def test_batched_equals_one_at_a_time():
         assert torch.allclose(batch.force[i], one.force[0]) and torch.allclose(batch.torque[i], one.torque[0])
 
 
+# ------------------------------------------------- raised bow (HullCfg.bow_freeboard)
+
+BOW = 0.97      # 3'-6" bow freeboard on a 22'-0" workboat (Glen-L Eagle), scaled to 6.10 m
+
+
+class FlatDeck(HullGeometry):
+    """The deck as it was before bow_freeboard existed: one height for every column."""
+
+    def _column_points(self, dev, dtype):
+        com = torch.tensor(self.cfg.com, dtype=dtype, device=dev)
+        xy = self.xy.to(dev, dtype)
+        zeros = torch.zeros_like(xy[:, :1])
+        return (torch.cat([xy, self.bottom.to(dev, dtype)[:, None]], -1) - com,
+                torch.cat([xy, zeros + self.cfg.freeboard], -1) - com)
+
+
+@pytest.mark.parametrize("geo_dtype", [torch.float32, F64])
+@pytest.mark.parametrize("dtype", [torch.float32, F64])
+def test_without_a_bow_height_nothing_changes_by_one_bit(geo_dtype, dtype):
+    """Steep sea, large angles, many decks under: every wrench equal to the old flat-deck formula, to the last bit."""
+    sea = SineWaveField(SeaCfg(hs=(1.5, 1.5), tp=(4.0, 4.0)), num_envs=64, dtype=dtype, seed=5)
+    g = torch.Generator().manual_seed(6)
+    a = torch.randn(64, 3, generator=g, dtype=F64)
+    s = BodyState(pos=(a * torch.tensor([20, 20, 0.4], dtype=F64)).to(dtype),
+                  quat=torch.stack([quat(*(0.2 * r).tolist()) for r in a]).to(dtype),
+                  lin_vel=torch.zeros(64, 3, dtype=dtype), ang_vel=torch.zeros(64, 3, dtype=dtype))
+    cfg = HullCfg(com=(0.0, 0.0, -0.1))
+    new, old = HullGeometry(cfg, dtype=geo_dtype), FlatDeck(cfg, dtype=geo_dtype)
+    ctx = ModelContext(sea=sea, t=2.0)
+    high = HullGeometry(HullCfg(com=cfg.com, bow_freeboard=BOW), dtype=geo_dtype)
+    assert not torch.equal(high.submersion(s, sea, 2.0)[1], new.submersion(s, sea, 2.0)[1])  # some bow decks are under
+    w, w0 = ColumnBuoyancy(new)(s, ctx), ColumnBuoyancy(old)(s, ctx)
+    assert torch.equal(w.force, w0.force) and torch.equal(w.torque, w0.torque)
+    assert torch.equal(new.top, torch.full_like(new.bottom, cfg.freeboard))
+
+
+def test_raised_bow_keeps_weight_and_adds_the_right_reserve_buoyancy():
+    flat_hull, _ = buoy()
+    geo, b = buoy(bow_freeboard=BOW)
+    assert (geo.mass, geo.inertia(), geo.volume) == (flat_hull.mass, flat_hull.inertia(), flat_hull.volume)
+    # fully under water: old volume + integral of b(x) (bow - F) (2x/L)^2 over the fore half = (bow - F) B L / 15
+    c = geo.cfg
+    extra = b(state(z=-5.0), flat()).force[0, 2].item() / (c.density * c.gravity) - geo.volume - geo.waterplane_area * c.freeboard
+    assert math.isclose(extra, (BOW - c.freeboard) * c.beam * c.length / 15, rel_tol=0.01), extra
+    # the Load Lines Convention's standard sheer, as fractions of the stem's: 5.6 / 50 and 22.2 / 50 (Reg. 38)
+    rise = [c.bow_rise(x * c.length) / (BOW - c.freeboard) for x in (-0.5, 0.0, 1 / 6, 1 / 3, 0.5)]
+    assert rise == pytest.approx([0, 0, 5.6 / 50, 22.2 / 50, 1], abs=2e-3)
+    with pytest.raises(ValueError):
+        HullCfg(bow_freeboard=0.3)
+
+
+def test_raised_bow_floats_the_same_in_calm_water_and_lifts_a_buried_bow():
+    _, low = buoy()
+    _, high = buoy(bow_freeboard=BOW)
+    s = state()
+    assert torch.equal(high(s, flat()).force, low(s, flat()).force) and torch.equal(high(s, flat()).torque, low(s, flat()).torque)
+    buried = state(z=-0.2, pitch=math.radians(12))                                          # bow 0.85 m down: old deck under
+    assert high(buried, flat()).torque[0, 1] < 1.05 * low(buried, flat()).torque[0, 1] < 0  # more bow-up torque
+
+
+def _period(hull, axis):
+    """Natural period [s] from a release in calm water (heave 0.05 m or 5 degrees of roll), by upward zero crossings."""
+    from tests.sim6dof import Boats
+    b = Boats(1, torch.zeros(1, dtype=F64), torch.zeros(1, dtype=F64), hull=hull)
+    if axis == "heave":
+        b.pos[:, 2] -= 0.05
+    else:
+        b.quat = quat(roll=math.radians(5))[None]
+    xs, ts = [], []
+    for _ in range(300):
+        b.step(lambda s: torch.zeros(1, 2, dtype=F64))
+        xs.append((b.pos[0, 2] - hull.com[2] if axis == "heave" else b.quat[0, 0]).item())
+        ts.append(b.t)
+    up = [t0 + (t1 - t0) * x0 / (x0 - x1) for t0, t1, x0, x1 in zip(ts, ts[1:], xs, xs[1:]) if x0 < 0 <= x1]
+    return (up[2] - up[0]) / 2
+
+
+def test_raised_bow_keeps_heave_and_roll_periods():
+    old, new = HullCfg(com=(0.0, 0.0, -0.1)), HullCfg(com=(0.0, 0.0, -0.1), bow_freeboard=BOW)
+    geo = HullGeometry(old)
+    heave, roll = _period(old, "heave"), _period(old, "roll")
+    # closed form: 2 pi sqrt(m / (rho g A)); light damping stretches it slightly
+    assert heave == pytest.approx(2 * math.pi * math.sqrt(geo.mass / (old.density * old.gravity * geo.waterplane_area)), rel=0.03)
+    assert _period(new, "heave") == pytest.approx(heave, rel=0.02) and _period(new, "roll") == pytest.approx(roll, rel=0.02)
+
+
 # ------------------------------------------------- against the extension's triangle-cutting buoyancy
 
 
