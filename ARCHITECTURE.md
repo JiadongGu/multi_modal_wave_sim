@@ -372,6 +372,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-19: tools/team/team.py sends the tests to another machine when the team folder's test_host.json names one (USV_TESTS_HERE=1 keeps them here); failing tests are named.
 - 2026-12-19: tasks/water_look.py (wind from Hs and Tp by JONSWAP fetch growth, then material roughness by Cox-Munk and foam threshold by the 1980 whitecap fit; nothing imports it yet) and tests/test_water_look.py.
 - 2026-12-19: docs/REALISM.md (six kinds of realism: sources, real data, where we stand, gaps; how much of each source was read).
 - 2026-12-19: tools/team/ (team.py orders, gate, verdict, merge; sectors.json file ownership; test_team.py) and docs/TEAM.md; ARCHITECTURE.md merges by union (.gitattributes).

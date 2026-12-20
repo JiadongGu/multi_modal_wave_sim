@@ -41,6 +41,7 @@ def project(tmp_path, monkeypatch):
     (repo / "usv_core/usv_core/lidar.py").write_text("Y = 1\n")
     (repo / "usv_core/tests/test_hull.py").write_text("def test_ok():\n    assert True\n")
     (repo / "ARCHITECTURE.md").write_text("## Change log\n")
+    (repo / ".gitignore").write_text("__pycache__/\n.pytest_cache/\n")
     git(repo, "init", "-q", "-b", team.BASE); git(repo, "add", "."); git(repo, "commit", "-qm", "base")
     git(repo, "config", "user.name", "t"); git(repo, "config", "user.email", "t@t")
     monkeypatch.setattr(team, "REPO", repo); monkeypatch.setattr(team, "TEAM", home)
@@ -141,3 +142,29 @@ def test_a_hanging_test_fails(project, monkeypatch):
     (wt / "usv_core/tests/test_hull.py").write_text("import time\n\ndef test_ok():\n    time.sleep(30)\n")
     change(wt, order)
     assert run("gate", 1) == 1
+
+
+def test_tests_run_on_the_test_host(project, monkeypatch):
+    """ssh and rsync stood in for by this machine: the lost line and the failing test both have to come through."""
+    _, _, repo, order, wt = project
+    change(wt, order)
+    host = repo.parent / "host"; host.mkdir()
+    (host / "bad.sh").write_text("echo checked; exit 1\n")
+    calls, real = [], subprocess.run
+
+    def fake(cmd, **kw):
+        if cmd[0] == "ssh":
+            calls.append(cmd[-1])
+            if len(calls) == 3:                                   # the line drops on the first question
+                return subprocess.CompletedProcess(cmd, 255, "", "lost")
+            return real(["sh", "-c", cmd[-1].replace("setsid nohup ", "")], cwd=host, **kw)
+        if cmd[0] == "rsync":
+            return real(["cp", "-R", cmd[-2] + ".", str(host / cmd[-1].split(":")[1])], **kw)
+        return real(cmd, **kw)
+
+    monkeypatch.setattr(team.subprocess, "run", fake); monkeypatch.setattr(team, "POLL_S", 0.2)
+    h = {"host": "h", "dir": "d", "python": "sh ../../bad.sh"}
+    assert team.pytest_there(["x"], wt, h) == (False, "checked (on the test host)")
+    h["python"] = "echo"
+    ok, out = team.pytest_there(["usv_core/tests/test_hull.py"], wt, h)
+    assert ok and "tests usv_core/tests/test_hull.py" in out and (host / "d/001/usv_core/usv_core/hull.py").exists()

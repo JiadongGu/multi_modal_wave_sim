@@ -25,5 +25,6 @@ The project is split into sectors. Each has one owner, and every change is check
 - **Verdict** (`team.py verdict N`): the verifier's own evidence for each promised level.
 - **Merge** (`team.py merge N`): refused unless the gate and verdict belong to this exact commit. One later commit voids
   both. The full test suite then runs on the combined code, and a failure undoes the merge.
+  If `test_host.json` in the team folder names another machine, `team.py` sends the tracked code there and runs the tests on it.
 
 New behaviour is off by default, so earlier results still hold.

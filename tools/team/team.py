@@ -9,6 +9,7 @@
 
 Orders, verdicts and notes are private: they live in $USV_TEAM_DIR (default ~/gz_ws/team), never in this public repo.
 A gate or verdict belongs to one commit: any later commit voids it. Stdlib only.
+Tests run on another machine if $USV_TEAM_DIR/test_host.json names one ({"host", "dir", "python"}); USV_TESTS_HERE=1 keeps them here.
 """
 
 from __future__ import annotations
@@ -17,8 +18,10 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatch
@@ -29,7 +32,8 @@ TEAM = Path(os.environ.get("USV_TEAM_DIR", "~/gz_ws/team")).expanduser()
 BASE = "usv-core"
 LEVELS = ("mac", "lab", "results", "look")
 STALE_DAYS = 14
-TEST_JOBS = max(2, min(6, (os.cpu_count() or 4) - 2))
+TEST_JOBS = int(os.environ.get("USV_TEST_JOBS", 0)) or max(2, min(6, (os.cpu_count() or 4) - 2))
+POLL_S = 10
 TEST_LIMIT_S = 1800                                        # a test run that hangs is a failure, not a wait
 # what must never be added to a public repo (the lab address and account are spelled in two halves on purpose)
 PRIVATE = [(r"\b100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b", "a private network address"),
@@ -153,6 +157,40 @@ def problems(n: int, cfg: dict) -> tuple[list[str], list[str], str]:
 
 
 def pytest(paths: list[str], cwd: Path) -> tuple[bool, str]:
+    host = TEAM / "test_host.json"
+    if host.exists() and not os.environ.get("USV_TESTS_HERE"):
+        return pytest_there(paths, cwd, json.loads(host.read_text()))
+    return pytest_here(paths, cwd)
+
+
+def pytest_there(paths: list[str], cwd: Path, h: dict) -> tuple[bool, str]:
+    """The same on the test host: send the tracked files, start the run detached, ask until it is done (a lost line is no failure)."""
+    ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3"]
+    name, run = cwd.name, f"{cwd.name}-{time.strftime('%m%d-%H%M%S')}"
+    start = (f"cd {h['dir']}/{name} && git init -q && git add -A && (setsid nohup sh -c '{h['python']} tools/team/team.py tests "
+             f"{' '.join(paths)} > ../{run}.out 2>&1; echo $? > ../{run}.exit' > /dev/null 2>&1 < /dev/null &)")
+    with tempfile.TemporaryDirectory() as tmp:
+        for f in sh("git", "ls-files", cwd=cwd).splitlines():
+            if not f.endswith(".png") and (cwd / f).is_file():
+                (Path(tmp) / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(cwd / f, Path(tmp) / f)
+        for cmd in ([*ssh, h["host"], f"mkdir -p {h['dir']}/{name}"],
+                    ["rsync", "-rlptzc", "--delete", "--exclude", ".git", "-e", " ".join(ssh), f"{tmp}/", f"{h['host']}:{h['dir']}/{name}/"],
+                    [*ssh, h["host"], start]):
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            if r.returncode:
+                return False, f"the test host did not take the run (USV_TESTS_HERE=1 runs the tests here):\n{r.stderr.strip()}"
+    t0 = time.time()
+    while time.time() - t0 < 2 * TEST_LIMIT_S:
+        time.sleep(POLL_S)
+        r = subprocess.run([*ssh, h["host"], f"cd {h['dir']} && cat {run}.exit && cat {run}.out"], capture_output=True, text=True)
+        if r.returncode == 0:
+            code, _, out = r.stdout.partition("\n")
+            return code.strip() == "0", out.strip() + " (on the test host)"
+    return False, f"no result from the test host after {2 * TEST_LIMIT_S / 60:.0f} minutes"
+
+
+def pytest_here(paths: list[str], cwd: Path) -> tuple[bool, str]:
     """Every test file in its own process, TEST_JOBS at a time: several sail boats through minutes of simulated time."""
     files = set()
     for x in paths:
@@ -160,13 +198,14 @@ def pytest(paths: list[str], cwd: Path) -> tuple[bool, str]:
         files |= {f for h in hits for f in (h.rglob("test_*.py") if h.is_dir() else [h]) if f.exists()}
     if not files:
         return False, "no tests found"
-    env = {**os.environ, "PYTHONPATH": str(cwd / "usv_core"), "OMP_NUM_THREADS": "1"}
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(cwd / "usv_core"), os.environ.get("PYTHONPATH")])),
+           "OMP_NUM_THREADS": "1"}
 
     def one(f: Path) -> tuple[bool, list[str]]:
         name = str(f.relative_to(cwd))
         try:
-            r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-rs", name], cwd=cwd, capture_output=True, text=True,
-                               env=env, timeout=TEST_LIMIT_S)
+            r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-rsf", "--disable-warnings", name], cwd=cwd,
+                               capture_output=True, text=True, env=env, timeout=TEST_LIMIT_S)
         except subprocess.TimeoutExpired:
             return False, [f"{name}: did not finish in {TEST_LIMIT_S / 60:.0f} minutes"]
         lines = r.stdout.strip().splitlines()
@@ -205,8 +244,14 @@ def main() -> int:
     for level in LEVELS:
         c.add_argument(f"--{level}", default="")
     sub.add_parser("status")
+    sub.add_parser("tests", help="run these test files here").add_argument("paths", nargs="+")
     a = ap.parse_args()
     cfg = config()
+
+    if a.cmd == "tests":
+        ok, tail = pytest_here(a.paths, REPO)
+        print(tail)
+        return 0 if ok else 1
 
     if a.cmd == "new":
         if a.sector not in cfg["sectors"]:
