@@ -56,8 +56,9 @@ from .model import HullModel, ModelContext
 class HullCfg:
     """A hull. Lengths in metres; defaults are the Journee (1992) Wigley model the extension uses.
 
-    shape      "wigley": y = (B/2)(1 - (2x/L)^2)(1 - (z/T)^2) below the waterline,
-               wall-sided above it; "box": rectangular
+    shape      "wigley": y = (B/2)(1 - (2x/L)^2)(1 + a2 (2x/L)^2)(1 - (z/T)^2) below the waterline,
+               wall-sided above it; "box": rectangular; "wedge": a V bottom all along (drop tests)
+    a2         fuller ends for a Wigley hull: 0.2 for the models Journee tested (his report's eq. in section 2)
     draft      depth of the keel below the design waterline (T)
     freeboard  deck height above the design waterline
     bow_freeboard  deck height at the stem, for a raised bow: the deck rises from `freeboard` at midship as
@@ -71,7 +72,7 @@ class HullCfg:
                rule-of-thumb ship values, used only for the inertia handed to the physics engine
     """
 
-    shape: Literal["wigley", "box"] = "wigley"
+    shape: Literal["wigley", "box", "wedge"] = "wigley"
     length: float = 6.10
     beam: float = 2.72
     draft: float = 0.60
@@ -83,6 +84,7 @@ class HullCfg:
     gyration: tuple[float, float, float] = (0.35, 0.25, 0.25)
     integration_samples: int = 64  # per cell side, for the exact per-cell volume at construction
     bow_freeboard: float | None = None
+    a2: float = 0.0
 
     def __post_init__(self) -> None:
         if self.bow_freeboard is not None and self.bow_freeboard < self.freeboard:
@@ -92,6 +94,11 @@ class HullCfg:
         """Deck height above `freeboard` at x (hull frame; a float or a tensor)."""
         rise = 0.0 if self.bow_freeboard is None else self.bow_freeboard - self.freeboard
         return rise * ((x > 0) * 2 * x / self.length) ** 2
+
+    def breadth(self, x):
+        """Breadth at the design waterline at x (hull frame; a float, an array or a tensor)."""
+        u = (2 * x / self.length) ** 2
+        return 2 * (self.beam / 2) * (1 - u) * (1 + self.a2 * u) if self.shape == "wigley" else self.beam
 
 
 class HullGeometry:
@@ -113,11 +120,12 @@ class HullGeometry:
         if cfg.shape == "box":
             inside = torch.ones(nx, ny, s, s, dtype=torch.bool)
             depth = torch.full((nx, ny, s, s), T, dtype=torch.float64)
-        elif cfg.shape == "wigley":
-            half = (B / 2) * (1 - (2 * x / L) ** 2)                           # waterline half-breadth b(x)
+        elif cfg.shape in ("wigley", "wedge"):
+            half = torch.as_tensor(cfg.breadth(x) / 2, dtype=torch.float64)   # waterline half-breadth b(x)
             ratio = (y.abs() / half.clamp_min(1e-12)).expand(nx, ny, s, s)
             inside = (ratio < 1.0) & (half > 0).expand(nx, ny, s, s)
-            depth = T * torch.sqrt((1 - ratio).clamp_min(0.0))               # hull depth below the waterline at (x, y)
+            depth = (1 - ratio).clamp_min(0.0)                               # hull depth below the waterline at (x, y)
+            depth = T * (torch.sqrt(depth) if cfg.shape == "wigley" else depth)
         else:
             raise ValueError(f"unknown hull shape {cfg.shape!r}")
 
