@@ -49,6 +49,8 @@ ours.add_argument("--traffic", type=int, default=None, help="corridor: exactly t
 ours.add_argument("--tag", default="", help="added to the result name and line (sweeps)")
 ours.add_argument("--lidar_height", type=float, default=None, help="lidar height above the calm waterline [m] (a policy "
                   "is tested at the height it trained with: 1.4 for runs before 10 Dec, 0.6 after)")
+ours.add_argument("--lidar_water", choices=["solid", "angle"], default=None, help="beams that meet water: all return "
+                  "(solid, every result before 19 Dec 2026) or by angle and foam, as real ones do (angle)")
 ours.add_argument("--vop_wave_k", type=float, default=None, help="--policy vo: wave-aware map margin k (k sqrt(Hs))")
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
@@ -92,6 +94,8 @@ if args.sea_state is not None:
 if args.lidar_height is not None and getattr(cfg, "lidar", None) is not None:
     m = cfg.lidar.mount
     cfg.lidar.mount = (m[0], m[1], args.lidar_height + 0.1)            # COM_BELOW_WATER (corridor_cfg.py)
+if args.lidar_water is not None and getattr(cfg, "lidar", None) is not None:
+    cfg.lidar.water = args.lidar_water
 if args.width is not None or args.traffic is not None:
     import dataclasses
     c = cfg.corridor

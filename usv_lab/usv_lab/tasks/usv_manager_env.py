@@ -37,6 +37,7 @@ from usv_core import (Actuators, Autopilot, BodyState, ColumnBuoyancy, Composite
 from usv_lab.mdp import create_water
 
 from .timing import StepTimer
+from .water_look import foam_cover
 
 
 class UsvManagerEnv(ManagerBasedRLEnv):
@@ -383,12 +384,16 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         """Scan when the lidar is due, before any treadmill move so position and offset agree."""
         if self.lidar is None or self.sim_time < self._next_lidar_time:
             return
+        foam = 0.0
+        if self.cfg.lidar.water == "angle":                  # whitecaps send light back, clear water hardly any
+            now = self.sea.sea_state()
+            foam = foam_cover(now["hs"], now["tp"])
         if self.tanker is None and self.traffic is None:
-            scan = self.lidar.scan(self.boat_state(), self.sea, self.sim_time, objects=self.objects)
+            scan = self.lidar.scan(self.boat_state(), self.sea, self.sim_time, objects=self.objects, foam=foam)
         else:
             boxes, own = self.vessel_boxes()
             scan = self.lidar.scan(self.boat_state(), self.sea, self.sim_time, objects=self.objects, vessels=boxes,
-                                   rows=torch.arange(self.num_envs, device=self.device), self_slot=own)
+                                   rows=torch.arange(self.num_envs, device=self.device), self_slot=own, foam=foam)
         self.lidar_ranges, self.lidar_hits = scan.ranges, scan.hits
         self.lidar_source = scan.source
         if getattr(self, "lidar_stack", None) is not None:   # keep the last scans as sector ranges (oldest first)

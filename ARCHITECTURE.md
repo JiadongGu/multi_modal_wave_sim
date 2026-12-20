@@ -373,6 +373,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 ## 11. Change log
 
 - 2026-12-19: LidarCfg.water = "angle" (off by default): returns off water by angle, range and foam share, LidarScan.water keeps the true range; SeaLidar.scan foam= (0-1) / ripple= (0-0.3; numbers outside are refused, per-boat tensors clamped); lidar_warp.hit_cosine; tests/test_lidar_water.py; tools/analysis/lidar_water.py (beams lost to water per sea and lidar height). No task uses it: usv_manager_env does not pass foam yet.
+- 2026-12-19: the env passes each sea's foam cover to the lidar when LidarCfg.water="angle" (tasks/water_look.foam_cover; wind held at 17 m/s, so at most 6 %); eval_task.py --lidar_water solid|angle. Default unchanged.
 - 2026-12-19: tools/team/team.py sends the tests to another machine when the team folder's test_host.json names one (USV_TESTS_HERE=1 keeps them here); failing tests are named.
 - 2026-12-19: hull.py `HullCfg.bow_freeboard` / `bow_rise(x)`: optional raised bow (off by default; 0.97 m for the 6.1 m ego, scaled from a 22 ft workboat's 3'-6"); assets.py draws it; tests/sim6dof.py `Boats(hull=)`.
 - 2026-12-19: tasks/water_look.py (wind from Hs and Tp by JONSWAP fetch growth, then material roughness by Cox-Munk and foam threshold by the 1980 whitecap fit; nothing imports it yet) and tests/test_water_look.py.

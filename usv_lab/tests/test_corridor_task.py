@@ -157,6 +157,7 @@ class ResetEnv:
 
 
 def test_place_corridor_lays_out_channel_goal_and_fair_traffic():
+    torch.manual_seed(0)                                              # 1 draw in 12 has under 2 boats a world on average
     env = ResetEnv()
     co.place_corridor(env, None)
     n = env.num_envs

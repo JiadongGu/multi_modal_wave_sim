@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import torch
 
-from usv_core import SeaCfg, SineWaveField, sea_state
+from usv_core import FlatWater, SeaCfg, SineWaveField, sea_state
 
 _spec = importlib.util.spec_from_file_location(
     "water_look", Path(__file__).resolve().parents[1] / "usv_lab" / "tasks" / "water_look.py")
@@ -34,7 +34,7 @@ def test_sampled_foam_matches_the_whitecap_fit(code):
     sea = SineWaveField(sea_state(code, period="wind"), 128, dtype=torch.float64, seed=code)
     _, threshold = look.water_look(sea.waves)
     wind = look.wind_speed(sea.waves.hs, sea.waves.tp)
-    fit = float((3.84e-6 * wind ** 3.41).mean())
+    fit = float((3.84e-6 * wind.clamp(max=17.0) ** 3.41).mean())                 # the fit's data end near 17 m/s
     got = float(foam_share(sea, threshold).mean())
     print(f"SS{code}: wind {float(wind.mean()):.1f} m/s, foam sampled {100 * got:.2f} %, fit {100 * fit:.2f} %")
     assert abs(got / fit - 1.0) < 0.25
@@ -64,3 +64,12 @@ def test_swell_and_flat_water_get_no_foam_and_storms_stay_finite():
         assert 0.05 <= float(rough.min()) and float(rough.max()) <= 0.6
     swell = SineWaveField(SeaCfg(hs=(0.3, 0.3), tp=(12.0, 12.0)), 16, dtype=torch.float64, seed=0)
     assert float(foam_share(swell, look.water_look(swell.waves)[1]).max()) == 0.0
+
+
+def test_foam_cover_for_the_lidar_grows_then_holds_and_is_zero_on_flat_water():
+    cover = [float(look.foam_cover(s.hs, s.tp).mean()) for s in
+             (SineWaveField(sea_state(c, period="wind"), 256, seed=1).waves for c in (2, 3, 4, 5))]
+    print("foam cover SS2-5 [%]:", [round(100 * c, 2) for c in cover])
+    assert 0.0 < cover[0] < cover[1] < cover[2] <= cover[3] <= 0.061
+    flat = FlatWater(4).sea_state()
+    assert look.foam_cover(flat["hs"], flat["tp"]).tolist() == [0.0] * 4
