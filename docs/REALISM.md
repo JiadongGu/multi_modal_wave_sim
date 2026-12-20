@@ -17,7 +17,10 @@ read it before relying on it.
 **Real data:** openly licensed clips from Wikimedia Commons (kept outside the repo with a list of sources). Of the first ten, one is
 filmed on board with water on the glass; the rest show wakes and storm water from outside. Onboard slam footage of a 5-8 m boat
 is still missing. Water amounts: none for a boat our size.
-**Now:** no spray. Our motion gives 12-14 slams a minute at SS3-5 into the waves, too many because the bow is too low.
+**Now:** `usv_core/interference.py` throws a cloud of puffs from each bow slam (Wagner's wedge jet, drops with drag and wind, a water ledger); no
+sensor sees it yet. Into the waves at 3 m/s: 46 / 444 / 595 / 574 kg a minute at SS2-5. At a fast boat's speed the wings match footage (2.7 boat widths
+out, 1 up); at 3 m/s they are rounder. Water per slam and the share of mist (0.1-3 %) are wide ranges: nobody has measured a 6 m boat. The slams
+themselves come from a hull without added mass or slam force, which heaves too much in waves near its own length; that is being fixed.
 **Gap:** litres per slam for a 6 m boat. Draw it at random from a wide range until it is measured.
 
 ## 2. Sensors in wet air: what do lidar and camera receive? (perception)
