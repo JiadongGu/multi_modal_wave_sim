@@ -15,7 +15,7 @@ import torch
 
 _wp = None
 _kernel = None
-_slope_kernel = None
+_cosine_kernel = None
 
 
 def available(device) -> bool:
@@ -30,7 +30,7 @@ def available(device) -> bool:
 
 
 def _load():
-    global _wp, _kernel, _slope_kernel
+    global _wp, _kernel, _cosine_kernel
     if _kernel is not None:
         return
     import warp as wp
@@ -91,22 +91,27 @@ def _load():
         out[i, r] = high
 
     @wp.kernel
-    def slope_at(at: wp.array3d(dtype=float), wet: wp.array2d(dtype=wp.bool),
-                 amp: wp.array2d(dtype=float), kx: wp.array2d(dtype=float), ky: wp.array2d(dtype=float),
-                 omega: wp.array2d(dtype=float), phase: wp.array2d(dtype=float), times: wp.array(dtype=float),
-                 nwaves: int, out: wp.array3d(dtype=float)):
+    def cosine_at(origin: wp.array2d(dtype=float), dirs: wp.array3d(dtype=float), ranges: wp.array2d(dtype=float),
+                  amp: wp.array2d(dtype=float), kx: wp.array2d(dtype=float), ky: wp.array2d(dtype=float),
+                  omega: wp.array2d(dtype=float), phase: wp.array2d(dtype=float), times: wp.array(dtype=float),
+                  nwaves: int, out: wp.array2d(dtype=float)):
         i, r = wp.tid()
+        s = ranges[i, r]
+        if not (s < 1.0e29):
+            out[i, r] = 1.0                                    # no water met
+            return
+        dx, dy = dirs[i, r, 0], dirs[i, r, 1]
+        px = origin[i, 0] + s * dx
+        py = origin[i, 1] + s * dy
         sx = float(0.0)
         sy = float(0.0)
-        if wet[i, r]:
-            for j in range(nwaves):
-                g = amp[i, j] * wp.cos(kx[i, j] * at[i, r, 0] + ky[i, j] * at[i, r, 1] - omega[i, j] * times[i] + phase[i, j])
-                sx += g * kx[i, j]
-                sy += g * ky[i, j]
-        out[i, r, 0] = sx
-        out[i, r, 1] = sy
+        for j in range(nwaves):
+            g = amp[i, j] * wp.cos(kx[i, j] * px + ky[i, j] * py - omega[i, j] * times[i] + phase[i, j])
+            sx += g * kx[i, j]
+            sy += g * ky[i, j]
+        out[i, r] = (sx * dx + sy * dy - dirs[i, r, 2]) / wp.sqrt(1.0 + sx * sx + sy * sy)
 
-    _wp, _kernel, _slope_kernel = wp, sea_march, slope_at
+    _wp, _kernel, _cosine_kernel = wp, sea_march, cosine_at
 
 
 def waves_of(sea, t, n: int, device, dtype):
@@ -129,13 +134,14 @@ def waves_of(sea, t, n: int, device, dtype):
     return amp, (k * f(w.cos_dir)).contiguous(), (k * f(w.sin_dir)).contiguous(), f(w.omega), f(w.phase), times.contiguous()
 
 
-def sea_ranges(origin, dirs, sea, t, start, end, march_steps: int, refine_steps: int):
+def sea_ranges(origin, dirs, sea, t, start, end, march_steps: int, refine_steps: int, waves=None):
     """[N, R] range to the sea surface per ray (0 if the sensor is under water, inf if no hit), or None if the sea
-    is not one the kernel knows (then use the torch path). origin [N, 3], dirs [N, R, 3], start / end [N, R]."""
+    is not one the kernel knows (then use the torch path). origin [N, 3], dirs [N, R, 3], start / end [N, R]. waves: from
+    waves_of, if the caller already has them."""
     _load()
     n, r = dirs.shape[0], dirs.shape[1]
     dev = dirs.device
-    waves = waves_of(sea, t, n, dev, dirs.dtype)
+    waves = waves_of(sea, t, n, dev, dirs.dtype) if waves is None else waves
     if waves is None:
         return None
     amp, kx, ky, omega, phase, times = waves
@@ -153,15 +159,14 @@ def sea_ranges(origin, dirs, sea, t, start, end, march_steps: int, refine_steps:
     return out.to(dirs.dtype)
 
 
-def sea_slope(at, wet, sea, t):
-    """[N, R, 2] slope of the sea (as sea.slope) at the points `at` [N, R, 2] where `wet` [N, R]; 0 elsewhere. For seas
-    that sea_ranges takes."""
-    n, r = wet.shape
-    amp, kx, ky, omega, phase, times = waves_of(sea, t, n, at.device, at.dtype)
-    out = torch.empty(n, r, 2, device=at.device, dtype=torch.float32)
-    arr = _wp.from_torch
-    _wp.launch(_slope_kernel, dim=(n, r), device=_wp.device_from_torch(at.device),
-               inputs=[arr(at.to(torch.float32).contiguous()), arr(wet.contiguous()), arr(amp), arr(kx), arr(ky), arr(omega),
-                       arr(phase), arr(times), int(amp.shape[1])],
+def hit_cosine(origin, dirs, ranges, waves):
+    """[N, R] cosine of the angle between each beam and the water's normal where it lands, `ranges` [N, R] along it (inf:
+    no water, reads 1). waves: from waves_of."""
+    amp, kx, ky, omega, phase, times = waves
+    out = torch.empty(ranges.shape, device=dirs.device, dtype=torch.float32)
+    arr, f32 = _wp.from_torch, lambda x: x.to(torch.float32).contiguous()
+    _wp.launch(_cosine_kernel, dim=tuple(ranges.shape), device=_wp.device_from_torch(dirs.device),
+               inputs=[arr(f32(origin)), arr(f32(dirs)), arr(f32(ranges)), arr(amp), arr(kx), arr(ky), arr(omega), arr(phase),
+                       arr(times), int(amp.shape[1])],
                outputs=[arr(out)])
-    return out.to(at.dtype)
+    return out.to(dirs.dtype)

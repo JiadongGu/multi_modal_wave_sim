@@ -117,6 +117,58 @@ def test_a_lidar_under_the_water_still_reads_zero():
     assert bool((scan.ranges == 0.0).all()) and bool((scan.source == WATER).all())
 
 
+def shares(foam=0.0, ripple=0.003, dtype=torch.float32, n=40, **kw):
+    """(share of beams 5-20 deg below level, share of beams straight down) that return from flat water 1.4 m below."""
+    out = []
+    for rows in ((-20.0, -5.0), (-90.0, -90.0)):
+        lid = SeaLidar(LidarCfg(channels=10, vertical_fov=rows, horizontal_res=10.0, mount=(0.0, 0.0, 1.4), water="angle", **kw),
+                       dtype=dtype)
+        s = pose(n=n)
+        s = type(s)(*(getattr(s, f).to(dtype) for f in ("pos", "quat", "lin_vel", "ang_vel")))
+        scan = lid.scan(s, FlatWater(n, dtype=dtype), 0.0, generator=gen(), foam=foam, ripple=ripple)
+        assert bool(torch.isfinite(scan.water).all()) and not bool(torch.isnan(scan.ranges).any())
+        assert torch.equal(torch.isfinite(scan.ranges), scan.source == WATER) and float(scan.ranges.min()) > 0.0
+        out.append(float((scan.source == WATER).double().mean()))
+    return out
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, F64])
+@pytest.mark.parametrize("ripple", [0, 0.0, 1e-45, 1e-30, 1e-6, 0.3])
+def test_no_ripple_setting_turns_water_solid(ripple, dtype):
+    """From a mirror to the roughest sea: shallow beams get nothing, straight down still returns; a number or one per boat."""
+    for value in (ripple, torch.full((40,), float(ripple), dtype=dtype)):
+        shallow, down = shares(ripple=value, dtype=dtype)
+        assert shallow == 0.0 and down > 0.99
+        half = shares(ripple=value, dtype=dtype, foam=0.5)
+        assert abs(half[0] - 0.5) < 0.02 and half[1] > 0.99                # foam still counts
+
+
+def test_settings_that_make_no_sense_are_refused():
+    for bad in ({"ripple": -0.01}, {"ripple": 0.31}, {"ripple": 10.0}, {"ripple": math.nan}, {"ripple": math.inf},
+                {"foam": -0.1}, {"foam": 1.1}, {"foam": math.nan}):
+        with pytest.raises(ValueError, match="must be within"):
+            shares(**bad)
+    for bad in (0.0, -90.0, math.inf, math.nan):
+        with pytest.raises(ValueError, match="ref_range"):
+            SeaLidar(LidarCfg(water="angle", ref_range=bad))
+
+
+def test_one_bad_value_per_boat_never_makes_water_solid():
+    """Tensors are clamped, not checked: out of range reads as the nearest allowed value, not-a-number as no return."""
+    each = lambda v: torch.full((40,), v)
+    assert shares(ripple=each(-1.0)) == [0.0, 1.0]
+    assert shares(ripple=each(50.0))[0] == 0.0 and shares(ripple=each(math.nan))[0] == 0.0
+    assert shares(foam=each(-3.0))[0] == 0.0 and shares(foam=each(math.nan))[0] == 0.0
+
+
+def test_foam_0_and_1_and_extreme_lidars():
+    assert shares(foam=0.0) == [0.0, 1.0] and shares(foam=0)[0] == 0.0
+    assert shares(foam=1.0)[0] > 0.99 and shares(foam=torch.ones(40))[0] > 0.99
+    assert shares(ref_range=1e-3, foam=1.0) == [0.0, 0.0]                  # too weak to see even foam at 1.4 m
+    for strong in (1e6, 1e20, 1e30):
+        assert shares(ref_range=strong)[0] < 0.2                           # a perfect lidar still needs light to come back
+
+
 def test_the_slope_of_the_wave_counts():
     """A beam 60 deg below level gets nothing from flat water, but returns from a 30 deg wave face turned towards it."""
     a, period = 1.0, 2.0

@@ -77,15 +77,29 @@ CALM_RIPPLE = 3e-3                                      # slope variance in calm
 WATER_REFLECTANCE = 0.02                                # straight on, 0.0193 at 1064 nm (Hu et al. 2008)
 FOAM_REFLECTANCE = 0.14                                 # whitecaps 0.22 +- 0.11 in visible light (Koepke 1984), about a
                                                         # third less near 865 nm (Frouin et al. 1996): range 0.07-0.36
+RIPPLE_RANGE = (1e-6, 0.3)                              # what the clear-water formula can take: a mirror, and twice the
+                                                        # ~0.14 of a 40 m/s wind (beyond ~1 it would light up level beams)
+
+
+def _in_range(name: str, value, lo: float, hi: float, floor: float):
+    """A number outside lo..hi is refused; an [N] tensor is clamped (checking it would make the GPU wait)."""
+    if torch.is_tensor(value):
+        return value.clamp(floor, hi)
+    if not lo <= value <= hi:
+        raise ValueError(f"{name} must be within {lo:g} to {hi:g}, got {value!r}")
+    return max(value, floor)
 
 
 def water_return_chance(cos_a, ranges, foam, ripple, ref_range: float):
     """Chance that a beam meeting water comes back (formulas: top of this file). cos_a: cosine between the beam and the
-    water's normal; foam: share of the surface that is foam, 0-1; ripple: slope variance of the undrawn ripples."""
+    water's normal; foam: share of the surface that is foam, 0-1; ripple: slope variance of the undrawn ripples, 0-0.3
+    (0 is a mirror: only straight-on beams return). See _in_range for values outside."""
+    foam = _in_range("foam", foam, 0.0, 1.0, 0.0)
+    ripple = _in_range("ripple", ripple, 0.0, RIPPLE_RANGE[1], RIPPLE_RANGE[0])
     cos_a = cos_a.clamp(1e-3, 1.0)
     needed = 0.10 * (ranges / ref_range) ** 2
     clear = WATER_REFLECTANCE / (4.0 * ripple * cos_a ** 5) * torch.exp((1.0 - cos_a ** -2) / ripple)
-    p_clear = torch.exp(-needed / clear.clamp_min(1e-30))
+    p_clear = torch.nan_to_num(torch.exp(-needed / clear), nan=0.0)        # 0 / 0: no light back, whatever was needed
     p_foam = 0.9 ** ((needed / (FOAM_REFLECTANCE * cos_a)) ** 5)
     return p_clear + foam * (p_foam - p_clear)
 
@@ -116,6 +130,8 @@ class SeaLidar:
         c = self.cfg
         if c.water not in ("solid", "angle"):
             raise ValueError(f"LidarCfg.water is 'solid' or 'angle', got {c.water!r}")
+        if c.water == "angle" and not 0.0 < c.ref_range < math.inf:
+            raise ValueError(f"LidarCfg.ref_range must be a positive number of metres, got {c.ref_range!r}")
         elevation = torch.deg2rad(torch.linspace(c.vertical_fov[0], c.vertical_fov[1], c.channels, device=device, dtype=dtype))
         azimuth_count = int(round(360.0 / c.horizontal_res))
         azimuth = torch.arange(azimuth_count, device=device, dtype=dtype) * 2.0 * math.pi / azimuth_count
@@ -165,7 +181,7 @@ class SeaLidar:
         self_slot  [N] each row's own slot in `vessels` (from VesselBoxes.build), so a lidar never sees its hull
         generator  for the noise and dropouts (LidarCfg.noise_std / noise_rel / dropout) and the returns off water
         foam       share of the water that is foam, 0-1, and
-        ripple     slope variance of the ripples `sea` does not draw: a number or [N]; used by LidarCfg.water="angle" only
+        ripple     slope variance of the ripples `sea` does not draw, 0-0.3: a number or [N]; used by LidarCfg.water="angle" only
         """
         c, n, r = self.cfg, state.num_envs, self.num_rays
         origin = state.pos + body_to_world(state.quat, self.mount.expand(n, 3))             # [N, 3]
@@ -195,12 +211,13 @@ class SeaLidar:
         start = torch.where(level, torch.zeros_like(start), start)
         end = torch.where(level, torch.where(inside, torch.full_like(end, c.max_range), torch.full_like(end, -1.0)), end)
 
-        ranges, use_warp = None, False
+        ranges = waves = None
         if c.backend in ("warp", "auto"):
             from . import lidar_warp
             if lidar_warp.available(o.device):
-                ranges = lidar_warp.sea_ranges(origin, d, sea, t, start, end, c.march_steps, c.refine_steps)
-                use_warp = ranges is not None
+                waves = lidar_warp.waves_of(sea, t, n, o.device, o.dtype)                   # None: a sea it cannot search
+                if waves is not None:
+                    ranges = lidar_warp.sea_ranges(origin, d, sea, t, start, end, c.march_steps, c.refine_steps, waves)
             elif c.backend == "warp":
                 raise RuntimeError("LidarCfg.backend='warp' needs the warp package and a CUDA device")
         if ranges is None:                                  # torch reference path (also seas the kernel lacks)
@@ -233,14 +250,15 @@ class SeaLidar:
         if c.water == "angle":
             wet = source == WATER
             water = torch.where(wet, ranges, torch.full_like(ranges, math.inf))
-            reach = torch.where(wet, ranges, torch.zeros_like(ranges))
-            at = o[..., :2] + reach[..., None] * d[..., :2]
-            slope = lidar_warp.sea_slope(at, wet, sea, t) if use_warp else sea.slope(at, t)
-            cos_a = ((slope * d[..., :2]).sum(-1) - dz) / torch.sqrt(1.0 + (slope * slope).sum(-1))
+            if waves is not None:
+                cos_a = lidar_warp.hit_cosine(origin, d, water, waves)
+            else:
+                slope = sea.slope(o[..., :2] + torch.where(wet, ranges, torch.zeros_like(ranges))[..., None] * d[..., :2], t)
+                cos_a = ((slope * d[..., :2]).sum(-1) - dz) / torch.sqrt(1.0 + (slope * slope).sum(-1))
             per_row = lambda v: v.to(ranges).reshape(-1, 1) if torch.is_tensor(v) else v
-            chance = water_return_chance(cos_a, reach, per_row(foam), per_row(ripple), c.ref_range)
+            chance = water_return_chance(cos_a, water, per_row(foam), per_row(ripple), c.ref_range)
             draw = torch.rand(ranges.shape, generator=generator, device=o.device, dtype=ranges.dtype)
-            lost = wet & (ranges > 0.0) & (draw >= chance)                # 0 m: the lidar itself is under water
+            lost = wet & (ranges > 0.0) & ~(draw < chance)               # 0 m: the lidar itself is under water
             ranges = torch.where(lost, torch.full_like(ranges, math.inf), ranges)
             source = torch.where(lost, torch.full_like(source, NONE), source)
         if c.noise_std > 0 or c.noise_rel > 0 or c.dropout > 0:
