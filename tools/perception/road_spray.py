@@ -210,12 +210,12 @@ def ours(d, share, clear, puff, fill, drop, ref_range, drop_ratio, pulse=1.5, se
         s = run(thick)
         return float(((s.source == SPRAY) & (s.ranges > NEAR) & (s.ranges < gap - 0.5)).float().mean())
 
-    grid = np.geomspace(1e-3, 10.0, 9)                                                      # then halve the step that crosses it
+    grid = np.geomspace(1e-5, 10.0, 13)                                                     # then halve the step that crosses it
     got = [reach(g) for g in grid]
     k = next((i for i, v in enumerate(got) if v >= share), None)
     reached = k is not None
     lo, hi = (grid[max(k - 1, 0)], grid[k]) if reached else (grid[int(np.argmax(got))],) * 2
-    for _ in range(6 if reached else 0):
+    for _ in range(7 if reached else 0):
         mid = math.sqrt(lo * hi)
         lo, hi = (lo, mid) if reach(mid) >= share else (mid, hi)
     thick = hi

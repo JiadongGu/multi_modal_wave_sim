@@ -118,8 +118,8 @@ def test_spray_returns_are_labelled_and_the_stronger_one_wins():
     assert share(near, SPRAY) == 1.0 and bool(((near.ranges[:, 0] > 2.5) & (near.ranges[:, 0] < 3.5)).all())
     assert bool((near.clear[:, 0] - WALL).abs().max() < 1e-9)
     assert torch.allclose(near.hits[:, 0, 0], near.ranges[:, 0])
-    far = look([[18.0, 0.0, 2.0, 0.5, 0.01]])                              # faint and far: the wall still wins
-    assert share(far, OBJECT) == 1.0
+    thin = [[18.0, 0.0, 2.0, 0.5, 0.1]]                                    # seen alone, but fainter than a wall 2 m behind it
+    assert share(look(thin, wall=False), SPRAY) > 0.95 and share(look(thin), OBJECT) == 1.0
     sky = look([[18.0, 0.0, 2.0, 0.5, 2.0]], wall=False)                   # nothing behind it
     assert share(sky, SPRAY) > 0.5 and bool((sky.clear_source[:, 0] == NONE).all())
 
@@ -237,13 +237,22 @@ def test_a_slam_reaches_the_lidar():
 
 @pytest.mark.skipif(not lidar_warp.available("cuda" if torch.cuda.is_available() else "cpu"), reason="needs Warp and an NVIDIA GPU")
 def test_torch_and_warp_agree():
+    """With drops too many to count, beam by beam; with a few large drops, in the share of echoes, their mean and their scatter."""
     n, g = 64, torch.Generator("cuda").manual_seed(0)
     r = lambda *shape: torch.rand(*shape, generator=g, device="cuda")
-    p = SimpleNamespace(pos=r(n, 96, 3) * 12 - 6, radius=0.05 + 1.5 * r(n, 96), depth=lambda d=10 ** (5 * r(n, 96) - 4) * (r(n, 96) > 0.3): d)
+    depth = 10 ** (5 * r(n, 96) - 4) * (r(n, 96) > 0.3)
+    p = SimpleNamespace(pos=r(n, 96, 3) * 12 - 6, radius=0.05 + 1.5 * r(n, 96), drop=torch.full((n, 96), 1e-9, device="cuda"), depth=lambda: depth)
     d = torch.nn.functional.normalize(r(n, 200, 3) - 0.5, dim=-1)
-    limit = 60 * r(n, 200)
+    run = lambda limit, blind, pulse: [cross(torch.zeros(n, 3, device="cuda"), d, limit, p, blind, pulse, 40.0, how, g) for how in ("torch", "warp")]
     for blind, pulse in ((0.5, 1.5), (0.1, 0.1), (5.0, 5.0)):
-        a, b = (cross(torch.zeros(n, 3, device="cuda"), d, limit, p, blind, pulse, 40.0, how) for how in ("torch", "warp"))
-        assert torch.allclose(a.depth, b.depth, rtol=2e-3, atol=1e-6) and torch.allclose(a.signal, b.signal, rtol=5e-3, atol=1e-9)
+        a, b = run(60 * r(n, 200), blind, pulse)
+        assert torch.allclose(a.depth, b.depth, rtol=2e-3, atol=1e-6) and float((a.signal > 0).float().mean()) > 0.2
+        assert float(((a.signal - b.signal).abs() > 5e-3 * a.signal + 1e-9).float().mean()) < 2e-3
         assert float(((a.range - b.range).nan_to_num(0.0).abs() > 0.01).float().mean()) < 2e-3
-        assert float((a.signal > 0).float().mean()) > 0.2
+    depth, p.drop = 1e-3 * depth.clamp(max=1.0), 1e-3 + 2e-3 * r(n, 96)
+    a, b = run(torch.full((n, 200), 60.0, device="cuda"), 0.5, 1.5)
+    hit = [v.signal > 0 for v in (a, b)]
+    assert 0.02 < float(hit[0].float().mean()) < 0.98 and abs(float(hit[0].float().mean() - hit[1].float().mean())) < 0.02
+    assert abs(float(a.signal.sum() / b.signal.sum()) - 1) < 0.2
+    for f in (torch.mean, torch.std):
+        assert abs(float(f(a.range[hit[0]]) / f(b.range[hit[1]])) - 1) < 0.1

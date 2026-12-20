@@ -42,6 +42,8 @@ D up to what it hits and the strongest echo of the spray, S, where a matt target
   the spray    returns with the foam formula's chance: 0.9^((needed at 1 m / S)^5).
   both seen    the stronger one is reported, as lidars with one return do (Ouster OS1: "strongest"); the fog model of Hahner et al.
                2021 (arXiv 2108.05249) for cars' lidars does the same.
+Against real scans of cars on a wet road (tools/perception/road_spray.py, SemanticSpray++): how far neighbouring echoes lie apart and how
+many car returns an echo costs come out right on drives held out; our echoes are too evenly faint (real ones: 2-4 % at the bright end).
 """
 
 from __future__ import annotations
