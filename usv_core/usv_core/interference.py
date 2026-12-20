@@ -1,0 +1,304 @@
+"""Spray from bow slams: one cloud per boat, to be read by the lidar and the camera alike (neither reads it yet).
+
+    cloud = SprayCloud(hull_cfg, num_boats, device=...)
+    cloud.step(state, sea, t, dt, wind)          # after every physics or control step; state and sea at time t
+    cloud.reset(ids)                             # boats that start again or were moved
+
+The cloud is a fixed pool of puffs per boat. A puff is a ball of air holding drops of ONE size: position, velocity, radius,
+water mass, drop diameter, age. mass 0 = empty slot, ignore the rest of it. Positions are env-local and must not jump: give
+the voyage position (fleet.py) when a treadmill moves the boat. Spray never pushes on the boat.
+
+A slam. The keel at `bow_station` comes out of the water and returns at V > 0.093 sqrt(g L) (0.72 m/s for 6.1 m; Ochi: 12 ft/s
+for a 520 ft ship, Froude-scaled). V is the closing speed of keel and water surface at the moment they meet, at most sqrt(g L),
+a free fall from half a boat length. One slam makes one burst, whatever the time step.
+
+The burst. The bow enters like a wedge and the water leaves along the hull side as a thin jet (Wagner's theory, [1] ch. 2; exact for
+small deadrise b, too fast for steep sides):
+  speed     pi V / tan(b), twice the speed at which the wetted edge runs out; direction: outward, tilted up by b. So spray makes
+            low wings, several times faster than the slam itself.
+  water     water x density x L^2 V^2 / g [kg]. In theory pi/16 h^2 per metre of each side for an entered depth h, whatever b.
+  forward   the bow also pushes water aside: + push U sin(a) along the hull's outward normal (U: forward speed through the water,
+            a: angle of the waterline to the keel). push 1: the water keeps only its motion along the hull; 2: mirror image, as [2].
+  fingers   each side throws `fingers` streaks from random places along the waterline, 0.15 to 0.45 L ahead of midship, each with
+            its own direction and an uneven share of the water (exponential). In a streak, one puff per entry of SHARES, from
+            large slow drops (`slowest` times the jet speed) to small fast ones, linear in between [3], sizes lognormal in mass;
+  mist      and one puff of mist, the `mist` share of its water in drops of `mist_drop`. It leaves the streak later, at a random
+            moment up to 3 times the `sheet` flight. Little water, but it hangs in the air and takes much of the light.
+
+Flight. First as a sheet, which the air hardly slows (taken as the largest drop), for `sheet` metres; then as drops: gravity, and
+the drag of a single drop in the wind (Morrison's sphere, as in [3]). The radius grows by `entrain` per metre flown through the
+air and, once the drops follow the air (after 1 / drag rate; heavy ones land first), by `gust` per metre of wind. A puff lands when
+its centre meets the water, and is dropped as too thin when it takes less than `thin` of the light crossing its middle:
+4.5 mass / (pi density diameter radius^2), from extinction = 3 x water per m^3 / (density x diameter).
+Ledger [kg per boat]: thrown = in_air() + landed + thinned. A burst that finds the pool full replaces the thinnest puffs; that
+water counts in `thinned` and, on its own, in `crowded`. How hard each boat slammed is kept in slam, closing, slams.
+
+Numbers. Nobody has measured the water a 6 m boat throws, so each boat draws its own values from the wide ranges in SprayCfg
+(again at each reset). Read, the parts used: [1] Oliver 2002, Water entry and related problems, Oxford thesis. [2] Wagner 1933,
+NACA TM 1139. [3] Hoes et al. 2016, OTC-27405. [4] Aalbers & Hoving 2019, POAC19-127. [5] Chen et al. 2023, Experimental study of
+spray from wave impact, TU Delft. [6] Watanabe & Ingram 2016, Proc. R. Soc. A. Seen only quoted or in summaries: Ochi's threshold,
+[7] arXiv 2505.21707, [8] ISO 2015 turbulence formula as given in Wind Energ. Sci. 11, 1853, [9] Ryerson 1995.
+NOT modelled: how long a slam lasts (the burst is instant), water shed without a slam (bow wave, planing, run-up of steep
+waves), drops sheltering each other or dragging the air along (dense young puffs really fly further), drops torn apart by the air
+(faster boats should make more mist) or drying, the air flow around the hull, spray passing through the hull or wetting the deck.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import torch
+
+from .constants import GRAVITY
+from .conventions import BodyState, body_to_world, world_to_body
+from .hull import HullCfg
+
+AIR_DENSITY, AIR_VISCOSITY = 1.225, 1.46e-5             # [kg/m^3], [m^2/s] at 15 C
+SLAM_FROUDE = 0.093                                     # slam threshold / sqrt(g L)
+DROP_RANGE = (14e-6, 7.7e-3)                            # [m] all drops are kept in here: the range caught on a ship [9]
+STRIP = (0.15, 0.45)                                    # where the spray leaves, in boat lengths ahead of midship (our choice)
+SHARES = (0.35, 0.30, 0.20, 0.12, 0.03)                 # water in the puffs of a streak, large drops first (numerical choice)
+SUBSTEPS = (0.06, 0.24, 0.70)                           # parts of a step: drops are slowed most in the first milliseconds
+
+# what each setting may be; the ranges drawn from must lie inside
+LIMITS = {"water": (0.0, 0.05), "deadrise": (10.0, 80.0), "slowest": (0.0, 1.0), "jitter": (0.0, 45.0), "push": (0.0, 2.0),
+          "drop": DROP_RANGE, "mist": (0.0, 0.1), "mist_drop": (DROP_RANGE[0], 1e-3), "sheet": (0.0, 5.0),
+          "start_radius": (0.01, 1.0), "entrain": (0.0, 1.0), "gust": (0.0, 0.5)}
+
+
+@dataclass
+class SprayCfg:
+    """(low, high) pairs are drawn per boat: water, mist and drop sizes evenly in their logarithm, the others evenly. Equal ends
+    fix a value."""
+
+    puffs: int = 96                                     # pool per boat
+    fingers: int = 4                                    # streaks a side; a slam takes 12 x fingers puffs, here 48
+    bow_station: float = 0.4                            # keel point watched for slams, boat lengths ahead of midship
+    water: tuple[float, float] = (2e-4, 5e-3)           # 3-85 kg at V = 2.1 m/s for 6.1 m. Low: a 120 m frigate, 15-17 t a wave [3]
+                                                        # at a V we put at 4-8 m/s. High: the theory above for an entered depth of
+                                                        # 0.35 m; waves on a wall gave 12-105 l per metre at 1.2-2.6 m/s [4]
+    deadrise: tuple[float, float] = (20.0, 50.0)        # [deg] hull side at the bow, from level: our range. Jets of 2.6-8.6 V;
+                                                        # the fastest jets of waves on a wall: 3.5-7.4 sqrt(g depth) [5]
+    slowest: tuple[float, float] = (0.1, 0.5)           # "much lower" [3], no number given: our range
+    jitter: tuple[float, float] = (5.0, 15.0)           # [deg] std between streaks, up and sideways; a third of it inside one. Ours
+    push: tuple[float, float] = (1.0, 2.0)
+    drop: tuple[float, float] = (0.5e-3, 5e-3)          # [m] half of the water is in larger drops. Icing models: 2 mm [3]; 3-5 mm
+                                                        # by the jet formula of [4] for a 2 cm sheet; 1-10 mm seen at a wall [5]
+    drop_spread: float = 0.73                           # std of ln(diameter) [6]
+    mist: tuple[float, float] = (1e-3, 3e-2)            # share of the water. Never measured near a boat. Waves of 0.15 m on a wall,
+                                                        # no wind: 0.002-0.005 under 0.5 mm ([6], numbers turned into mass).
+                                                        # Footage of a fast small boat: mist one cannot see through, so about
+                                                        # 1 kg, some 1 % of a few seconds of spray (our estimate, very rough)
+    mist_drop: tuple[float, float] = (0.5e-4, 3e-4)     # [m] falls at 0.07-1.2 m/s; the fine end of DROP_RANGE, our range
+    sheet: tuple[float, float] = (0.4, 1.5)             # [m] broken up by 0.8 m above the water [6]; sheets rising 1-1.3 m [5]
+    start_radius: tuple[float, float] = (0.05, 0.2)     # [m] our range
+    entrain: tuple[float, float] = (0.03, 0.15)         # a narrow water jet, our range; turbulent thermals, where all the air
+                                                        # moves along, 0.18 and up [7]
+    gust: tuple[float, float] = (0.06, 0.16)            # turbulence / wind speed at sea, 2-10 m up in 5-20 m/s [8]
+    thin: float = 0.01                                  # share of the light below which a puff no longer matters
+
+    def __post_init__(self) -> None:
+        for name, (lo, hi) in LIMITS.items():
+            a, b = getattr(self, name)
+            if not lo <= a <= b <= hi:
+                raise ValueError(f"{name} must be (low, high) within {lo:g} to {hi:g}, got {(a, b)}")
+        if not 1 <= self.fingers <= self.puffs // (2 * len(SHARES) + 2):
+            raise ValueError(f"fingers must be at least 1, and puffs at least {2 * len(SHARES) + 2} x fingers")
+        if not 0 < self.bow_station <= 0.5 or not 0 <= self.drop_spread <= 2 or not 0 <= self.thin <= 1:
+            raise ValueError("bow_station must be within 0 to 0.5, drop_spread within 0 to 2, thin within 0 to 1")
+
+
+def drag_rate(speed: torch.Tensor, diameter: torch.Tensor, density: float) -> torch.Tensor:
+    """[1/s] k in dv/dt = -k (v - wind) for a drop moving through the air at `speed`. Sphere drag: Morrison 2013, up to Re 1e6."""
+    re = (speed * diameter / AIR_VISCOSITY).clamp(1e-6, 1e6)
+    a, b = re / 5.0, re / 2.63e5
+    cd_re = 24 + re * (2.6 * a / (1 + a**1.52) + 0.411 * b**0.06 / (1 + b**8) + re**0.8 / 4.61e5)   # Cd x Re: finite at rest
+    return 0.75 * AIR_DENSITY * AIR_VISCOSITY * cd_re / (density * diameter**2)
+
+
+def _fly(pos, vel, wind, diameter, dt, density, sheet=None):
+    """Move drops [N, P] by dt, the first `sheet` seconds of it as water not yet broken up. Each part of the step takes the drag
+    rate of its middle and then the exact solution, so any step is stable. -> pos, vel, metres flown through the air."""
+    down = torch.zeros_like(vel)
+    down[..., 2] = -GRAVITY
+    parts = [(dt * p, diameter) for p in SUBSTEPS]
+    if sheet is not None:
+        parts = [(sheet, torch.full_like(diameter, DROP_RANGE[1]))] + [((dt - sheet) * p, diameter) for p in SUBSTEPS]
+    flown = 0.0
+    for h, d in parts:
+        rel, h = vel - wind, h[..., None]
+        k = drag_rate(rel.norm(dim=-1), d, density)[..., None]
+        mid = rel + (down - k * rel) * -torch.expm1(-0.5 * k * h) / k
+        speed = mid.norm(dim=-1)
+        k = drag_rate(speed, d, density)[..., None]
+        a, x = down - k * rel, k * h
+        once = -torch.expm1(-x) / k                                                         # integral of exp(-k s) over h
+        twice = torch.where(x < 0.05, h**2 * (0.5 - x / 6 + x * x / 24), (h - once) / k)    # and again; series where that cancels
+        pos, vel = pos + vel * h + a * twice, vel + a * once
+        flown = flown + speed * h[..., 0]
+    return pos, vel, flown
+
+
+class SprayCloud:
+    """Puffs [N, P]: pos, vel [N, P, 3]; radius, mass, drop, age [N, P]. Ledger [N]: thrown, landed, thinned, crowded [kg].
+    Last step [N]: slam (bool), closing [m/s], 0 without a slam; slams counts them."""
+
+    def __init__(self, hull: HullCfg, num_boats: int, cfg: SprayCfg | None = None, device: torch.device | str = "cpu",
+                 dtype: torch.dtype = torch.float32, seed: int = 0) -> None:
+        self.hull, self.cfg, self.num_boats = hull, cfg or SprayCfg(), num_boats
+        self.device, self.dtype = torch.device(device), dtype
+        self._gen = torch.Generator(device=self.device).manual_seed(seed)
+        n, p, kw = num_boats, self.cfg.puffs, {"device": self.device, "dtype": dtype}
+        self.pos, self.vel = torch.zeros(n, p, 3, **kw), torch.zeros(n, p, 3, **kw)
+        self.radius, self.mass, self.drop, self.age = (torch.zeros(n, p, **kw) for _ in range(4))
+        self._sheet = torch.zeros(n, p, **kw)                                           # [s] left before it breaks into drops
+        # double precision: small parcels are added to large totals
+        self.thrown, self.landed, self.thinned, self.crowded = (
+            torch.zeros(n, device=self.device, dtype=torch.float64) for _ in range(4))
+        self.slams = torch.zeros(n, device=self.device, dtype=torch.long)
+        self.slam, self.closing = torch.zeros(n, device=self.device, dtype=torch.bool), torch.zeros(n, **kw)
+        self._gap, self._rate = torch.full((n,), math.nan, **kw), torch.full((n,), math.nan, **kw)
+        self._last_dt = 0.0
+        self.draw = {name: torch.zeros(n, **kw) for name in LIMITS}                     # each boat's own numbers
+        x = self.cfg.bow_station * hull.length
+        self._keel = torch.tensor([x - hull.com[0], -hull.com[1], -hull.draft - hull.com[2]], **kw)
+        self._com = torch.tensor(hull.com, **kw)
+        self._side = torch.tensor([1.0, -1.0], **kw).repeat_interleave(self.cfg.fingers)
+        self._share = torch.tensor(SHARES, **kw)
+        self.reset()
+
+    def in_air(self) -> torch.Tensor:
+        """[N] water aloft [kg]."""
+        return self.mass.sum(-1, dtype=torch.float64)
+
+    def depth(self) -> torch.Tensor:
+        """[N, P] optical depth across the middle of each puff; light crossing it falls to exp(-depth). 0 for empty slots."""
+        return 4.5 * self.mass / (math.pi * self.hull.density * (self.drop * self.radius**2).clamp_min(1e-12))
+
+    def reset(self, ids=None) -> None:
+        """Clear these boats (None: all): no puffs, ledger at zero, new numbers drawn, no slam on the first step after."""
+        ids = torch.arange(self.num_boats, device=self.device) if ids is None else torch.as_tensor(ids, device=self.device)
+        for v in (self.pos, self.vel, self.radius, self.mass, self.drop, self.age, self._sheet, self.thrown, self.landed,
+                  self.thinned, self.crowded, self.slams, self.slam, self.closing):
+            v[ids] = 0
+        self._gap[ids] = self._rate[ids] = math.nan
+        for name, v in self.draw.items():
+            lo, hi = getattr(self.cfg, name)
+            u = self._rand(v[ids].shape)
+            logs = name in ("water", "drop", "mist", "mist_drop") and lo > 0
+            v[ids] = (lo * (hi / lo) ** u if logs else lo + (hi - lo) * u).clamp(lo, hi)
+
+    def _rand(self, shape, normal=False):
+        return (torch.randn if normal else torch.rand)(shape, generator=self._gen, device=self.device, dtype=self.dtype)
+
+    def step(self, state: BodyState, sea, t, dt: float, wind=None) -> None:
+        """Advance to time t, dt after the last call. wind: (x, y) or (x, y, z) [m/s] where the spray flies (about 0.8 of the
+        10 m wind), or a tensor [N, 2 or 3]; None: still air."""
+        if not 0 < dt < math.inf:
+            raise ValueError(f"dt must be positive, got {dt!r}")
+        n, p = self.mass.shape
+        air = torch.zeros(n, 3, device=self.device, dtype=self.dtype)
+        if wind is not None:
+            w = torch.as_tensor(wind, device=self.device, dtype=self.dtype)
+            air[:, :w.shape[-1]] = w
+        steps = torch.full((n, p), dt, device=self.device, dtype=self.dtype)
+        steps = self._burst(state, sea, t, dt, steps)
+
+        whole = torch.minimum(steps, self._sheet)
+        size = self.drop.clamp_min(DROP_RANGE[0])
+        self.pos, self.vel, flown = _fly(self.pos, self.vel, air[:, None], size, steps, self.hull.density, whole)
+        self._sheet = self._sheet - whole
+        settle = drag_rate((self.vel - air[:, None]).norm(dim=-1), size, self.hull.density)
+        follow = -torch.expm1(-settle * self.age) * (self._sheet <= 0)                  # share of the gusts the drops have taken up
+        self.radius = (self.radius + self.draw["entrain"][:, None] * flown
+                       + (self.draw["gust"] * air[:, :2].norm(dim=-1))[:, None] * steps * follow)
+        self.age = self.age + steps
+
+        down = ~(self.pos[..., 2] > sea.height(self.pos[..., :2], t))                   # written so that NaN lands
+        thin = ~down & ~(self.depth() >= self.cfg.thin)
+        self.landed += (self.mass * down).sum(-1, dtype=torch.float64)
+        self.thinned += (self.mass * thin).sum(-1, dtype=torch.float64)
+        gone = down | thin
+        for name in ("pos", "vel", "radius", "mass", "drop", "age", "_sheet"):
+            v = getattr(self, name)
+            setattr(self, name, v.masked_fill(gone[..., None] if v.dim() == 3 else gone, 0.0))
+
+    def _burst(self, state: BodyState, sea, t, dt, steps):
+        """Find the slams since the last call and put their puffs in the pool. Returns `steps` with the time each puff has to
+        fly: new ones left when keel and water met, somewhere inside the step."""
+        c, d, L, n = self.cfg, self.draw, self.hull.length, self.num_boats
+        f, b = 2 * c.fingers, len(SHARES) + 1                                           # streaks, puffs in each
+        k = f * b
+        bow = state.pos + body_to_world(state.quat, self._keel.to(state.pos).expand(n, 3))
+        surface = sea.height(bow[:, None, :2], t)                                       # [N, 1]
+        gap = (bow[:, 2] - surface[:, 0]).to(self.dtype)
+        rate = (self._gap - gap) / dt                                                   # mean closing speed over the step
+        part = (self._gap / (self._gap - gap)).clamp(0.0, 1.0)                          # where in the step they met
+        bend = (rate - self._rate) / (0.5 * (dt + self._last_dt))                       # and how fast it was changing
+        V = rate + torch.nan_to_num((part - 0.5) * dt * bend)
+        top = math.sqrt(GRAVITY * L)
+        slam = (self._gap > 0) & (gap <= 0) & (V > SLAM_FROUDE * top)                   # False for NaN: first step, after a reset
+        V = torch.where(slam, V, 0.0).clamp(max=top)
+        left = torch.where(slam, (1 - part) * dt, 0.0)
+        self._gap, self._rate, self._last_dt = gap, rate, dt
+        self.slam, self.closing, self.slams = slam, V, self.slams + slam
+
+        # each streak: a place on the waterline, a direction, a share of the water
+        def spread(v):                                                                  # [N, f] -> [N, k], puff by puff
+            return v.repeat_interleave(b, 1)
+
+        x = spread(L * (STRIP[0] + (STRIP[1] - STRIP[0]) * self._rand((n, f))))
+        side = self._side.repeat_interleave(b)
+        if self.hull.shape == "wigley":
+            half, normal = self.hull.beam / 2 * (1 - (2 * x / L) ** 2), torch.atan(4 * self.hull.beam * x / L**2)
+        else:
+            half, normal = torch.full_like(x, self.hull.beam / 2), torch.zeros_like(x)
+        start = torch.stack([x, side * half, torch.zeros_like(x)], -1) - self._com
+        start = body_to_world(state.quat, start.to(state.pos)) + (state.pos - state.lin_vel * left[:, None])[:, None]
+        radius = d["start_radius"][:, None].expand(n, k)
+        z = sea.height(start[..., :2], t).to(self.dtype) + radius
+        start = torch.cat([start[..., :2].to(self.dtype), z[..., None]], -1)
+        portion = -torch.log(self._rand((n, f)).clamp_min(1e-6))
+        inside = torch.cat([self._share * (1 - d["mist"][:, None]), d["mist"][:, None]], 1).repeat(1, f)
+        portion = spread(portion / portion.sum(1, keepdim=True)) * inside
+
+        # each puff: large drops slow, small drops fast, the mist last
+        r, last = self._rand((n, k)), torch.arange(k, device=self.device) % b == b - 1
+        rank = ((torch.arange(b, device=self.device).repeat(f) + r) / (b - 1)).clamp(max=1.0)                   # 1: fastest
+        top = self._share.cumsum(0).roll(1) * (torch.arange(b - 1, device=self.device) > 0)
+        # share of the streak's water in larger drops than its own
+        larger = torch.cat([top, top[:1]]).repeat(f) + r * torch.cat([self._share, self._share[:1]]).repeat(f)
+        drop = d["drop"][:, None] * torch.exp(-c.drop_spread * torch.special.ndtri(larger.clamp(1e-4, 1 - 1e-4)))
+        drop = torch.where(last, d["mist_drop"][:, None], drop).clamp(*DROP_RANGE)
+        rise, slowest = torch.deg2rad(d["deadrise"]), d["slowest"][:, None]
+        full = math.pi * V / torch.tan(rise)
+        jet = full[:, None] * (slowest + (1 - slowest) * rank)
+        wobble = torch.deg2rad(d["jitter"])[:, None] * torch.stack(
+            [spread(self._rand((n, f), normal=True)) + self._rand((n, k), normal=True) / 3 for _ in range(2)])
+        up, turned = rise[:, None] + wobble[0], normal + wobble[1]
+        water = sea.velocity(torch.cat([bow[:, None, :2], surface[..., None]], -1), t)[:, 0]
+        ahead = world_to_body(state.quat, state.lin_vel - water)[:, :1].to(self.dtype).clamp_min(0.0)
+        aside = d["push"][:, None] * ahead * torch.sin(normal)
+        vel = torch.stack([jet * torch.cos(up) * torch.sin(turned) + aside * torch.sin(normal),
+                           side * (jet * torch.cos(up) * torch.cos(turned) + aside * torch.cos(normal)),
+                           jet * torch.sin(up)], -1)
+        vel = (body_to_world(state.quat, vel.to(state.pos)) + water[:, None]).to(self.dtype)
+        sheet = (d["sheet"] / full.clamp_min(1e-6))[:, None] * torch.where(last, 1 + 2 * r, 1.0)
+
+        # into the pool: empty slots first, then the thinnest puffs
+        mass = (d["water"] * self.hull.density * L**2 / GRAVITY * V**2)[:, None] * portion
+        slot = torch.where(self.mass > 0, self.depth(), -1.0).topk(k, largest=False).indices
+        on = slam[:, None]
+        pushed_out = (self.mass.gather(1, slot) * on).sum(-1, dtype=torch.float64)
+        self.thinned += pushed_out
+        self.crowded += pushed_out
+        self.thrown += (mass * on).sum(-1, dtype=torch.float64)
+        for name, new in (("radius", radius), ("mass", mass), ("drop", drop), ("age", torch.zeros_like(x)),
+                          ("_sheet", sheet)):
+            old = getattr(self, name)
+            setattr(self, name, old.scatter(1, slot, torch.where(on, new, old.gather(1, slot))))
+        slot3 = slot[..., None].expand(n, k, 3)
+        self.pos = self.pos.scatter(1, slot3, torch.where(on[..., None], start, self.pos.gather(1, slot3)))
+        self.vel = self.vel.scatter(1, slot3, torch.where(on[..., None], vel, self.vel.gather(1, slot3)))
+        return steps.scatter(1, slot, torch.where(on, left[:, None], steps.gather(1, slot)))
