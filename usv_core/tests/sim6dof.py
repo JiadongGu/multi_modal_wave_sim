@@ -5,8 +5,9 @@ import math
 
 import torch
 
-from usv_core import (ActuatorCfg, Actuators, BodyState, ColumnBuoyancy, Composite, DampingCfg, FlatWater, HullCfg,
-                      HullGeometry, HydroDamping, ModelContext, SineWaveField, ThrusterCfg, TwinThruster, sea_state)
+from usv_core import (ActuatorCfg, Actuators, AddedMass, BodyState, ColumnBuoyancy, Composite, DampingCfg, FlatWater, HullCfg,
+                      HullGeometry, HydroDamping, ModelContext, SineWaveField, ThrusterCfg, TwinThruster, sea_state,
+                      without_heave_pitch)
 from usv_core.conventions import body_to_world, world_to_body
 
 EGO = HullCfg(shape="wigley", length=6.10, beam=2.72, draft=0.60, freeboard=0.40, columns=(8, 4), com=(0.0, 0.0, -0.1))
@@ -24,12 +25,15 @@ def quat_mul(a, b):
 
 class Boats:
     """n boats (the ego hull unless given) at the origin, heading psi0 [n], moving at u0 [n] m/s, in sea state
-    `code` (0: flat)."""
+    `code` (0: flat). added_mass: with the water's inertia, wave making and slams (an AddedMassCfg)."""
 
-    def __init__(self, n, psi0, u0, code=0, seed=0, hull=EGO):
+    def __init__(self, n, psi0, u0, code=0, seed=0, hull=EGO, added_mass=None):
         self.n, self.geo = n, HullGeometry(hull)
-        self.model = Composite({"b": ColumnBuoyancy(self.geo), "d": HydroDamping(self.geo, DampingCfg()),
+        drag = DampingCfg() if added_mass is None else without_heave_pitch(self.geo, DampingCfg())
+        self.model = Composite({"b": ColumnBuoyancy(self.geo, slanted=added_mass is not None), "d": HydroDamping(self.geo, drag),
                                 "t": TwinThruster(self.geo, THRUST)})
+        if added_mass is not None:
+            self.model = AddedMass(self.geo, self.model, added_mass)
         self.sea = SineWaveField(sea_state(code), n, dtype=torch.float64, seed=seed) if code > 0 else FlatWater(n, **KW)
         self.act = Actuators(n, ActuatorCfg(), **KW)
         self.quat = torch.stack([torch.zeros(n, **KW), torch.zeros(n, **KW), torch.sin(psi0 / 2), torch.cos(psi0 / 2)], -1)

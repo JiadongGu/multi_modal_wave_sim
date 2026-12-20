@@ -30,6 +30,7 @@ from .corridor import (CorridorCfg, CorridorTrafficCfg, build_corridor, corridor
                        place_corridor_traffic)
 from .hull import ColumnBuoyancy, HullCfg, HullGeometry
 from .damping import DampingCfg, HydroDamping
+from .added_mass import AddedMass, AddedMassCfg, without_heave_pitch
 from .autopilot import (Autopilot, AutopilotCfg, SlotKeeper, SlotKeeperCfg, TransitPilot, TransitPilotCfg,
                         cruise_command, yaw_of)
 from .propulsion import ActuatorCfg, Actuators, ThrusterCfg, TwinThruster
@@ -46,6 +47,9 @@ __all__ = [
     "cruise_command",
     "yaw_of",
     "ActuatorCfg",
+    "AddedMass",
+    "AddedMassCfg",
+    "without_heave_pitch",
     "Actuators",
     "ColumnBuoyancy",
     "Composite",

@@ -520,7 +520,7 @@ Not yet implemented. The band limiting it depends on is, and is verified.
 
 Listed because this is the section a hydrodynamicist should read first.
 
-**Not modelled at all:**
+**Not modelled at all** (by the extension this file describes; `usv_core/added_mass.py` adds the first two, off by default)**:**
 
 - **Added mass.** A hull accelerating in water drags water with it — roughly
   50–100% extra mass in heave. Its absence makes the modelled hull too

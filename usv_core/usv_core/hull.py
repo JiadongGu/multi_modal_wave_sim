@@ -56,8 +56,9 @@ from .model import HullModel, ModelContext
 class HullCfg:
     """A hull. Lengths in metres; defaults are the Journee (1992) Wigley model the extension uses.
 
-    shape      "wigley": y = (B/2)(1 - (2x/L)^2)(1 - (z/T)^2) below the waterline,
-               wall-sided above it; "box": rectangular
+    shape      "wigley": y = (B/2)(1 - (2x/L)^2)(1 + a2 (2x/L)^2)(1 - (z/T)^2) below the waterline,
+               wall-sided above it; "box": rectangular; "wedge": a V bottom all along (drop tests)
+    a2         fuller ends for a Wigley hull: 0.2 for the models Journee tested (his report's eq. in section 2)
     draft      depth of the keel below the design waterline (T)
     freeboard  deck height above the design waterline
     bow_freeboard  deck height at the stem, for a raised bow: the deck rises from `freeboard` at midship as
@@ -71,7 +72,7 @@ class HullCfg:
                rule-of-thumb ship values, used only for the inertia handed to the physics engine
     """
 
-    shape: Literal["wigley", "box"] = "wigley"
+    shape: Literal["wigley", "box", "wedge"] = "wigley"
     length: float = 6.10
     beam: float = 2.72
     draft: float = 0.60
@@ -83,6 +84,7 @@ class HullCfg:
     gyration: tuple[float, float, float] = (0.35, 0.25, 0.25)
     integration_samples: int = 64  # per cell side, for the exact per-cell volume at construction
     bow_freeboard: float | None = None
+    a2: float = 0.0
 
     def __post_init__(self) -> None:
         if self.bow_freeboard is not None and self.bow_freeboard < self.freeboard:
@@ -92,6 +94,11 @@ class HullCfg:
         """Deck height above `freeboard` at x (hull frame; a float or a tensor)."""
         rise = 0.0 if self.bow_freeboard is None else self.bow_freeboard - self.freeboard
         return rise * ((x > 0) * 2 * x / self.length) ** 2
+
+    def breadth(self, x):
+        """Breadth at the design waterline at x (hull frame; a float, an array or a tensor)."""
+        u = (2 * x / self.length) ** 2
+        return 2 * (self.beam / 2) * (1 - u) * (1 + self.a2 * u) if self.shape == "wigley" else self.beam
 
 
 class HullGeometry:
@@ -113,11 +120,12 @@ class HullGeometry:
         if cfg.shape == "box":
             inside = torch.ones(nx, ny, s, s, dtype=torch.bool)
             depth = torch.full((nx, ny, s, s), T, dtype=torch.float64)
-        elif cfg.shape == "wigley":
-            half = (B / 2) * (1 - (2 * x / L) ** 2)                           # waterline half-breadth b(x)
+        elif cfg.shape in ("wigley", "wedge"):
+            half = torch.as_tensor(cfg.breadth(x) / 2, dtype=torch.float64)   # waterline half-breadth b(x)
             ratio = (y.abs() / half.clamp_min(1e-12)).expand(nx, ny, s, s)
             inside = (ratio < 1.0) & (half > 0).expand(nx, ny, s, s)
-            depth = T * torch.sqrt((1 - ratio).clamp_min(0.0))               # hull depth below the waterline at (x, y)
+            depth = (1 - ratio).clamp_min(0.0)                               # hull depth below the waterline at (x, y)
+            depth = T * (torch.sqrt(depth) if cfg.shape == "wigley" else depth)
         else:
             raise ValueError(f"unknown hull shape {cfg.shape!r}")
 
@@ -197,19 +205,21 @@ class HullGeometry:
 
 
 class ColumnBuoyancy(HullModel):
-    """Buoyancy and wave-slope force from the hull's columns. Needs ctx.sea (None means still water)."""
+    """Buoyancy and wave-slope force from the hull's columns. Needs ctx.sea (None means still water).
 
-    def __init__(self, geometry: HullGeometry):
-        self.geo = geometry
+    slanted  a column's wet volume is its area times the wet length along the hull's own axis, so a boat under water
+             displaces all its volume at any tilt short of 90 degrees. Off (the physics every policy up to 19 Dec 2026
+             was trained in) it is the area times the wet height straight up: 2 % too little at 10 degrees, 13 % at 30,
+             half at 60, so a boat pushed under nose first may never come back up."""
+
+    def __init__(self, geometry: HullGeometry, slanted: bool = False):
+        self.geo, self.slanted = geometry, slanted
         self._rho_g_area = geometry.cfg.density * geometry.cfg.gravity * geometry.area   # [C]
 
     def wrench(self, state: BodyState, ctx: ModelContext) -> Wrench:
         dtype, dev, n = state.pos.dtype, state.device, state.num_envs
         floor, depth = self.geo.submersion_for(state, ctx)                              # [N, C, 3], [N, C]
         slope = torch.zeros_like(floor[..., :2]) if ctx.sea is None else ctx.sea.slope(floor[..., :2], ctx.t)
-
-        lift = self._rho_g_area.to(dev, dtype) * depth                                  # [N, C]
-        force = torch.cat([-lift[..., None] * slope, lift[..., None]], -1)              # [N, C, 3]
 
         # Apply each column's force at the middle of its wet part, measured up the hull's own vertical
         # axis. On a tilted hull that point sits sideways of the floor; using the floor instead would put
@@ -218,6 +228,8 @@ class ColumnBuoyancy(HullModel):
         up_body[:, 2] = 1.0
         hull_up = body_to_world(state.quat, up_body)                                    # [N, 3]
         along = depth / hull_up[:, 2:3].clamp_min(1e-6)                                 # wet length along the axis
+        lift = self._rho_g_area.to(dev, dtype) * (along if self.slanted else depth)     # [N, C]
+        force = torch.cat([-lift[..., None] * slope, lift[..., None]], -1)              # [N, C, 3]
         r = floor - state.pos[:, None, :] + (0.5 * along)[..., None] * hull_up[:, None, :]
         torque = torch.cross(r, force, dim=-1).sum(1)
         return Wrench(force.sum(1), torque)

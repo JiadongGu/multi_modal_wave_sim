@@ -8,6 +8,9 @@ water level. A sea knows nothing about boats.
     height(xy, t)    [N, M, 2] -> [N, M]      surface elevation eta
     velocity(xyz, t) [N, M, 3] -> [N, M, 3]   water velocity (orbital motion)
     slope(xy, t)     [N, M, 2] -> [N, M, 2]   d(eta)/dx, d(eta)/dy
+    motion(xyz, t)   [N, M, 3] -> what a hull section feels at a point under water: the surface height above it, the
+                     wave's pressure there as a height of water (less than the surface height: waves fade with depth),
+                     the water's velocity and its rate of change at that fixed point
     sea_state()      -> dict of [N]           summary, for observations or parameter-driven models
     resample(ids)    new seas for those environments only
     select(rows)     the same seas for a different set of rows (several vessels per world, fleet.py)
@@ -25,6 +28,7 @@ from abc import ABC, abstractmethod
 
 import torch
 
+from .constants import GRAVITY
 from .spectrum import SeaCfg, WaveComponents, sample_components
 
 
@@ -44,6 +48,14 @@ class WaveField(ABC):
     @abstractmethod
     def slope(self, xy: torch.Tensor, t) -> torch.Tensor:
         ...
+
+    def motion(self, xyz: torch.Tensor, t) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """height, pressure height, velocity, d(velocity)/dt at fixed points. Seas with a formula answer in one go; here
+        the pressure comes from the water's acceleration between the point and the surface (Euler's equation)."""
+        e, half = 1e-2, xyz * xyz.new_tensor([1.0, 1.0, 0.5])
+        rate = lambda p: (self.velocity(p, t + e) - self.velocity(p, t - e)) / (2 * e)
+        height = self.height(xyz[..., :2], t)
+        return height, height - xyz[..., 2].clamp(max=0.0) * rate(half)[..., 2] / GRAVITY, self.velocity(xyz, t), rate(xyz)
 
     def sea_state(self) -> dict[str, torch.Tensor]:
         return {}
@@ -163,6 +175,18 @@ class SineWaveField(WaveField):
         vz = -(speed * torch.cos(psi)).sum(-1)
         return torch.stack([vx, vy, vz], dim=-1)
 
+    def motion(self, xyz, t):
+        w = self.waves
+        psi = self._phase(xyz[..., :2], t)
+        sin, cos = torch.sin(psi), torch.cos(psi)
+        faded = w.amp[:, None, :] * torch.exp(w.k[:, None, :] * xyz[..., 2:3].clamp(max=0.0))
+        speed = faded * w.omega[:, None, :]
+        rate = speed * w.omega[:, None, :]
+        along = torch.stack([w.cos_dir, w.sin_dir], -1)                          # [N, K, 2]
+        flow = torch.cat([(speed * sin) @ along, -(speed * cos).sum(-1, keepdim=True)], -1)
+        flow_rate = torch.cat([-(rate * cos) @ along, -(rate * sin).sum(-1, keepdim=True)], -1)
+        return (w.amp[:, None, :] * sin).sum(-1), (faded * sin).sum(-1), flow, flow_rate
+
     def slope(self, xy, t):
         w = self.waves
         g = w.amp[:, None, :] * w.k[:, None, :] * torch.cos(self._phase(xy, t))  # [N, M, K]
@@ -232,6 +256,9 @@ class SeaView(WaveField):
 
     def slope(self, xy, t):
         return self._current().slope(xy, self._t(t))
+
+    def motion(self, xyz, t):
+        return self._current().motion(xyz, self._t(t))
 
     def sea_state(self):
         return self._current().sea_state()
