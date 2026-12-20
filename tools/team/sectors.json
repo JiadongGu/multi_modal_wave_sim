@@ -14,8 +14,7 @@
                "usv_lab/usv_lab/perception/**", "usv_lab/tests/test_perception*.py",
                "usv_lab/scripts/{check_lidar*,check_sensors,lidar_los,profile_sensing}.py",
                "tools/perception/**", "tools/analysis/lidar_*.py", "docs/PERCEPTION*.md"],
-      "tests": ["usv_core/tests/test_lidar.py", "usv_core/tests/test_lidar_2d.py", "usv_core/tests/test_lidar_objects.py",
-                "usv_core/tests/test_corridor_consistency.py", "usv_core/tests/test_interference*.py", "usv_lab/tests/test_perception*.py"]
+      "tests": ["usv_core/tests/test_lidar*.py", "usv_core/tests/test_corridor_consistency.py", "usv_core/tests/test_interference*.py", "usv_lab/tests/test_perception*.py"]
     },
     "visuals": {
       "does": "drawn water, foam, sky, light, materials, the viewer and videos (nothing here may change the physics)",
