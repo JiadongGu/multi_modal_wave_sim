@@ -71,3 +71,13 @@ shape is right, the light in it is not. (3) A coated lens, whose drops are round
 advancing angle, as measured in arXiv 2009.04059, instead of halfway between the two; it does not change any verdict.
 
 Nothing was tuned to these numbers. GLINT (the light of single drops differs by half) is the first suspect for the grain.
+
+## Changed after the check of 21 Dec (failed: camera and lidar did not agree on how much a puff hides)
+
+With the defaults one puff hid 0.86 to 1.54 times what it hides from the lidar, depending on its depth (verifier). Now a puff is a flat pattern facing the camera whose
+depth is set from a table so that it hides what the even ball hides, at every depth; near the camera it becomes the even ball. Grain is raised so that
+the mean light lost stays, and near drops never take more than 0.9 of a pixel's light. Measured (tests/test_interference_camera.py and the verifier's
+scripts): one puff within 6 % at depths 0.5 to 144, far and near; the 12 saved bursts 1.07 overall (was 1.28 by one of the verifier's scripts, 1.13 by the other
+verifier's, now 1.07 by both). Colour, light and raggedness were left as Jiadong judged them; the pattern's spread (WIDTH 0.17) was picked between
+agreement and raggedness. The same bursts with the new code (seed 11, first 12): white 0.95, life 0.23, grain 0.42, lumps 0.25, streaks 0.19: the verdicts
+of the table above do not change (one match, three that say nothing, grain still a miss). A wall that cuts off all but the front of a thick puff: 11 % less.

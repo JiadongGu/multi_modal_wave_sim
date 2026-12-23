@@ -12,13 +12,19 @@ intrinsic matrix [3, 3] (or [N, 3, 3]; one lens for all boats). pos [N, 3] and q
 in the frame of cloud.pos: subtract the env origins first. vel: the camera's velocity [m/s]. A picture without spray comes back bit for bit.
 
 Light lost. The same puffs and the same optical depth as the lidar (interference_beams.py): cloud.depth() x chord / diameter, only in front of
-the surface. The lidar takes a puff as an even ball. The eye does not, so here its water is spread unevenly:
-  lumps     a puff is drawn as CLUMPS smaller balls that move and grow with it, with uneven shares of its water (lognormal, `lumps`) and each
-            with its own pattern of the same strength. Water, middle and spread stay those of the even ball; the outline does not.
-  grain     a pixel holds m = depth x its area / (pi d^2 / 2) drops of diameter d, so the depth scatters by 1 / sqrt(m) from pixel to pixel
-            (lognormal, mean 1), in cells stretched along the path of the drops; so does the light, by GLINT / sqrt(drops seen).
+the surface. The lidar takes a puff as an even ball, and so does this with lumps=0 and grain=False, pixel by pixel. By default the spray is
+uneven, and one puff still hides as much of the picture as the even ball, whatever its depth, though not in the same pixels (measured:
+within 6 % for depths 0.5 to 144, far, near and around the camera; 11 % less when a wall cuts off all but the front of a thick puff):
+  lumps     a puff is drawn as a flat pattern facing the camera, CLUMPS parts with uneven shares and ragged edges, reaching ACROSS radii
+            out. Uneven water hides less than even water, and a ragged edge reaches further the more water there is; so a table gives each
+            depth D the depth T(D) at which the pattern hides what the even ball hides at D (_pattern). Under 2 radii from the camera it
+            goes over into the even ball (CLOSE).
+  grain     a pixel holds m = depth x its area / (pi d^2 / 2) drops of diameter d, so its depth scatters by 1 / sqrt(m) (lognormal), in
+            cells stretched along the path of the drops, raised so that the mean light lost stays (_even_out). The light of the drops
+            scatters as well, by GLINT / sqrt(drops seen).
   near      from NEAR[0] to NEAR[-1] metres drops are drawn one by one, up to EACH in every range of distances; the rest of them stay
-            in the smooth part, so on average nothing is added. Each is a line as long as its way during `exposure`, blurred by the pupil.
+            in the smooth part, so on average nothing is added. Each is a line as long as its way during `exposure`, blurred by the pupil,
+            and wider where it would take more than 0.9 of a pixel's light.
 Light given back. Water drops only scatter: light seen in the spray came in from somewhere, and followed backwards it leaves again, through
 spray of depth x in proportion to 1 / (1 + 0.75 (1 - G) x) (what a slab without absorption lets through, two streams; G = 0.85 for water
 drops much larger than the wavelength). So the light is the mean over five directions of the sky and five of the sea, weighted with the
@@ -66,8 +72,12 @@ GLINT = 0.5                                             # how much the light of 
 G = 0.85                                                # mean cosine of the light scattered by a drop
 GAMMA = 2.2                                             # pictures to light and back
 CHUNK = {"cuda": 16_000_000, "cpu": 2_000_000}          # pixel-puff pairs looked at together
-CLUMPS, CLUMP, FADE = 16, 0.65, 7.0                     # balls a puff is drawn as, their radius / its own, how fast they thin outwards
-TILES, TILE = 32, 64                                    # patterns inside a ball, and their size
+CLUMPS, CLUMP, FADE = 16, 0.65, 7.0                     # parts of a puff's pattern, their radius / its own, how fast they thin outwards
+WIDTH, ACROSS = 0.17, 1.5                               # variance of the pattern's water along an axis (an even ball: 0.2; it would hide the
+                                                        # same over a wider patch), and how far it reaches, in radii
+CLOSE = (1.4, 2.0)                                      # distance / radius: from the even ball to the full pattern
+DEPTHS = (math.log(1e-2), math.log(1e4), 29)            # of the table, evenly in the logarithm
+TILES, TILE = 32, 128                                   # patterns inside a ball, and their size
 FINE = 3e-4                                             # [m] smaller drops wet the glass as a haze
 LANDING = 12                                            # drops a step may add to a lens; more land as larger ones
 TENSION, WATER, VISCOSITY = 0.073, 1025.0, 1.07e-3      # [N/m], [kg/m^3], [Pa s] sea water near 18 C
@@ -76,7 +86,7 @@ INDEX = 1.34                                            # refraction, sea water
 
 LIMITS = {"exposure": (0.0, 0.1), "pupil": (1e-4, 0.05), "glass": (1e-3, 1.0), "lumps": (0.0, 1.5), "sky": (0.1, 4.0), "sea": (0.0, 1.0),
           "advancing": (5.0, 150.0), "receding": (1.0, 150.0), "humidity": (0.0, 1.0), "wiper": (0.0, math.inf)}
-_tiles: dict = {}
+_tables: dict = {}
 
 
 @dataclass
@@ -84,7 +94,7 @@ class CameraCfg:
     exposure: float = 1e-3                              # [s] daylight: 1/4000 in the sun to 1/250 under cloud
     pupil: float = 2e-3                                 # [m] opening of the lens; small cameras 1-3 mm
     glass: float = 0.015                                # [m] from the pupil to the outer glass of the housing; 5-40 mm
-    lumps: float = 0.7                                  # spread of ln(depth) inside a puff; 0: even balls, as the lidar sees them. Ours
+    lumps: float = 0.7                                  # spread of ln(water) among the clumps of a puff; 0: even balls. Ours
     grain: bool = True                                  # single drops: in the pixel, and one by one near the lens
     sky: float = 1.5                                    # mean light of the upper sky / of the sky in the picture: 1 for an even sky,
                                                         # 2.3 under cloud (CIE overcast sky, against its horizon)
@@ -118,36 +128,51 @@ def _lens(K) -> tuple[float, float, float, float]:
     return tuple(float(K[i]) for i in ((0, 0), (1, 1), (0, 2), (1, 2)))
 
 
-def _pattern(strength: float, device) -> torch.Tensor:
-    """[1, 1, TILES x TILE, TILE] how much more water than an even ball, over its disc: exp(-FADE out^2) and uneven. Mean 1, weighted with
-    the ball's chord."""
+def _pattern(strength: float, device):
+    """Patterns [1, 1, TILES x TILE, TILE]: depth of a puff of depth 1, seen in a square of 2 ACROSS radii, as much in all as the even
+    ball's; and the table [TILES, DEPTHS] of ln(T / D): drawn at depth T, a pattern hides the share of light that the even ball hides at D."""
     key = (strength, str(device))
-    if key not in _tiles:
+    if key not in _tables:
         g = torch.Generator().manual_seed(7)
         n = sum(0.7 ** k * F.interpolate(torch.randn(TILES, 1, s, s, generator=g), size=(TILE, TILE), mode="bicubic", align_corners=True)
-                for k, s in enumerate((5, 10, 20, 40)))[:, 0]
-        x = torch.linspace(-1, 1, TILE)
-        out = x[:, None] ** 2 + x ** 2
-        chord = (1 - out).clamp_min(0.0).sqrt()
-        v = torch.exp(-FADE * out + strength * (1 + out) * n / n.std()) * (out < 1) / chord.clamp_min(0.15)     # ragged, more so outwards
-        v = v * (chord.sum() / (v * chord).sum((1, 2)))[:, None, None]
-        _tiles[key] = v.reshape(1, 1, TILES * TILE, TILE).to(device)
-    return _tiles[key]
+                for k, s in enumerate((8, 16, 32, 64)))[:, 0]
+        part = torch.exp(strength * torch.randn(TILES, CLUMPS, generator=g))
+        part = part / part.sum(1, keepdim=True)
+        at = torch.randn(TILES, CLUMPS, 2, generator=g)
+        at = at - (at * part[..., None]).sum(1, keepdim=True)
+        at = at * ((WIDTH - CLUMP ** 2 / (2 * FADE)) * 2 / (at.square().sum(-1) * part).sum(1))[:, None, None].sqrt()
+        x = torch.linspace(-ACROSS, ACROSS, TILE)
+        out = (x - at[..., 0, None, None]) ** 2 + (x[:, None] - at[..., 1, None, None]) ** 2
+        v = (part[..., None, None] * torch.exp(-FADE * out / CLUMP ** 2)).sum(1) * torch.exp(1.5 * strength * n / n.std())
+        v = v * (x ** 2 + x[:, None] ** 2 < ACROSS ** 2)
+        cell = (2 * ACROSS / (TILE - 1)) ** 2
+        v = v * (2 * math.pi / 3 / (v.sum((1, 2)) * cell))[:, None, None]
+        depth = torch.linspace(*DEPTHS, dtype=torch.float64).exp()
+        hides = 2 * math.pi * (0.5 - (1 - torch.exp(-depth) * (1 + depth)) / depth ** 2)        # the even ball: integral over its disc
+        low, high = torch.full((TILES, len(depth)), -6.0), torch.full((TILES, len(depth)), 30.0)
+        for _ in range(30):
+            mid = (low + high) / 2
+            less = torch.stack([-torch.expm1(-v * e.exp()[:, None, None]).sum((1, 2)) * cell for e in mid.T], 1) < hides
+            low, high = torch.where(less, mid, low), torch.where(less, high, mid)
+        _tables[key] = v.reshape(1, 1, TILES * TILE, TILE).to(device), (mid - depth.log()).float().to(device)
+    return _tables[key]
 
 
-def _clumps(strength: float, puffs: int, device):
-    """[puffs, CLUMPS, 3] places and [puffs, CLUMPS] shares of the balls of each slot, in units of its radius and water. The spread of the
-    places with that of the balls themselves (1 / (2 FADE)) is the even ball's: a fifth of the radius squared along each axis."""
-    key = (strength, puffs, str(device))
-    if key not in _tiles:
-        g = torch.Generator().manual_seed(8)
-        share = torch.exp(strength * torch.randn(puffs, CLUMPS, generator=g))
-        share = share / share.sum(1, keepdim=True)
-        at = torch.randn(puffs, CLUMPS, 3, generator=g)
-        at = at - (at * share[..., None]).sum(1, keepdim=True)
-        at = at * ((0.2 - CLUMP ** 2 / (2 * FADE)) * 3 / (at.square().sum(-1) * share).sum(1))[:, None, None].sqrt()
-        _tiles[key] = at.to(device), share.to(device)
-    return _tiles[key]
+def _even_out(depth, spread):
+    """Factor for a depth that is multiplied by exp(sqrt(spread) x normal - spread / 2): with it the mean light lost is that of `depth`."""
+    key = str(depth.device)
+    if key not in _tables:
+        x, s = torch.linspace(-9, 6, 61, dtype=torch.float64), torch.linspace(0, 4, 33, dtype=torch.float64)
+        q = torch.special.ndtri((torch.arange(1000, dtype=torch.float64) + 0.5) / 1000)
+        noise = s[:, None].sqrt() * q - s[:, None] / 2
+        low, high = torch.zeros(33, 61, dtype=torch.float64), torch.full((33, 61), 30.0, dtype=torch.float64)
+        for _ in range(30):
+            mid = (low + high) / 2
+            less = -torch.expm1(-torch.exp(mid[..., None] + x[:, None] + noise[:, None])).mean(-1) < -torch.expm1(-x.exp())
+            low, high = torch.where(less, mid, low), torch.where(less, high, mid)
+        _tables[key] = mid.float()[None, None].to(depth.device)
+    at = torch.stack([(depth.clamp_min(1e-9).log() + 9) / 7.5 - 1, spread / 2 - 1], -1)
+    return F.grid_sample(_tables[key], at[None, None], align_corners=True, padding_mode="border")[0, 0, 0].exp()
 
 
 def _boxes(lo, hi):
@@ -218,10 +243,8 @@ def through_spray(rgb, depth, pos, quat, K, cloud, vel=None, cfg: CameraCfg | No
 
 
 def _in_view(to, radius, spray, quat, lens, h, w, cfg):
-    """[N] may any spray be in the picture? Balls as wide as the furthest clump, against the four sides of the view."""
-    size = radius.float()
-    if cfg.lumps > 0:
-        size = size * (CLUMP + float(_clumps(cfg.lumps, radius.shape[1], radius.device)[0].norm(dim=-1).max()))
+    """[N] may any spray be in the picture? Balls as wide as their pattern, against the four sides of the view."""
+    size = radius.float() * (ACROSS if cfg.lumps > 0 else 1.0)
     c, (fx, fy, cx, cy) = to.float() @ quat_to_matrix(quat.float()), lens                       # forward, left, up
     inside = (spray > 0) & (c[..., 0] + size > 0)
     for side, edge in ((-c[..., 1], (w - cx) / fx), (c[..., 1], cx / fx), (-c[..., 2], (h - cy) / fy), (c[..., 2], cy / fy)):
@@ -256,13 +279,8 @@ def _air(puffs, far, turn, lens, cfg, generator):
     if cfg.grain:
         taken = _single(store, here, move, radius, thick, one, number, shade, up, far, lens, cfg, generator)
 
-    balls = (here, radius, thick)                                                               # what is drawn, a fixed number per puff
-    if cfg.lumps > 0:
-        at, part = _clumps(cfg.lumps, p, dev)
-        balls = ((here[:, :, None] + (at @ axes[:, None]) * radius[..., None, None]).flatten(1, 2),
-                 (radius[..., None] * CLUMP).expand(-1, -1, CLUMPS).flatten(1), (thick[..., None] * part / CLUMP ** 3).flatten(1))
-    z, x, y, r = balls[0][..., 2], balls[0][..., 0], balls[0][..., 1], balls[1]
-    live = ((balls[2] > 0) & (z + r > 0)).nonzero()
+    z, x, y, r = here[..., 2], here[..., 0], here[..., 1], radius * (ACROSS if cfg.lumps > 0 else 1.0)
+    live = ((thick > 0) & (z + r > 0)).nonzero()
     b, i = live.unbind(-1)
     if len(b):
         lo, hi = [], []
@@ -281,8 +299,8 @@ def _air(puffs, far, turn, lens, cfg, generator):
         tile = torch.randint(0, 2 ** 31 - 1, (len(b),), device=dev, generator=generator)
         table = torch.randn(65536, device=dev, generator=generator) if cfg.grain else None
         for part in _parts(count, CHUNK.get(dev.type, CHUNK["cpu"])):
-            _puffs(store, b[part], i[part], lo[part], hi[part], tile[part], table, balls, here, move, radius, thick, one, shade, up, taken,
-                   far, lens, cfg)
+            _puffs(store, b[part], i[part], lo[part], hi[part], tile[part], table, here, move, radius, thick, one, shade, up, taken, far, lens,
+                   cfg)
     store = store.view(n, h, w, LAYERS, 2)
     each, lit = store.unbind(-1)
     before = each.cumsum(-1) - each
@@ -318,40 +336,54 @@ def _lit(depths, cfg):
     return cfg.sky * (up + cfg.sea * down) / (up + down)
 
 
-def _puffs(store, b, i, lo, hi, tile, table, balls, here, move, radius, thick, one, shade, up, taken, far, lens, cfg):
-    """Every pixel each ball i of boat b may cover. Light, drops and movement are those of its puff."""
+def _puffs(store, b, i, lo, hi, tile, table, here, move, radius, thick, one, shade, up, taken, far, lens, cfg):
+    """Every pixel each puff i of boat b may cover."""
     fx, fy, cx, cy = lens
     h, w = far.shape[1:]
     which, px, py = _boxes(lo, hi)
     ray = torch.stack([(px + 0.5 - cx) / fx, (py + 0.5 - cy) / fy], -1)
     slant = (1 + ray.square().sum(-1)).sqrt()                                                   # metres along the ray per metre of depth
-    c, r, dense = (v[b, i] for v in balls)
-    number = i
-    i = torch.div(i, balls[1].shape[1] // radius.shape[1], rounding_mode="floor")
+    c, r, uneven = here[b, i], radius[b, i], cfg.lumps > 0
     d = torch.cat([ray, torch.ones_like(ray[:, :1])], -1) / slant[:, None]
     along = (c[which] * d).sum(-1)
     gap = along[:, None] * d - c[which]                                                         # from the middle to where the ray passes
     half = r[which] ** 2 - gap.square().sum(-1)
     limit = far[b[which], py, px] * slant
     on = half > 0
+    if uneven:                                                                                  # beside the ball a thin layer, at its middle
+        on = half > (1 - ACROSS ** 2) * r[which] ** 2
+        half = torch.maximum(half, 0.04 * r[which] ** 2)
     half = half.clamp_min(0.0).sqrt()
     near, end = (along - half).clamp_min(0.0), torch.minimum(along + half, limit)
     on &= end > near
-    which, px, py, d, gap, near, end, slant = (v[on] for v in (which, px, py, d, gap, near, end, slant))
+    which, px, py, d, gap, near, end, slant, half = (v[on] for v in (which, px, py, d, gap, near, end, slant, half))
     if len(which) == 0:
         return
     bb, ii = b[which], i[which]
-    k, way = dense[which], end - near
+    k, way = thick[bb, ii], end - near
     for j in range(len(NEAR) - 1):                                                              # already drawn one by one
         mine = taken[bb, ii, j]
         way = way - mine * (torch.minimum(end, NEAR[j + 1] * slant) - torch.maximum(near, NEAR[j] * slant)).clamp_min(0.0)
     depth = k * way.clamp_min(0.0)
-    if cfg.lumps > 0:
-        u, v = gap[:, 0] / r[which], gap[:, 1] / r[which]
-        shape = (torch.stack([u, v], -1).clamp(-1, 1) + 1) / 2 * (TILE - 1) + 0.5
-        shape[:, 1] += (number[which] % TILES) * TILE                                                      # a puff keeps its pattern
-        at = shape / torch.tensor([TILE, TILES * TILE], device=far.device) * 2 - 1
-        depth = depth * F.grid_sample(_pattern(cfg.lumps, far.device), at[None, None], align_corners=False)[0, 0, 0]
+    if uneven:
+        mean = (2 * r[which] * k * way.clamp_min(0.0) / (2 * half)).clamp_min(1e-9)             # of the puff, for the part of its chord in view
+        dist = c.norm(dim=-1)                                                                   # across the line of sight to the puff, its edge
+        sight = c / dist.clamp_min(1e-6)[:, None]                                               # at 1 from near and far alike
+        right = F.normalize(torch.stack([sight[:, 2], torch.zeros_like(r), -sight[:, 0]], -1) + 1e-9, dim=-1)
+        down = torch.linalg.cross(sight, right)
+        size = r / ((dist ** 2 - r ** 2).clamp_min(1e-12) ** 0.5)                               # tangent of the angle it shows under
+        turn = d / (d * sight[which]).sum(-1, keepdim=True).clamp_min(1e-3) / size[which, None]
+        shape = torch.stack([(turn * right[which]).sum(-1), (turn * down[which]).sum(-1)], -1)
+        shape = ((shape / ACROSS).clamp(-1, 1) + 1) / 2 * (TILE - 1) + 0.5
+        shape[:, 1] += (ii % TILES) * TILE                                                      # a puff keeps its pattern
+        tiles, lift = _pattern(cfg.lumps, far.device)
+        v = F.grid_sample(tiles, (shape / torch.tensor([TILE, TILES * TILE], device=far.device) * 2 - 1)[None, None], align_corners=False)[0, 0, 0]
+        q = ((mean.log() - DEPTHS[0]) / (DEPTHS[1] - DEPTHS[0]) * (DEPTHS[2] - 1)).clamp(0, DEPTHS[2] - 1.001)
+        m = q.long()
+        v = v * mean * torch.lerp(lift[ii % TILES, m], lift[ii % TILES, m + 1], q - m).exp()
+        share = ((dist / r - CLOSE[0]) / (CLOSE[1] - CLOSE[0])).clamp(0, 1)[which]
+        even = torch.where(gap.square().sum(-1) < r[which] ** 2, depth, 0.0)
+        depth = -torch.log((share * torch.exp(-v) + (1 - share) * torch.exp(-even)).clamp_min(1e-30))
     deep = near + torch.minimum((end - near) / 2, 1 / k)
     if cfg.grain:
         z = (near + end) / 2 / slant
@@ -368,12 +400,10 @@ def _puffs(store, b, i, lo, hi, tile, table, balls, here, move, radius, thick, o
         noise = table[((key >> 7) ^ key) & 65535]
         wide = z ** 2 / (fx * fy) / one[bb, ii] * length                                        # drops in the cell for a depth of 1
         many = depth * wide
-        s2 = torch.log1p(1 / many.clamp_min(1e-9))
-        depth = depth * torch.exp(s2.sqrt() * noise - s2 / 2)
+        s2 = torch.log1p(1 / many.clamp_min(0.02))
+        depth = depth * torch.exp(s2.sqrt() * noise - s2 / 2) * _even_out(depth, s2)
     at = deep[:, None] * d
     depths = shade[bb, ii] + _ways(at - c[which], up[bb], r[which], k)
-    if balls[1].shape[1] > radius.shape[1]:                                                     # the other balls of its puff, spread evenly
-        depths = depths + _ways(at - here[bb, ii], up[bb], radius[bb, ii], thick[bb, ii]) * (1 - 1 / CLUMPS)
     light = _lit(depths, cfg)
     if cfg.grain:                                                                               # what is seen comes from the first depth of 1
         s2 = torch.log1p(GLINT ** 2 / torch.minimum(wide, many).clamp_min(1.0))
@@ -413,12 +443,15 @@ def _single(store, here, move, radius, thick, one, number, shade, up, far, lens,
     e = torch.where(long_[:, None] > 1e-6, dx / long_.clamp_min(1e-6)[:, None], torch.tensor([1.0, 0.0], device=dev))
     size = (2 * one[b, i] / math.pi).sqrt()                                                     # diameter
     s = (0.25 + (f / z * size / 4) ** 2 * 2 + (f / z * cfg.pupil / 4) ** 2).sqrt()              # [px] pixel, drop and focus together
+    area = one[b, i] * (f / z) ** 2                                                             # [px^2] of light taken
+    for _ in range(4):                                                                          # nowhere more than there is: then it is wider
+        top = area * torch.erf(long_.clamp_min(1e-3) / 2 ** 1.5 / s) / long_.clamp_min(1e-3) / (s * math.sqrt(2 * math.pi))
+        s = s * (top / 0.9).clamp_min(1.0).sqrt()
     reach = (dx.abs() / 2 + 3 * s[:, None]).ceil()
     mid, full = torch.stack([x, y], -1), torch.tensor([w, h], device=dev)
     lo = torch.minimum((mid - reach).floor().clamp_min(0), full).long()
     hi = torch.minimum((mid + reach + 1).ceil().clamp_min(0), full).long()
     lit = _lit(shade[b, i] + _ways(c - here[b, i], up[b], radius[b, i], thick[b, i]), cfg)
-    area = one[b, i] * (f / z) ** 2                                                             # [px^2] of light taken
     root = math.sqrt(2)
     for part in _parts((hi - lo).clamp_min(0).prod(-1), CHUNK.get(dev.type, CHUNK["cpu"])):
         k, px, py = _boxes(lo[part], hi[part])
@@ -429,7 +462,8 @@ def _single(store, here, move, radius, thick, one, number, shade, up, far, lens,
         a, c_ = rx * e[k, 0] + ry * e[k, 1], ry * e[k, 0] - rx * e[k, 1]
         l, t = long_[k].clamp_min(1e-3), s[k] * root
         line = (torch.erf((a + l / 2) / t) - torch.erf((a - l / 2) / t)) / (2 * l)
-        depth = area[k] * line * torch.exp(-(c_ / t) ** 2) / (t * math.sqrt(math.pi))
+        taken = area[k] * line * torch.exp(-(c_ / t) ** 2) / (t * math.sqrt(math.pi))           # share of the light in each pixel
+        depth = -torch.log1p(-taken.clamp(max=0.95))
         _layer(store, (b[k] * h + py) * w + px, z[k], depth, lit[k])
     return share
 

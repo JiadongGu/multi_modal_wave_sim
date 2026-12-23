@@ -97,20 +97,49 @@ def test_no_spray_and_a_dry_lens_change_nothing():
 
 @pytest.mark.parametrize("place", [[4.0, 0.3, 0.2, 1.0, 2.0], [0.6, 0.2, 0.0, 0.5, 1.0], [0.3, 0.1, 0.1, 0.8, 1.0]])
 def test_camera_and_lidar_see_the_same_puff(place):
-    """Pixel by pixel when the puff is even; the last one holds the camera. Single drops keep the mean depth, and so do lumps once the whole
-    puff is in view. Uneven water hides less than the same water spread evenly, but not much less."""
+    """Pixel by pixel when the puff is even; the last one holds the camera. Uneven by default, the same puff hides as much in all."""
     c, (d, slant) = cloud([place], drop=1e-3, vel=(-2.0, 3.0, 0.0)), rays()
     far = torch.where(torch.arange(H).repeat_interleave(W) < H // 3, 1e3, 20.0)
     beam = cross(torch.zeros(1, 3), d, (far * slant), c, 0.5, 1.5, 40.0, backend="torch").depth.reshape(H, W)
     even = -torch.log1p(-look(c, **EVEN).lost[0].double())
     assert float((even - beam).abs().max()) < 1e-4
-    mean = lambda **kw: torch.stack([-torch.log1p(-look(c, seed=s, **kw).lost[0].double().clamp(max=1 - 1e-7)) for s in range(40)]).mean(0)
-    assert abs(float(mean(lumps=0.0).sum() / beam.sum()) - 1) < 0.02
+    lost = lambda **kw: torch.stack([look(c, seed=s, **kw).lost[0].double() for s in range(10)]).mean(0)
+    hides = (1 - torch.exp(-beam)).sum()
+    assert abs(float(lost(lumps=0.0).sum() / hides) - 1) < 0.02                            # single drops
+    uneven = lost()
+    assert abs(float(uneven.sum() / hides) - 1) < 0.1
     if place[0] > 2:
-        lumpy = mean()
-        assert abs(float(lumpy.sum() / beam.sum()) - 1) < 0.04 and float((lumpy - beam).abs().max()) > 0.2 * float(beam.max())
-        hidden = float(torch.stack([look(c, seed=s).lost for s in range(10)]).mean() / (1 - torch.exp(-beam)).mean())
-        assert 0.6 < hidden < 1.0
+        assert float((uneven - (1 - torch.exp(-beam))).abs().max()) > 0.2
+
+
+@pytest.mark.parametrize("dev", ["cpu", CUDA])
+def test_one_puff_hides_as_much_as_for_the_lidar(dev):
+    """Default settings: from thin to the thickest of our bursts, far and near and around the camera, out on the side of the picture, with a
+    wall through its middle. 20 boats, each its own pattern. (A wall that cuts off only the front of a thick puff: 12 % less, not tested.)"""
+    n, cases = 20, []
+    for depth in (0.5, 2.0, 5.0, 15.0, 50.0, 144.0):
+        for x, y, r in ((12.0, 0.0, 0.3), (5.0, 0.0, 1.0), (5.0, 1.5, 1.0), (2.2, 0.0, 1.0), (1.7, 0.0, 1.0), (1.2, 0.0, 1.0), (0.5, 0.0, 1.0),
+                        (0.5, 0.0, 0.2)):
+            for wall in (20.0, x):
+                cases.append((depth, x, y, r, wall))
+    for depth, x, y, r, wall in cases:
+        rad = torch.zeros(n, n, device=dev)
+        rad[range(n), range(n)] = r                                                         # boat i: its slot i, so its own pattern
+        p = torch.zeros(n, n, 3, device=dev)
+        p[..., 0], p[..., 1] = x, y
+        c = SimpleNamespace(pos=p, vel=torch.zeros_like(p) + torch.tensor([-2.0, 3.0, 0.0], device=dev), radius=rad,
+                            drop=torch.full_like(rad, 1e-3), depth=lambda: (rad > 0) * depth)
+        rgb, far = scene(n, wall, dev)
+        far = torch.full_like(far, wall)
+        go = lambda **kw: through_spray(rgb, far, torch.zeros(n, 3, device=dev), LEVEL.to(dev).expand(n, 4), K, c, cfg=CameraCfg(**kw),
+                                        generator=torch.Generator(dev).manual_seed(0)).lost.mean((1, 2))
+        even, ours = go(lumps=0.0, grain=False), go()
+        size = r * FOCAL / (x * x - r * r) ** 0.5 if x > r else math.inf
+        if size < 6 and wall <= x:
+            continue                                # a wall through a puff a few pixels wide: no measure to compare with
+        if size < 6:                                # the pixels of an even ball miss up to a fifth of it: the integral over its disc
+            even = torch.tensor(2 * math.pi * (0.5 - (1 - math.exp(-depth) * (1 + depth)) / depth ** 2) * size ** 2 / (W * H))
+        assert abs(float(ours.mean() / even.mean()) - 1) < 0.1, (depth, x, y, r, wall, float(ours.mean() / even.mean()))
 
 
 def test_thick_spray_has_light_and_shade():
