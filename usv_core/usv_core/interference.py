@@ -17,10 +17,12 @@ the boat: U is the bow's speed toward a side, along the water; b the angle betwe
 less the slant, 10-80 deg); r how fast rolling drops that side. Then the side closes with the water, along its normal, at
 v cos(b), v = V + (2 / pi) U tan(b) + r, between 0 and sqrt(g L); v is kept in `sides` and takes the place of V for that side below.
 2 / pi and not 1, because the two sides push the same water. Both that and the angle from the water are what Wagner's theory gives
-for a wedge moving sideways and for a slanted one. Against the exact flow [10] (read off its drawings; wedges 25-70 deg to the
-water, heeled 10-20 deg or moving sideways at up to V): jets 5 % slow to 19 % fast, 43 % fast on a side the water nearly misses;
-share of the water on the side moved to 0.63 / 0.82 / 0.95 against 0.60 / 0.79 / 0.95. Heeled alone, the exact flow throws 54-60 %
-of its water to the flat side, this law half. tests/test_interference.py holds the readings.
+for a wedge moving sideways and for a slanted one. Against the exact flow [10], eight cases read off its drawings (all in
+tests/test_interference.py). It FAILS for a steep side near vertical: heeled 27 deg (sides 33 and 87 deg to the water) and 37 deg
+(8 and 82), the exact flow throws 0.99 of the water to the flat side, this law 0.50. So it holds for heel up to about 20 deg, a
+steep side up to about 70: heeled 10 and 20 deg (sides 50 / 70 and 25 / 65), 0.60 and 0.54 to the flat side, this law 0.50; moving
+sideways at 0.36-1.7 V (sides 30 or 45), 0.60 / 0.79 / 0.95 / 0.93 to the side moved to, this law 0.63 / 0.82 / 0.95 / 0.95. Jets
+5 % slow to 19 % fast; 38-43 % fast on a side the water nearly misses.
 
 The burst. The bow enters like a wedge and the water leaves along the hull side as a thin jet (Wagner's theory, [1] ch. 2; exact for
 small deadrise b, too fast for steep sides):
@@ -47,8 +49,8 @@ water counts in `thinned` and, on its own, in `crowded`. How hard each boat slam
 Numbers. Nobody has measured the water a 6 m boat throws, so each boat draws its own values from the wide ranges in SprayCfg
 (again at each reset). Read, the parts used: [1] Oliver 2002, Water entry and related problems, Oxford thesis. [2] Wagner 1933,
 NACA TM 1139. [3] Hoes et al. 2016, OTC-27405. [4] Aalbers & Hoving 2019, POAC19-127. [5] Chen et al. 2023, Experimental study of
-spray from wave impact, TU Delft. [6] Watanabe & Ingram 2016, Proc. R. Soc. A. Seen only quoted or in summaries: Ochi's threshold,
-[10] Semenov & Wu 2018, Water entry of a wedge with rolled-up vortex sheet, JFM 835.
+spray from wave impact, TU Delft. [6] Watanabe & Ingram 2016, Proc. R. Soc. A. [10] Semenov & Wu,
+Water-entry of a wedge with rolled-up vortex sheet, J. Fluid Mech. (authors' copy, UCL Discovery 10040383), figures 7 and 10. Seen only quoted or in summaries: Ochi's threshold,
 [7] arXiv 2505.21707, [8] ISO 2015 turbulence formula as given in Wind Energ. Sci. 11, 1853, [9] Ryerson 1995.
 NOT seen, so no spray: the bottom slamming anywhere but at `bow_station`, and waves hitting the flat of the side, the usual hit in a sea
 from abeam. NOT modelled: how long a slam lasts (the burst is instant), water shed without a slam (bow wave, planing, run-up of steep

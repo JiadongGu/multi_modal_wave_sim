@@ -105,10 +105,13 @@ def drop(n=2048, heel=0.0, across=0.0, turn=(0.0, 0.0, 0.0), fall=2.0, dt=1 / 60
 
 
 # wedge in water: deadrise, heel [deg], sideways / falling speed, then speed of the jets on both sides (along the side, against the
-# water, / falling speed) and the left share of the water in them. From the drawings (their vector paths) of the exact flow in
-# Semenov & Wu 2018, figures 7 and 10
+# water, / falling speed) and the left share of the water in them. Read off the drawings (their vector paths) of the exact flow in
+# Semenov & Wu, Water-entry of a wedge with rolled-up vortex sheet, figures 7 a-d and 10 a-d: all eight. The law holds up to about
+# 20 deg of heel; at 27 and 37 deg (a side at 87 and 82 deg to the water) nearly all the water goes to the flat side, the law keeps half.
 EXACT = [(60, 10, 0.0, 2.21, 1.03, 0.60), (45, 20, 0.0, 5.85, 1.54, 0.54), (45, 0, 0.577, 3.90, 1.69, 0.79), (45, 0, 1.0, 4.63, 0.80, 0.95),
-         (30, 0, 0.364, 5.73, 4.27, 0.60)]
+         (30, 0, 0.364, 5.73, 4.27, 0.60), (30, 0, 1.732, 8.41, 1.43, 0.93),
+         pytest.param(60, 27, 0.0, 4.16, 0.38, 0.99, marks=pytest.mark.xfail(strict=True, reason="beyond the law: heel 27 deg")),
+         pytest.param(45, 37, 0.0, 19.36, 1.22, 0.99, marks=pytest.mark.xfail(strict=True, reason="beyond the law: heel 37 deg"))]
 
 
 @pytest.mark.parametrize("deadrise, heel, across, left, right, share", EXACT)
@@ -119,7 +122,7 @@ def test_a_wedge_heeled_or_moving_sideways_throws_as_in_the_exact_flow(deadrise,
     on = c.mass > 0
     for got, want in ((v[..., 1][on & (v[..., 1] > 0)], left), (v[..., 1][on & (v[..., 1] < 0)], right)):
         jet = got.abs().median().item() / (2 * math.cos(math.radians(deadrise)))
-        assert jet == pytest.approx(want, rel=0.25, abs=0.4)
+        assert jet == pytest.approx(want, rel=0.25, abs=0.6)                         # 0.6: a side the water nearly misses
     assert water_left / (water_left + water_right) == pytest.approx(share, abs=0.12)
 
 
