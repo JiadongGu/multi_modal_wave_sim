@@ -168,3 +168,17 @@ def test_tests_run_on_the_test_host(project, monkeypatch):
     h["python"] = "echo"
     ok, out = team.pytest_there(["usv_core/tests/test_hull.py"], wt, h)
     assert ok and "tests usv_core/tests/test_hull.py" in out and (host / "d/001/usv_core/usv_core/hull.py").exists()
+
+
+def test_a_split_file_runs_every_test_and_fails_as_one_file(project, monkeypatch):
+    _, _, repo, _, wt = project
+    (wt / "usv_core/tests/test_hull.py").write_text("def test_a():\n    pass\n\ndef test_b():\n    assert False, 'b ran'\n\ndef test_c():\n    assert False, 'c ran'\n")
+    monkeypatch.setattr(team, "config", lambda: {"split": ["usv_core/tests/test_hull.py"]})
+    ok, out = team.pytest_here(["usv_core/tests"], wt)
+    assert not ok and "b ran" in out and "c ran" in out and out.endswith("0 of 1 test files pass")
+
+
+def test_split_files_exist_and_hide_no_tests():
+    for f in team.config()["split"]:
+        text = (REPO / f).read_text()
+        assert "class Test" not in text and text.count("def test_") == len(team.re.findall(r"^def test_\w+", text, team.re.M)), f

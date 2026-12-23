@@ -192,7 +192,8 @@ def pytest_there(paths: list[str], cwd: Path, h: dict) -> tuple[bool, str]:
 
 
 def pytest_here(paths: list[str], cwd: Path) -> tuple[bool, str]:
-    """Every test file in its own process, TEST_JOBS at a time: several sail boats through minutes of simulated time."""
+    """Every test file in its own process, TEST_JOBS at a time: several sail boats through minutes of simulated time. Files under
+    "split" in sectors.json go test by test, first: one long file would otherwise hold up all the rest."""
     files = set()
     for x in paths:
         hits = cwd.glob(x) if "*" in x else [cwd / x]
@@ -202,8 +203,12 @@ def pytest_here(paths: list[str], cwd: Path) -> tuple[bool, str]:
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(cwd / "usv_core"), os.environ.get("PYTHONPATH")])),
            "OMP_NUM_THREADS": "1"}
 
-    def one(f: Path) -> tuple[bool, list[str]]:
-        name = str(f.relative_to(cwd))
+    def parts(f: Path) -> list[str]:
+        name, text = str(f.relative_to(cwd)), f.read_text()
+        tests = re.findall(r"^def (test_\w+)", text, re.M) if name in config().get("split", []) and not re.search(r"^class Test", text, re.M) else []
+        return [f"{name}::{t}" for t in tests] or [name]
+
+    def one(name: str) -> tuple[bool, list[str]]:
         try:
             r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-rsf", "--disable-warnings", name], cwd=cwd,
                                capture_output=True, text=True, env=env, timeout=TEST_LIMIT_S)
@@ -213,9 +218,10 @@ def pytest_here(paths: list[str], cwd: Path) -> tuple[bool, str]:
         skips = [l.replace("SKIPPED", "NOT RUN HERE") for l in lines if l.startswith("SKIPPED")]
         return r.returncode in (0, 5), skips + ([] if r.returncode in (0, 5) else [name, *lines[-12:]])
 
+    jobs = sorted((x for f in files for x in parts(f)), key=lambda x: ("::" not in x, x))
     with ThreadPoolExecutor(TEST_JOBS) as pool:                   # exit code 5: the file only skips itself
-        res = list(pool.map(one, sorted(files)))
-    bad = sum(not ok for ok, _ in res)
+        res = list(pool.map(one, jobs))
+    bad = len({x.split("::")[0] for x, (ok, _) in zip(jobs, res) if not ok})
     notes = [l for ok, ls in res for l in ls]
     return not bad, "\n".join([*notes, f"{len(files) - bad} of {len(files)} test files pass"])
 
