@@ -9,6 +9,7 @@ import torch
 
 from usv_core import (Autopilot, AutopilotCfg, BodyState, DampingCfg, FlatWater, HullGeometry, SineWaveField, WaveComponents,
                       cruise_command, sea_state)
+from usv_core.conventions import body_to_world, world_to_body
 from usv_core.interference import LIMITS, SprayCfg, SprayCloud, _fly
 
 from .sim6dof import EGO, KW, THRUST, Boats
@@ -80,6 +81,110 @@ def test_spray_leaves_both_sides_outward_and_up():
     assert (vz.amax(1) > 2).all()
     still = next(c for c in bob(64, 3.0, jitter=(0.0, 0.0)) if c.slam.any())                 # forward speed throws it wider
     assert (c.vel[..., 1].abs().amax(1) - still.vel[..., 1].abs().amax(1)).median() > 0.7
+
+
+def drop(n=2048, heel=0.0, across=0.0, turn=(0.0, 0.0, 0.0), fall=2.0, dt=1 / 60, sea=None, cloud=None, **cfg):
+    """Boats falling bow first into flat water, left side `heel` degrees down, moving left at `across`, turning at `turn` (body
+    axes). Returns the cloud after its one slam, with the water [kg] thrown left and right, and the state."""
+    sea = sea or FlatWater(n)
+    cloud = cloud or SprayCloud(HULL, n, SprayCfg(**cfg))
+    quat = torch.tensor([[-math.sin(math.radians(heel) / 2), 0.0, 0.0, math.cos(math.radians(heel) / 2)]]).expand(n, 4)
+    omega = body_to_world(quat, torch.tensor([turn]).expand(n, 3))
+    keel = body_to_world(quat, cloud._keel.expand(n, 3))
+    vel = torch.tensor([[0.0, across, -fall]]).expand(n, 3) - torch.linalg.cross(omega, keel)           # of the keel: as asked
+    for i in range(10):
+        t = i * dt
+        pos = torch.tensor([[0.0, across * t, 4.5 * dt * fall - fall * t]]).expand(n, 3) - keel
+        state = BodyState(pos, quat, vel, omega)
+        cloud.step(state, sea, t, dt)
+        if cloud.slam.any():
+            break
+    assert cloud.slam.all()
+    y = world_to_body(quat, cloud.pos - pos[:, None])[..., 1]
+    return cloud, (cloud.mass * (y > 0)).sum().item(), (cloud.mass * (y < 0)).sum().item(), state
+
+
+# wedge in water: deadrise, heel [deg], sideways / falling speed, then speed of the jets on both sides (along the side, against the
+# water, / falling speed) and the left share of the water in them. Read off the drawings (their vector paths) of the exact flow in
+# Semenov & Wu, Water-entry of a wedge with rolled-up vortex sheet, figures 7 a-d and 10 a-d: all eight. The law holds up to about
+# 20 deg of heel; at 27 and 37 deg (a side at 87 and 82 deg to the water) nearly all the water goes to the flat side, the law keeps half.
+EXACT = [(60, 10, 0.0, 2.21, 1.03, 0.60), (45, 20, 0.0, 5.85, 1.54, 0.54), (45, 0, 0.577, 3.90, 1.69, 0.79), (45, 0, 1.0, 4.63, 0.80, 0.95),
+         (30, 0, 0.364, 5.73, 4.27, 0.60), (30, 0, 1.732, 8.41, 1.43, 0.93),
+         pytest.param(60, 27, 0.0, 4.16, 0.38, 0.99, marks=pytest.mark.xfail(strict=True, reason="beyond the law: heel 27 deg")),
+         pytest.param(45, 37, 0.0, 19.36, 1.22, 0.99, marks=pytest.mark.xfail(strict=True, reason="beyond the law: heel 37 deg"))]
+
+
+@pytest.mark.parametrize("deadrise, heel, across, left, right, share", EXACT)
+def test_a_wedge_heeled_or_moving_sideways_throws_as_in_the_exact_flow(deadrise, heel, across, left, right, share):
+    c, water_left, water_right, state = drop(heel=heel, across=2 * across, deadrise=(deadrise, deadrise), jitter=(0.0, 0.0),
+                                             slowest=(1.0, 1.0), mist=(0.0, 0.0), push=(0.0, 0.0))
+    v = world_to_body(state.quat, c.vel)
+    on = c.mass > 0
+    for got, want in ((v[..., 1][on & (v[..., 1] > 0)], left), (v[..., 1][on & (v[..., 1] < 0)], right)):
+        jet = got.abs().median().item() / (2 * math.cos(math.radians(deadrise)))
+        assert jet == pytest.approx(want, rel=0.25, abs=0.6)                         # 0.6: a side the water nearly misses
+    assert water_left / (water_left + water_right) == pytest.approx(share, abs=0.12)
+
+
+def test_both_sides_follow_one_law_and_mirror():
+    """Whatever moves the bow to a side: that side throws more, by as much as the other side does in the mirror."""
+    even = drop()[0].sides.mean(0)
+    assert torch.allclose(even, torch.tensor([2.0, 2.0]), atol=0.02)
+    for moved in (dict(across=0.8), dict(turn=(0.0, 0.0, 0.5), across=0.8), dict(turn=(-1.0, 0.0, 0.0)), dict(heel=10.0, across=0.5)):
+        other = {k: (tuple(v * s for v, s in zip(q, (-1, 1, -1))) if (q := v if isinstance(v, tuple) else None) else -v)
+                 for k, v in moved.items()}
+        (c, left, right, _), (m, mirror_left, mirror_right, _) = drop(**moved), drop(**other)
+        assert left > 1.05 * right and c.sides[:, 0].min() > c.sides[:, 1].max()
+        assert torch.allclose(c.sides, m.sides.flip(1), atol=1e-3)
+        assert left / (left + right) == pytest.approx(mirror_right / (mirror_left + mirror_right), abs=0.02)
+
+
+def test_yaw_and_moving_water_hit_a_side_as_moving_the_boat_does():
+    class Stream(FlatWater):
+        def velocity(self, xyz, t):
+            return torch.tensor([0.0, -0.8, 0.0]).expand_as(xyz)
+
+    want = drop(across=0.8)[0].sides
+    assert want[:, 0].min() > 1.05 * want[:, 1].max()
+    assert torch.allclose(drop(sea=Stream(2048))[0].sides, want, atol=1e-3)
+    n, x = 2048, 0.4 * HULL.length                                                  # the bow swings left, the middle stays
+    c = SprayCloud(HULL, n)
+    omega = torch.tensor([[0.0, 0.0, 0.8 / x]]).expand(n, 3)
+    for z in (0.02, -0.01):
+        c.step(BodyState(torch.tensor([[0.0, 0.0, z + HULL.draft + HULL.com[2]]]).expand(n, 3), torch.tensor([[0.0, 0.0, 0.0, 1.0]]).expand(n, 4),
+                         torch.tensor([[0.0, 0.0, -1.8]]).expand(n, 3), omega), FlatWater(n), -z, 1 / 60)
+    assert c.slam.all() and torch.allclose(c.sides - c.closing[:, None], want - 2.0, atol=0.02)
+
+
+def test_water_sloping_across_the_boat_counts_as_heel():
+    class Slope(FlatWater):
+        def height(self, xy, t):
+            return math.tan(math.radians(10.0)) * xy[..., 1]
+
+    fixed = dict(deadrise=(35.0, 35.0), jitter=(0.0, 0.0), slowest=(1.0, 1.0))
+    sloping, heeled = (c.vel[..., 1].abs().median(1).values for c in (drop(sea=Slope(2048), **fixed)[0], drop(heel=10.0, **fixed)[0]))
+    c = drop(sea=Slope(2048), **fixed)[0]
+    on = c.mass > 0
+    left, right = c.vel[..., 1][on & (c.vel[..., 1] > 0)].median(), -c.vel[..., 1][on & (c.vel[..., 1] < 0)].median()
+    assert left > 1.8 * right and torch.allclose(sloping.median(), heeled.median(), rtol=0.2)
+
+
+def test_the_split_does_not_depend_on_the_step():
+    sides = []
+    for dt in (1 / 10, 1 / 30, 1 / 240):
+        c = SprayCloud(HULL, 1)
+        for i in range(round(3.0 / dt)):                                            # heaving, swaying and rolling at once
+            t = i * dt
+            roll, rate = 0.2 * math.sin(1.7 * t), 0.34 * math.cos(1.7 * t)
+            c.step(BodyState(torch.tensor([[0.0, 0.5 * math.sin(2 * t), HULL.draft + HULL.com[2] + 1.1 * math.sin(2 * t)]]),
+                             torch.tensor([[math.sin(roll / 2), 0.0, 0.0, math.cos(roll / 2)]]),
+                             torch.tensor([[0.0, math.cos(2 * t), 2.2 * math.cos(2 * t)]]), torch.tensor([[rate, 0.0, 0.0]])),
+                   FlatWater(1), t, dt)
+            if c.slam.any():
+                sides.append(c.sides[0].clone())
+                break
+    assert len(sides) == 3 and (sides[2][0] - sides[2][1]).abs() > 0.3
+    assert torch.allclose(sides[0], sides[2], atol=0.06) and torch.allclose(sides[1], sides[2], atol=0.03)
 
 
 def test_the_smallest_drops_are_the_fastest():
