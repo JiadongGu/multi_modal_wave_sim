@@ -92,8 +92,8 @@ better at the outline of thick spray, so the first choice stayed. Measured next,
 (control: even puffs, no grain, no shade), and the lidar against the real road scans.
 
 **Result (same day).** Agreement of the two sensors: camera / lidar 1.000 on every one of the 12 bursts that is in view, at 47, 60 and 90 degrees; one puff, 2,016 cases (1 to 16
-lumps, depth 0.5 to 440, near, far, around the camera, whole or cut by a wall): 21 of 167 million rays differ by more than 0.01 of the light, all of them
-grazing a very thick lump (float32), totals within 0.01 %.
+lumps, depth 0.5 to 440, near, far, around the camera, whole or cut by a wall): 21 of 167 million rays differ by more than 0.01 of the light (the 12 worst
+at depth 144 and 440, where the rim of a lump is at the edge of float32), totals within 0.01 %.
 
 The clip measures again, misses first (12 bursts redrawn from their saved depth and puffs, 20 views; limits as in the plan):
 
