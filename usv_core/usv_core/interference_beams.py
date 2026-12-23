@@ -2,8 +2,8 @@
 
     beams = cross(origin, dirs, limit, cloud, blind, pulse, ratio)          # SeaLidar.scan(..., spray=cloud) does this
 
-Light lost. Every puff is an even ball of drops, so along a beam that crosses it the optical depth is cloud.depth() x chord /
-diameter. Only the spray in front of `limit` counts (what the beam hits, or the lidar's range).
+Light lost. Every puff is a handful of even balls of drops (cloud.balls(); its `lumps`), so along a beam that crosses one the optical depth
+is the ball's depth x chord / diameter. Only the spray in front of `limit` counts (what the beam hits, or the lidar's range).
 
 Echo. Light thrown straight back per metre and per sr is extinction / ratio. A pulse is metres long and adds up what `pulse` metres of
 spray send back. The spray along the beam is cut into such stretches, the first at `blind` or where the spray begins, the next where
@@ -31,6 +31,7 @@ from typing import NamedTuple
 import torch
 
 from . import lidar_warp
+from .interference import balls
 
 BEAM = (0.0095, math.radians(0.18))                      # [m] wide where it leaves the lidar, [rad] spread (Ouster OS1 datasheet)
 CHUNK = 4_000_000                                        # beams x puffs looked at together by the torch path
@@ -49,15 +50,18 @@ class BeamSpray(NamedTuple):
 
 def cross(origin, dirs, limit, cloud, blind: float, pulse: float, ratio: float, backend: str = "auto", generator=None) -> BeamSpray:
     """origin [N, 3], dirs [N, R, 3] (unit length), limit [N, R]: beams, in the frame of cloud.pos. cloud: an
-    interference.SprayCloud, or anything with pos [N, P, 3], radius and drop [N, P] and depth() [N, P]; row i is boat i's own spray."""
+    interference.SprayCloud, or anything with pos [N, P, 3], radius and drop [N, P] and depth() [N, P] (even puffs); row i is boat i's
+    own spray."""
     n, r = limit.shape
-    pos, radius = cloud.pos, cloud.radius
-    if pos.shape[0] != n:
-        raise ValueError(f"the spray cloud has {pos.shape[0]} boats, the scan {n}")
-    thick = torch.where(radius > 0, cloud.depth() / (2 * radius.clamp_min(1e-6)), 0.0)      # extinction [1/m]
-    shade = math.pi / 2 * cloud.drop ** 2                                                   # [m^2] light one drop takes out
+    if cloud.pos.shape[0] != n:
+        raise ValueError(f"the spray cloud has {cloud.pos.shape[0]} boats, the scan {n}")
+    pos, radius, depth = balls(cloud)                                                       # [N, P, lumps]
+    lumps = radius.shape[2]
+    thick = torch.where(radius > 0, depth / (2 * radius.clamp_min(1e-6)), 0.0)              # extinction [1/m]
+    shade = (math.pi / 2 * cloud.drop ** 2)[..., None].expand_as(radius)                    # [m^2] light one drop takes out
+    pos, radius, thick, shade = (v.flatten(1, 2) for v in (pos, radius, thick, shade))
     if backend != "torch" and lidar_warp.available(limit.device):
-        return _warp_cross(origin, dirs, limit, pos, radius, thick, shade, blind, pulse, ratio, generator)
+        return _warp_cross(origin, dirs, limit, cloud.pos, cloud.radius, lumps, pos, radius, thick, shade, blind, pulse, ratio, generator)
     puffs = [v.to(limit) for v in (pos, radius, thick, shade)]
     rows = max(1, CHUNK // max(1, r * pos.shape[1]))
     parts = [_torch_cross(*(v[i:i + rows] for v in (origin, dirs, limit, *puffs)), blind, pulse, ratio, generator)
@@ -135,8 +139,15 @@ def _load():
         half = wp.sqrt(gap)
         return wp.vec2(wp.max(along - half, 0.0), wp.min(along + half, limit))
 
+    @wp.func
+    def past(pos: wp.array3d(dtype=float), radius: wp.array2d(dtype=float), i: int, j: int, o: wp.vec3, d: wp.vec3) -> bool:
+        to = wp.vec3(pos[i, j, 0], pos[i, j, 1], pos[i, j, 2]) - o              # the beam passes the puff, and so all its lumps
+        aside = to - wp.dot(to, d) * d
+        return not (wp.dot(aside, aside) < 1.001 * radius[i, j] * radius[i, j])
+
     @wp.kernel
     def through_spray(origin: wp.array2d(dtype=float), dirs: wp.array3d(dtype=float), limit: wp.array2d(dtype=float),
+                      whole: wp.array3d(dtype=float), size: wp.array2d(dtype=float), lumps: int,
                       pos: wp.array3d(dtype=float), radius: wp.array2d(dtype=float), thick: wp.array2d(dtype=float),
                       shade: wp.array2d(dtype=float), seed: wp.array(dtype=wp.int32), blind: float, pulse: float, back: float,
                       puffs: int, depth: wp.array2d(dtype=float), signal: wp.array2d(dtype=float), at: wp.array2d(dtype=float)):
@@ -146,46 +157,55 @@ def _load():
         total = float(0.0)
         none = float(1.0e30)
         s = float(1.0e30)
-        for j in range(puffs):                                      # all the spray, and where the first stretch begins
-            if thick[i, j] > 0.0:
-                c = chord(wp.vec3(pos[i, j, 0], pos[i, j, 1], pos[i, j, 2]) - o, d, radius[i, j], limit[i, r])
-                if c[1] > c[0]:
-                    total += (c[1] - c[0]) * thick[i, j]
-                    if c[1] > blind:
-                        s = wp.min(s, wp.max(c[0], blind))
+        for k in range(puffs):                                      # all the spray, and where the first stretch begins
+            if lumps > 1 and past(whole, size, i, k, o, d):
+                continue
+            for j in range(k * lumps, (k + 1) * lumps):
+                if thick[i, j] > 0.0:
+                    c = chord(wp.vec3(pos[i, j, 0], pos[i, j, 1], pos[i, j, 2]) - o, d, radius[i, j], limit[i, r])
+                    if c[1] > c[0]:
+                        total += (c[1] - c[0]) * thick[i, j]
+                        if c[1] > blind:
+                            s = wp.min(s, wp.max(c[0], blind))
         depth[i, r] = total
         best = float(0.0)
         where = float(wp.inf)
         before = float(0.0)
         if s < none:
-            for j in range(puffs):
-                if thick[i, j] > 0.0:
-                    c = chord(wp.vec3(pos[i, j, 0], pos[i, j, 1], pos[i, j, 2]) - o, d, radius[i, j], limit[i, r])
-                    before += wp.max(wp.min(c[1], s) - c[0], 0.0) * thick[i, j]
+            for k in range(puffs):
+                if lumps > 1 and past(whole, size, i, k, o, d):
+                    continue
+                for j in range(k * lumps, (k + 1) * lumps):
+                    if thick[i, j] > 0.0:
+                        c = chord(wp.vec3(pos[i, j, 0], pos[i, j, 1], pos[i, j, 2]) - o, d, radius[i, j], limit[i, r])
+                        before += wp.max(wp.min(c[1], s) - c[0], 0.0) * thick[i, j]
         state = wp.rand_init(seed[i], r)
         while s < none and before < dark:
             e = s + pulse
             x = float(0.0)
             first = float(0.0)
             second = float(0.0)
-            lumps = float(0.0)
+            mixed = float(0.0)
             end = float(s)
             after = float(1.0e30)
-            for j in range(puffs):
-                if thick[i, j] > 0.0:
-                    c = chord(wp.vec3(pos[i, j, 0], pos[i, j, 1], pos[i, j, 2]) - o, d, radius[i, j], limit[i, r])
-                    lo = wp.max(c[0], s)
-                    hi = wp.min(c[1], e)
-                    if hi > lo:
-                        part = (hi - lo) * thick[i, j]
-                        mid = wp.sqrt(lo * hi)
-                        x += part
-                        first += part * (mid - s)
-                        second += part * ((mid - s) * (mid - s) + (hi - lo) * (hi - lo) / 12.0)
-                        lumps += part * shade[i, j]
-                        end = wp.max(end, hi)
-                    if c[1] > c[0] and c[1] > e:
-                        after = wp.min(after, wp.max(c[0], e))
+            for k in range(puffs):
+                if lumps > 1 and past(whole, size, i, k, o, d):
+                    continue
+                for j in range(k * lumps, (k + 1) * lumps):
+                    if thick[i, j] > 0.0:
+                        c = chord(wp.vec3(pos[i, j, 0], pos[i, j, 1], pos[i, j, 2]) - o, d, radius[i, j], limit[i, r])
+                        lo = wp.max(c[0], s)
+                        hi = wp.min(c[1], e)
+                        if hi > lo:
+                            part = (hi - lo) * thick[i, j]
+                            mid = wp.sqrt(lo * hi)
+                            x += part
+                            first += part * (mid - s)
+                            second += part * ((mid - s) * (mid - s) + (hi - lo) * (hi - lo) / 12.0)
+                            mixed += part * shade[i, j]
+                            end = wp.max(end, hi)
+                        if c[1] > c[0] and c[1] > e:
+                            after = wp.min(after, wp.max(c[0], e))
             if x > 0.0:
                 middle = first / x
                 wide = wp.sqrt(wp.max(second / x - middle * middle, 0.0))
@@ -196,7 +216,7 @@ def _load():
                 if x >= 1.0e-3:
                     got = 1.0 - wp.exp(-2.0 * x)
                 beam = wide_0 + wide_1 * (s + middle)
-                drops = x * (x / wp.max(lumps, 1.0e-30)) * 0.7853982 * beam * beam
+                drops = x * (x / wp.max(mixed, 1.0e-30)) * 0.7853982 * beam * beam
                 gain = float(1.0)
                 if drops < many:
                     count = float(wp.poisson(state, drops))
@@ -216,7 +236,7 @@ def _load():
     _kernel = through_spray
 
 
-def _warp_cross(origin, dirs, limit, pos, radius, thick, shade, blind, pulse, ratio, generator):
+def _warp_cross(origin, dirs, limit, whole, size, lumps, pos, radius, thick, shade, blind, pulse, ratio, generator):
     import warp as wp
 
     _load()
@@ -224,6 +244,6 @@ def _warp_cross(origin, dirs, limit, pos, radius, thick, shade, blind, pulse, ra
     seed = torch.randint(0, 2 ** 31 - 1, limit.shape[:1], generator=generator, device=limit.device, dtype=torch.int32)
     out = [torch.empty(limit.shape, device=limit.device, dtype=torch.float32) for _ in range(3)]
     wp.launch(_kernel, dim=tuple(limit.shape), device=wp.device_from_torch(limit.device),
-              inputs=[f(origin), f(dirs), f(limit), f(pos), f(radius), f(thick), f(shade), wp.from_torch(seed), float(blind),
-                      float(pulse), math.pi / ratio / 2, int(pos.shape[1])], outputs=[wp.from_torch(v) for v in out])
+              inputs=[f(origin), f(dirs), f(limit), f(whole), f(size), lumps, f(pos), f(radius), f(thick), f(shade), wp.from_torch(seed),
+                      float(blind), float(pulse), math.pi / ratio / 2, int(size.shape[1])], outputs=[wp.from_torch(v) for v in out])
     return BeamSpray(*(v.to(limit.dtype) for v in out))

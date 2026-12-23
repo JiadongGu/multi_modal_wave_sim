@@ -81,3 +81,12 @@ scripts): one puff within 6 % at depths 0.5 to 144, far and near; the 12 saved b
 verifier's, now 1.07 by both). Colour, light and raggedness were left as Jiadong judged them; the pattern's spread (WIDTH 0.17) was picked between
 agreement and raggedness. The same bursts with the new code (seed 11, first 12): white 0.95, life 0.23, grain 0.42, lumps 0.25, streaks 0.19: the verdicts
 of the table above do not change (one match, three that say nothing, grain still a miss). A wall that cuts off all but the front of a thick puff: 11 % less.
+
+## The cloud itself is lumpy (23 Dec 2026; written before the measures were run again)
+
+The second check failed too: the ragged pattern reached 1.5 radii out, so the camera saw spray where the lidar sees none. The pattern, its table and the grain that
+changed how much light is lost are gone. Now every puff is a handful of smaller even balls (`SprayCloud.balls`, `SprayCfg.lumps`), wholly inside it, and both sensors
+trace those. Drops drawn one by one and grain change the light the spray gives, not what it hides. Volume of the lumps half the puff's, spread of ln(size) 0.3 and
+of ln(water per m^3) 0.7: chosen before any picture; nine other settings were then drawn for two bursts (04 and 06 of seed 11) and looked at. None was
+better at the outline of thick spray, so the first choice stayed. Measured next, with nothing changed for it: the table above on the same 12 bursts
+(control: even puffs, no grain, no shade), and the lidar against the real road scans.

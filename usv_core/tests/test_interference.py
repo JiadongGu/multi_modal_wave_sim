@@ -8,7 +8,7 @@ import pytest
 import torch
 
 from usv_core import (Autopilot, AutopilotCfg, BodyState, DampingCfg, FlatWater, HullGeometry, SineWaveField, WaveComponents,
-                      cruise_command, sea_state)
+                      cruise_command, quat_from_euler, sea_state)
 from usv_core.conventions import body_to_world, world_to_body
 from usv_core.interference import LIMITS, SprayCfg, SprayCloud, _fly
 
@@ -402,3 +402,57 @@ def test_spray_grows_with_sea_and_speed_and_stops_running_with_the_waves(cells):
     assert 0 < kg["SS2"] < 0.5 * kg["SS3"]
     assert kg["SS3 fast"] > 1.1 * kg["SS3"]
     assert kg["SS3 running"] < 0.05 * kg["SS3"]
+
+
+@pytest.mark.parametrize("lumps", [2, 4, 8, 16, 64])
+def test_lumps_are_the_puff_cut_up(lumps):
+    """All of its water, the same middle of mass, wholly inside it; uneven in size and in water; no puff wider or, seen whole, hiding more."""
+    n, p = 4, 96
+    c = SprayCloud(HULL, n, SprayCfg(lumps=lumps), dtype=torch.float64)
+    c.mass[:], c.drop[:] = 0.5, 1e-3
+    c.radius[:], c.pos[:] = 0.2 + torch.rand(n, p, dtype=torch.float64), torch.randn(n, p, 3, dtype=torch.float64) * 5
+    b = c.balls()
+    assert b.radius.shape == (n, p, lumps) and c.balls().pos.equal(b.pos)                           # the same at every call
+    water = b.depth * b.radius ** 2                                                                 # x density x drop / 4.5 pi: kg
+    whole = c.depth() * c.radius ** 2
+    assert torch.allclose(water.sum(-1), whole, rtol=1e-9)
+    off = b.pos - c.pos[:, :, None]
+    assert float(((off.norm(dim=-1) + b.radius) / c.radius[..., None]).max()) < 1.0
+    assert float(((off * water[..., None]).sum(2) / whole[..., None]).norm(dim=-1).max()) < 0.02
+    assert float((b.radius.amax(-1) / b.radius.amin(-1)).median()) > 1.2 and float((water.amax(-1) / water.amin(-1)).median()) > 1.5
+    assert len({tuple(v) for v in (off / c.radius[..., None, None])[:, :, 0].reshape(-1, 3).round(decimals=6).tolist()}) > 200     # all sorts
+    c.pos += 1.0
+    c.radius *= 1.5
+    after = c.balls()
+    assert torch.allclose((after.pos - c.pos[:, :, None]), 1.5 * off, atol=1e-9) and torch.allclose(after.radius, 1.5 * b.radius)
+
+
+def test_lumps_change_only_what_is_seen():
+    """The same slams with 1 and 16 lumps: every number of the cloud the same, bit for bit; a puff keeps its lumps while it flies, and the
+    next one in its slot gets others."""
+    clouds = [SprayCloud(HULL, 32, SprayCfg(lumps=k), seed=4) for k in (1, 16)]
+    sea, before, kept, new = FlatWater(32), None, 0, 0
+    for i in range(240):
+        t = i / 30
+        z, v = 0.5 + 1.2 * math.sin(2 * t), 2.4 * math.cos(2 * t)
+        still = torch.zeros(32, 3)
+        s = BodyState(still + torch.tensor([0.0, 0.0, z]), quat_from_euler(*torch.zeros(3, 32)), still + torch.tensor([3.0, 0.0, v]), still)
+        for c in clouds:
+            c.step(s, sea, t, 1 / 30, (-5.0, 0.0))
+        a, b = clouds
+        assert all(torch.equal(getattr(a, k), getattr(b, k)) for k in
+                   ("pos", "vel", "radius", "mass", "drop", "age", "thrown", "landed", "thinned", "crowded", "slams", "sides", "kind"))
+        if before is not None:
+            same = (b.age > 1.5 / 30) & (b.mass > 0)
+            assert torch.equal(b.kind[same], before[same])
+            kept, new = kept + int(same.sum()), new + int((b.kind[~same] != before[~same]).sum())
+        before = b.kind.clone()
+    assert kept > 1000 and new > 1000 and int(b.slams.min()) >= 2
+    one = a.balls()
+    assert torch.equal(one.pos[:, :, 0], a.pos) and torch.equal(one.radius[..., 0], a.radius) and torch.equal(one.depth[..., 0], a.depth())
+    first = b.kind[0].clone()
+    b.reset([0])
+    assert not torch.equal(b.kind[0], first)
+    for bad in (0, 65):
+        with pytest.raises(ValueError):
+            SprayCfg(lumps=bad)

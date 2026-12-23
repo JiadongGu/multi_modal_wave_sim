@@ -1,8 +1,9 @@
-"""Spray from bow slams: one cloud per boat, to be read by the lidar and the camera alike (neither reads it yet).
+"""Spray from bow slams: one cloud per boat, read by the lidar (interference_beams.py) and the camera (interference_camera.py) alike.
 
     cloud = SprayCloud(hull_cfg, num_boats, device=...)
     cloud.step(state, sea, t, dt, wind)          # after every physics or control step; state and sea at time t
     cloud.reset(ids)                             # boats that start again or were moved
+    cloud.balls()                                # the same puffs as sensors see them: each one a handful of smaller even balls
 
 The cloud is a fixed pool of puffs per boat. A puff is a ball of air holding drops of ONE size: position, velocity, radius,
 water mass, drop diameter, age. mass 0 = empty slot, ignore the rest of it. Positions are env-local and must not jump: give
@@ -46,6 +47,12 @@ its centre meets the water, and is dropped as too thin when it takes less than `
 Ledger [kg per boat]: thrown = in_air() + landed + thinned. A burst that finds the pool full replaces the thinnest puffs; that
 water counts in `thinned` and, on its own, in `crowded`. How hard each boat slammed is kept in slam, closing, slams.
 
+Lumps. Real spray is uneven, an even ball is not. So for whoever looks at it a puff is `lumps` smaller even balls (`split`): uneven in size
+and in water, wholly inside the puff, together FILL of its volume and all of its water, their middle of mass on its own. Each puff keeps
+its lumps from birth to landing (`kind`); they move and grow with it. This changes only what is seen: paths, ledger and landing know
+nothing of it, and lumps = 1 gives the even puff. Uneven water hides less than even water: gaps stay open. How uneven a puff of bow
+spray is, nobody has measured: FILL and the two spreads are ours.
+
 Numbers. Nobody has measured the water a 6 m boat throws, so each boat draws its own values from the wide ranges in SprayCfg
 (again at each reset). Read, the parts used: [1] Oliver 2002, Water entry and related problems, Oxford thesis. [2] Wagner 1933,
 NACA TM 1139. [3] Hoes et al. 2016, OTC-27405. [4] Aalbers & Hoving 2019, POAC19-127. [5] Chen et al. 2023, Experimental study of
@@ -62,6 +69,8 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from functools import lru_cache
+from typing import NamedTuple
 
 import torch
 
@@ -75,6 +84,8 @@ DROP_RANGE = (14e-6, 7.7e-3)                            # [m] all drops are kept
 STRIP = (0.15, 0.45)                                    # where the spray leaves, in boat lengths ahead of midship (our choice)
 SHARES = (0.35, 0.30, 0.20, 0.12, 0.03)                 # water in the puffs of a streak, large drops first (numerical choice)
 SUBSTEPS = (0.06, 0.24, 0.70)                           # parts of a step: drops are slowed most in the first milliseconds
+FILL, KINDS = 0.5, 256                                  # volume of a puff's lumps / its own (overlaps counted twice); ways to lie, drawn once
+LUMP_SIZE, LUMP_WATER, LUMP_MOST = 0.3, 0.7, 0.7        # std of ln(radius) and of ln(water per m^3) among lumps; largest radius / the puff's
 
 # what each setting may be; the ranges drawn from must lie inside
 LIMITS = {"water": (0.0, 0.05), "deadrise": (10.0, 80.0), "slowest": (0.0, 1.0), "jitter": (0.0, 45.0), "push": (0.0, 2.0),
@@ -112,6 +123,7 @@ class SprayCfg:
                                                         # moves along, 0.18 and up [7]
     gust: tuple[float, float] = (0.06, 0.16)            # turbulence / wind speed at sea, 2-10 m up in 5-20 m/s [8]
     thin: float = 0.01                                  # share of the light below which a puff no longer matters
+    lumps: int = 8                                      # balls a sensor sees in each puff; 1: one even ball
 
     def __post_init__(self) -> None:
         for name, (lo, hi) in LIMITS.items():
@@ -122,6 +134,48 @@ class SprayCfg:
             raise ValueError(f"fingers must be at least 1, and puffs at least {2 * len(SHARES) + 2} x fingers")
         if not 0 < self.bow_station <= 0.5 or not 0 <= self.drop_spread <= 2 or not 0 <= self.thin <= 1:
             raise ValueError("bow_station must be within 0 to 0.5, drop_spread within 0 to 2, thin within 0 to 1")
+        if not 1 <= self.lumps <= 64:
+            raise ValueError(f"lumps must be within 1 to 64, got {self.lumps}")
+
+
+class Balls(NamedTuple):
+    """Even balls of drops, [N, P, lumps] and the place [.., 3]: lumps of puff p in row p; their drops are the puff's."""
+
+    pos: torch.Tensor
+    radius: torch.Tensor
+    depth: torch.Tensor                                 # optical depth across the middle
+
+
+@lru_cache(maxsize=32)
+def _lumps(lumps: int, device: torch.device, dtype: torch.dtype):
+    """[KINDS, lumps] of a puff of radius 1 and depth 1: place [.., 3], radius, depth across the middle. The same in every process."""
+    g, kw = torch.Generator().manual_seed(1), {"dtype": torch.float64}
+    size = torch.exp(LUMP_SIZE * torch.randn(KINDS, lumps, generator=g, **kw))
+    for _ in range(50):                                                                 # to FILL in all, none above LUMP_MOST
+        size = (size * (FILL / size.pow(3).sum(1, keepdim=True)) ** (1 / 3)).clamp(max=LUMP_MOST)
+    water = size ** 3 * torch.exp(LUMP_WATER * torch.randn(KINDS, lumps, generator=g, **kw))
+    water = water / water.sum(1, keepdim=True)
+    way = torch.randn(KINDS, lumps, 3, generator=g, **kw)
+    place = way / way.norm(dim=-1, keepdim=True) * torch.rand(KINDS, lumps, 1, generator=g, **kw) ** (1 / 3)
+    room = 0.999 - size                                                                 # so far from the middle and still inside
+    place = place * room[..., None]
+    for _ in range(300):                                                                # middle of mass to 0, then back inside
+        place = place - (place * water[..., None]).sum(1, keepdim=True)
+        place = place * (room / place.norm(dim=-1).clamp_min(1e-9)).clamp(max=1.0)[..., None]
+    return tuple(v.to(device, dtype) for v in (place, size, water / size ** 2))
+
+
+def split(pos, radius, depth, kind, lumps: int) -> Balls:
+    """Puffs pos [N, P, 3], radius, depth [N, P] as `lumps` even balls each. kind [N, P]: which of the KINDS ways each puff's lie."""
+    if lumps == 1:
+        return Balls(pos[:, :, None], radius[..., None], depth[..., None])
+    place, size, share = (v[kind] for v in _lumps(lumps, pos.device, pos.dtype))
+    return Balls(pos[:, :, None] + radius[..., None, None] * place, radius[..., None] * size, depth[..., None] * share)
+
+
+def balls(cloud) -> Balls:
+    """What a sensor sees: the lumps of a SprayCloud; anything else with pos, radius and depth() is taken as even puffs."""
+    return cloud.balls() if hasattr(cloud, "balls") else split(cloud.pos, cloud.radius, cloud.depth(), None, 1)
 
 
 def drag_rate(speed: torch.Tensor, diameter: torch.Tensor, density: float) -> torch.Tensor:
@@ -156,7 +210,7 @@ def _fly(pos, vel, wind, diameter, dt, density, sheet=None):
 
 
 class SprayCloud:
-    """Puffs [N, P]: pos, vel [N, P, 3]; radius, mass, drop, age [N, P]. Ledger [N]: thrown, landed, thinned, crowded [kg].
+    """Puffs [N, P]: pos, vel [N, P, 3]; radius, mass, drop, age, kind (which lumps) [N, P]. Ledger [N]: thrown, landed, thinned, crowded [kg].
     Last step [N]: slam (bool), closing [m/s], sides [N, 2] the same for the left and right side, 0 without a slam; slams counts them."""
 
     def __init__(self, hull: HullCfg, num_boats: int, cfg: SprayCfg | None = None, device: torch.device | str = "cpu",
@@ -168,6 +222,8 @@ class SprayCloud:
         self.pos, self.vel = torch.zeros(n, p, 3, **kw), torch.zeros(n, p, 3, **kw)
         self.radius, self.mass, self.drop, self.age = (torch.zeros(n, p, **kw) for _ in range(4))
         self._sheet = torch.zeros(n, p, **kw)                                           # [s] left before it breaks into drops
+        self._first = (torch.arange(n, device=self.device)[:, None] * 59 + torch.arange(p, device=self.device)) % KINDS
+        self.kind = self._first.clone()                                                 # no random numbers: the cloud's own stay as they are
         # double precision: small parcels are added to large totals
         self.thrown, self.landed, self.thinned, self.crowded = (
             torch.zeros(n, device=self.device, dtype=torch.float64) for _ in range(4))
@@ -195,12 +251,17 @@ class SprayCloud:
         """[N, P] optical depth across the middle of each puff; light crossing it falls to exp(-depth). 0 for empty slots."""
         return 4.5 * self.mass / (math.pi * self.hull.density * (self.drop * self.radius**2).clamp_min(1e-12))
 
+    def balls(self) -> Balls:
+        """The puffs as sensors see them: `lumps` even balls each, the same ones from birth to landing."""
+        return split(self.pos, self.radius, self.depth(), self.kind, self.cfg.lumps)
+
     def reset(self, ids=None) -> None:
         """Clear these boats (None: all): no puffs, ledger at zero, new numbers drawn, no slam on the first step after."""
         ids = torch.arange(self.num_boats, device=self.device) if ids is None else torch.as_tensor(ids, device=self.device)
         for v in (self.pos, self.vel, self.radius, self.mass, self.drop, self.age, self._sheet, self.thrown, self.landed,
                   self.thinned, self.crowded, self.slams, self.slam, self.closing, self.sides):
             v[ids] = 0
+        self.kind[ids] = self._first[ids]
         self._gap[ids] = self._rate[ids] = self._bow[ids] = math.nan
         for name, v in self.draw.items():
             lo, hi = getattr(self.cfg, name)
@@ -330,6 +391,8 @@ class SprayCloud:
                           ("_sheet", sheet)):
             old = getattr(self, name)
             setattr(self, name, old.scatter(1, slot, torch.where(on, new, old.gather(1, slot))))
+        born = (self._first + 101 * self.slams[:, None]) % KINDS                        # new puffs, other lumps than the last in that slot
+        self.kind = self.kind.scatter(1, slot, torch.where(on, born, self.kind).gather(1, slot))
         slot3 = slot[..., None].expand(n, k, 3)
         self.pos = self.pos.scatter(1, slot3, torch.where(on[..., None], start, self.pos.gather(1, slot3)))
         self.vel = self.vel.scatter(1, slot3, torch.where(on[..., None], vel, self.vel.gather(1, slot3)))

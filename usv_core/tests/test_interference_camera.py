@@ -13,13 +13,14 @@ import torch
 
 from usv_core import HullCfg, quat_from_euler
 from usv_core import interference_camera as ic
-from usv_core.interference import SprayCloud
+from usv_core.conventions import quat_to_matrix
+from usv_core.interference import SprayCfg, SprayCloud
 from usv_core.interference_beams import cross
 from usv_core.interference_camera import CameraCfg, LensWater, through_spray
 
 W, H, FOCAL = 128, 96, 100.0
 K = torch.tensor([[FOCAL, 0.0, W / 2], [0.0, FOCAL, H / 2], [0.0, 0.0, 1.0]])
-EVEN = dict(lumps=0.0, grain=False)
+EVEN = dict(grain=False)
 CUDA = pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="no GPU"))
 
 
@@ -39,10 +40,10 @@ def scene(n=1, wall=20.0, dev="cpu"):
     return rgb.expand(n, -1, -1, -1).to(dev), far.expand(n, -1, -1, -1).to(dev)
 
 
-def look(c, n=1, wall=20.0, quat=(0.0, 0.0, 0.0, 1.0), seed=0, vel=None, glass=None, dev="cpu", rgb=None, **kw):
+def look(c, n=1, wall=20.0, quat=(0.0, 0.0, 0.0, 1.0), seed=0, vel=None, glass=None, dev="cpu", rgb=None, light=None, **kw):
     picture, far = scene(n, wall, dev)
     return through_spray(picture if rgb is None else rgb, far, torch.zeros(n, 3, device=dev), torch.tensor(quat, device=dev).expand(n, 4), K, c, vel,
-                         None if glass is not None else CameraCfg(**kw), glass, generator=torch.Generator(dev).manual_seed(seed))
+                         None if glass is not None else CameraCfg(**kw), glass, light, generator=torch.Generator(dev).manual_seed(seed))
 
 
 def rays():
@@ -95,51 +96,54 @@ def test_no_spray_and_a_dry_lens_change_nothing():
     assert torch.equal(v.rgb[0], picture[0]) and torch.equal(v.rgb[2], picture[2]) and not torch.equal(v.rgb[1], picture[1])
 
 
-@pytest.mark.parametrize("place", [[4.0, 0.3, 0.2, 1.0, 2.0], [0.6, 0.2, 0.0, 0.5, 1.0], [0.3, 0.1, 0.1, 0.8, 1.0]])
-def test_camera_and_lidar_see_the_same_puff(place):
-    """Pixel by pixel when the puff is even; the last one holds the camera. Uneven by default, the same puff hides as much in all."""
-    c, (d, slant) = cloud([place], drop=1e-3, vel=(-2.0, 3.0, 0.0)), rays()
-    far = torch.where(torch.arange(H).repeat_interleave(W) < H // 3, 1e3, 20.0)
-    beam = cross(torch.zeros(1, 3), d, (far * slant), c, 0.5, 1.5, 40.0, backend="torch").depth.reshape(H, W)
-    even = -torch.log1p(-look(c, **EVEN).lost[0].double())
-    assert float((even - beam).abs().max()) < 1e-4
-    lost = lambda **kw: torch.stack([look(c, seed=s, **kw).lost[0].double() for s in range(10)]).mean(0)
-    hides = (1 - torch.exp(-beam)).sum()
-    assert abs(float(lost(lumps=0.0).sum() / hides) - 1) < 0.02                            # single drops
-    uneven = lost()
-    assert abs(float(uneven.sum() / hides) - 1) < 0.1
-    if place[0] > 2:
-        assert float((uneven - (1 - torch.exp(-beam))).abs().max()) > 0.2
+def spray(depth, x, y, r, n, lumps, drop=1e-3, dev="cpu"):
+    """One puff ahead of each of n cameras, as a SprayCloud holds it: boat i, slot i, so each its own lumps."""
+    c = SprayCloud(HullCfg(), n, SprayCfg(lumps=lumps, puffs=12, fingers=1), device=dev)
+    c.radius[range(n), range(n)], c.drop[range(n), range(n)] = r, drop
+    c.mass[range(n), range(n)] = depth * math.pi * c.hull.density * drop * r ** 2 / 4.5
+    c.pos[range(n), range(n)] = torch.tensor([x, y, 0.2], device=dev)
+    c.vel[range(n), range(n)] = torch.tensor([-2.0, 3.0, 0.0], device=dev)
+    assert float((c.depth().amax(1) / depth - 1).abs().max()) < 1e-5
+    return c
 
 
 @pytest.mark.parametrize("dev", ["cpu", CUDA])
-def test_one_puff_hides_as_much_as_for_the_lidar(dev):
-    """Default settings: from thin to the thickest of our bursts, far and near and around the camera, out on the side of the picture, with a
-    wall through its middle. 20 boats, each its own pattern. (A wall that cuts off only the front of a thick puff: 12 % less, not tested.)"""
-    n, cases = 20, []
-    for depth in (0.5, 2.0, 5.0, 15.0, 50.0, 144.0):
-        for x, y, r in ((12.0, 0.0, 0.3), (5.0, 0.0, 1.0), (5.0, 1.5, 1.0), (2.2, 0.0, 1.0), (1.7, 0.0, 1.0), (1.2, 0.0, 1.0), (0.5, 0.0, 1.0),
-                        (0.5, 0.0, 0.2)):
-            for wall in (20.0, x):
-                cases.append((depth, x, y, r, wall))
-    for depth, x, y, r, wall in cases:
-        rad = torch.zeros(n, n, device=dev)
-        rad[range(n), range(n)] = r                                                         # boat i: its slot i, so its own pattern
-        p = torch.zeros(n, n, 3, device=dev)
-        p[..., 0], p[..., 1] = x, y
-        c = SimpleNamespace(pos=p, vel=torch.zeros_like(p) + torch.tensor([-2.0, 3.0, 0.0], device=dev), radius=rad,
-                            drop=torch.full_like(rad, 1e-3), depth=lambda: (rad > 0) * depth)
-        rgb, far = scene(n, wall, dev)
-        far = torch.full_like(far, wall)
-        go = lambda **kw: through_spray(rgb, far, torch.zeros(n, 3, device=dev), LEVEL.to(dev).expand(n, 4), K, c, cfg=CameraCfg(**kw),
-                                        generator=torch.Generator(dev).manual_seed(0)).lost.mean((1, 2))
-        even, ours = go(lumps=0.0, grain=False), go()
-        size = r * FOCAL / (x * x - r * r) ** 0.5 if x > r else math.inf
-        if size < 6 and wall <= x:
-            continue                                # a wall through a puff a few pixels wide: no measure to compare with
-        if size < 6:                                # the pixels of an even ball miss up to a fifth of it: the integral over its disc
-            even = torch.tensor(2 * math.pi * (0.5 - (1 - math.exp(-depth) * (1 + depth)) / depth ** 2) * size ** 2 / (W * H))
-        assert abs(float(ours.mean() / even.mean()) - 1) < 0.1, (depth, x, y, r, wall, float(ours.mean() / even.mean()))
+@pytest.mark.parametrize("wide", [47.0, 90.0])
+@pytest.mark.parametrize("lumps", [1, 8, 16])
+def test_camera_and_lidar_lose_the_same_light_ray_by_ray(lumps, wide, dev):
+    """Default settings: thin to the thickest of our bursts, far, near, around the camera, at the side of the picture; whole, or cut by a wall
+    at its middle, just behind its front, or behind its middle. Each ray on its own, and all of a picture together. (Rays that graze a ball as
+    thick as a wall are at the edge of float32: up to 1 in 10,000 may differ by more than 0.01.)"""
+    n, focal, turn = 6, W / 2 / math.tan(math.radians(wide) / 2), quat_from_euler(*torch.tensor([[0.0], [math.radians(10)], [0.4]])).to(dev)
+    lens = torch.tensor([[focal, 0.0, W / 2], [0.0, focal, H / 2], [0.0, 0.0, 1.0]])
+    y, x = torch.meshgrid((torch.arange(H, device=dev) + 0.5 - H / 2) / focal, (torch.arange(W, device=dev) + 0.5 - W / 2) / focal, indexing="ij")
+    d = torch.stack([torch.ones_like(x), -x, -y], -1).reshape(-1, 3)
+    slant, seen = d.norm(dim=-1), 0
+    d = (d / slant[:, None] @ quat_to_matrix(turn)[0].T).expand(n, -1, 3)
+    for depth in (0.5, 5.0, 50.0, 144.0, 440.0):
+        for ahead, aside, r in ((12.0, 5.0, 0.3), (5.0, 2.0, 1.0), (2.2, 0.0, 1.0), (1.2, 0.3, 1.0), (0.5, 0.0, 1.0), (0.4, 0.1, 0.2)):
+            c, reach = spray(depth, ahead, aside, r, n, lumps, dev=dev), math.hypot(ahead, aside)
+            for wall in (20.0, reach, max(reach - 0.8 * r, 0.06), reach + 0.5 * r):
+                far = torch.full((n, H, W), wall, device=dev)
+                beam = cross(torch.zeros(n, 3, device=dev), d, wall * slant.expand(n, -1), c, 0.5, 1.5, 40.0)
+                want = 1 - torch.exp(-beam.depth.reshape(n, H, W))
+                lost = through_spray(torch.zeros(n, H, W, 3, dtype=torch.uint8, device=dev), far, torch.zeros(n, 3, device=dev), turn.expand(n, 4), lens, c,
+                                     torch.ones(n, 3, device=dev), generator=torch.Generator(dev).manual_seed(0)).lost
+                off = (lost - want).abs()
+                assert float(off.max()) < 0.05 and float((off > 0.01).double().mean()) < 1e-4, (depth, ahead, r, wall, float(off.max()))
+                assert float((lost.sum((1, 2)) - want.sum((1, 2))).abs().max()) <= 1e-3 * float(want.sum((1, 2)).max()) + 1e-6
+                seen += float(want.max()) > 0.1
+    assert seen > 60
+
+
+def test_what_the_picture_loses_is_what_lost_says():
+    """The share of a white wall's light that no longer shows, against a black one: near drops and grain do not hide anything of their own."""
+    c = spray(3.0, 1.2, 0.0, 1.0, 1, 8)
+    pictures = [look(c, rgb=torch.full((1, H, W, 3), v), light=torch.full((3,), 0.1)) for v in (0.0, 250.0)]
+    light = [(v.rgb[0, H // 3:, :, 0].double() / 255) ** ic.GAMMA for v in pictures]
+    through = (light[1] - light[0]) / (250 / 255) ** ic.GAMMA
+    lost = pictures[0].lost[0, H // 3:].double()
+    assert float((1 - through - lost).abs().max()) < 1e-4 and float(lost.std()) > 0.1 and float(light[0].std()) > 0.01
 
 
 def test_thick_spray_has_light_and_shade():
@@ -190,8 +194,9 @@ def test_streaks_are_as_long_as_the_way_during_the_exposure(speed, exposure, mon
     c = cloud([[0.5, 0.0, 0.0, 0.04, 2e-3]], drop=2e-3, vel=(0.0, -speed, 0.0))             # one drop in it on average
     seen, spread = [], []
     for s in range(400):
-        lost = look(c, seed=s, lumps=0.0, exposure=exposure, wall=20.0).lost[0].double()
-        lost = torch.where(lost > 1e-3, -torch.log1p(-lost), 0.0)
+        lost = look(c, seed=s, exposure=exposure, rgb=torch.zeros(1, H, W, 3), light=torch.ones(3), sky=1.0, sea=1.0).rgb[0, ..., 0].double()
+        lost = (lost / 255) ** ic.GAMMA                                                     # the light it gives, before a black wall
+        lost = torch.where(lost > 1e-3, lost, 0.0)
         if 0 < int((lost.sum(1) > 0).sum()) < 14 and lost[:, 12:-12].sum() > 0.999 * lost.sum():          # one streak, whole
             x = torch.arange(W, dtype=torch.float64)
             p = lost.sum(0) / lost.sum()
@@ -348,13 +353,13 @@ def test_a_drop_is_a_soft_veil_of_the_scene_around_it():
 def test_every_setting_at_its_limits_together(dev):
     """Two ends of every setting with two ends of the spray, the camera inside it or not: finite numbers within range, nothing added to
     the water, and no light that was not there."""
-    names = ("exposure", "pupil", "glass", "lumps", "sky", "humidity")
+    names = ("exposure", "pupil", "glass", "sky", "sea", "humidity")
     top = lambda name, hi: ic.LIMITS[name][hi] if name != "wiper" else 1.0
     g = torch.Generator().manual_seed(0)
     for ends in itertools.product((0, 1), repeat=len(names)):
         kw = {k: top(k, e) for k, e in zip(names, ends)}
         angle = dict(zip(("advancing", "receding"), ((5.0, 1.0), (150.0, 150.0), (150.0, 1.0))[sum(ends) % 3]))
-        cfg = CameraCfg(sea=float(ends[4]), wiper=float(ends[0]), **kw, **angle)
+        cfg = CameraCfg(wiper=float(ends[0]), **kw, **angle)
         for drop, speed in ((14e-6, 60.0), (7.7e-3, 0.0)):
             n = 3
             p = torch.rand(n, 40, 5, generator=g, device="cpu") * torch.tensor([6.0, 4.0, 2.0, 1.0, 1.0]) - torch.tensor([1.0, 2.0, 1.0, 0.0, 0.0])
