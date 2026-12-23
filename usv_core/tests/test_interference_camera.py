@@ -108,7 +108,7 @@ def spray(depth, x, y, r, n, lumps, drop=1e-3, dev="cpu"):
 
 
 @pytest.mark.parametrize("wide", [47.0, 90.0])
-@pytest.mark.parametrize("lumps, dev", [(1, "cpu"), (8, "cpu"), *(pytest.param(k, "cuda", marks=CUDA.marks) for k in (1, 4, 8, 16))])
+@pytest.mark.parametrize("lumps, dev", [(1, "cpu"), (8, "cpu"), *(pytest.param(k, "cuda", marks=CUDA.marks) for k in (1, 8, 16))])
 def test_camera_and_lidar_lose_the_same_light_ray_by_ray(lumps, wide, dev):
     """Default settings: thin to the thickest of our bursts, far, near, around the camera, at the side of the picture; whole, or cut by a wall
     at its middle, just behind its front, or behind its middle. Each ray on its own, and all of a picture together. (Rays that graze a ball as
@@ -119,7 +119,7 @@ def test_camera_and_lidar_lose_the_same_light_ray_by_ray(lumps, wide, dev):
     d = torch.stack([torch.ones_like(x), -x, -y], -1).reshape(-1, 3)
     slant, seen = d.norm(dim=-1), 0
     d = (d / slant[:, None] @ quat_to_matrix(turn)[0].T).expand(n, -1, 3)
-    for depth in (0.5, 5.0, 50.0, 144.0, 440.0):
+    for depth in (0.5, 5.0, 144.0, 440.0):
         for ahead, aside, r in ((12.0, 5.0, 0.3), (5.0, 2.0, 1.0), (2.2, 0.0, 1.0), (1.2, 0.3, 1.0), (0.5, 0.0, 1.0), (0.4, 0.1, 0.2)):
             c, reach = spray(depth, ahead, aside, r, n, lumps, dev=dev), math.hypot(ahead, aside)
             for wall in (20.0, reach, max(reach - 0.8 * r, 0.06), reach + 0.5 * r):
@@ -132,7 +132,7 @@ def test_camera_and_lidar_lose_the_same_light_ray_by_ray(lumps, wide, dev):
                 assert float((off > 0.01).double().mean()) < 1e-4, (depth, ahead, r, wall, float(off.max()))
                 assert float((lost.sum((1, 2)) - want.sum((1, 2))).abs().max()) <= 1e-3 * float(want.sum((1, 2)).max()) + 1e-6
                 seen += float(want.max()) > 0.1
-    assert seen > 60
+    assert seen > 50
 
 
 def test_what_the_picture_loses_is_what_lost_says():

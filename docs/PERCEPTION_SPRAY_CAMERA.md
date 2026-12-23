@@ -90,3 +90,27 @@ trace those. Drops drawn one by one and grain change the light the spray gives, 
 of ln(water per m^3) 0.7: chosen before any picture; nine other settings were then drawn for two bursts (04 and 06 of seed 11) and looked at. None was
 better at the outline of thick spray, so the first choice stayed. Measured next, with nothing changed for it: the table above on the same 12 bursts
 (control: even puffs, no grain, no shade), and the lidar against the real road scans.
+
+**Result (same day).** Agreement of the two sensors: camera / lidar 1.000 on every one of the 12 bursts that is in view, at 47, 60 and 90 degrees; one puff, 2,016 cases (1 to 16
+lumps, depth 0.5 to 440, near, far, around the camera, whole or cut by a wall): 21 of 167 million rays differ by more than 0.01 of the light, all of them
+grazing a very thick lump (float32), totals within 0.01 %.
+
+The clip measures again, misses first (12 bursts redrawn from their saved depth and puffs, 20 views; limits as in the plan):
+
+| Measure | Real | Before (20-21 Dec) | Now, 8 lumps | 16 lumps | Flat control | Verdict |
+|---|---|---|---|---|---|---|
+| life | 0.32-0.64 s | 0.23 s | 0.20 s | 0.20 s | 0.23 s | **miss**, new (limit 0.21): the cloud looks smaller |
+| grain | 0.10-0.23 | 0.42 | 0.35 | 0.38 | 0.075 | **miss** (limit 0.34) |
+| edge (lens) | 0.48-0.54 | nothing | nothing | nothing | nothing | **miss** |
+| veil (lens) | 0.10-0.27 | 0.00 | 0.00 | 0.00 | 0.00 | **miss** |
+| white | 0.49-0.86 | 0.95 | 0.97 | 0.96 | 0.82 | inside, but so is the control: says nothing |
+| lumps | 0.15-0.23 | 0.25 | 0.24 | 0.24 | 0.18 | inside, but so is the control: says nothing |
+| streaks | 0.07-0.22 | 0.19 | 0.19 | 0.18 | 0.80 | **match** |
+
+So 1 of 7 matches, 2 say nothing, 4 miss: one worse than before. **The look is worse too:** a thick burst now has the outline of a heap of smooth balls, where the
+ragged pattern looked like torn water, and single drops near the lens no longer darken what is behind them. More lumps (up to 64) do not cure it: an even
+ball of depth 5 or more has a sharp edge however small it is. What would: a ragged surface for each lump, as a fixed function of where a ray passes it, read by
+both sensors. Tried on two bursts for the look only; not built.
+
+A thick puff cut into lumps hides about half of what the even puff hides (0.97 at depth 0.05, 0.79 at 0.5, 0.58 at 2, 0.52 from 10 on), because the gaps stay open: the
+12 bursts hide 0.69 times as much at 90 degrees and 0.44 times at 47. That holds for the lidar and the camera alike.
