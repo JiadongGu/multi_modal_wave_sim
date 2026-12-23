@@ -12,11 +12,24 @@ A slam. The keel at `bow_station` comes out of the water and returns at V > 0.09
 for a 520 ft ship, Froude-scaled). V is the closing speed of keel and water surface at the moment they meet, at most sqrt(g L),
 a free fall from half a boat length. One slam makes one burst, whatever the time step.
 
+Each side. A bow that also moves sideways through the water, or meets it at a slant, throws more on one side. In the plane across
+the boat: U is the bow's speed toward a side, along the water; b the angle between that hull side and the water there (its deadrise
+less the slant, 10-80 deg); r how fast rolling drops that side. Then the side closes with the water, along its normal, at
+v cos(b), v = V + (2 / pi) U tan(b) + r, between 0 and sqrt(g L); v is kept in `sides` and takes the place of V for that side below.
+2 / pi and not 1, because the two sides push the same water. Both that and the angle from the water are what Wagner's theory gives
+for a wedge moving sideways and for a slanted one. Against the exact flow [10], eight cases read off its drawings (all in
+tests/test_interference.py). It FAILS for a steep side near vertical: heeled 27 deg (sides 33 and 87 deg to the water) and 37 deg
+(8 and 82), the exact flow throws 0.99 of the water to the flat side, this law 0.50. So it holds for heel up to about 20 deg, a
+steep side up to about 70: heeled 10 and 20 deg (sides 50 / 70 and 25 / 65), 0.60 and 0.54 to the flat side, this law 0.50; moving
+sideways at 0.36-1.7 V (sides 30 or 45), 0.60 / 0.79 / 0.95 / 0.93 to the side moved to, this law 0.63 / 0.82 / 0.95 / 0.95. Jets
+5 % slow to 19 % fast; 38-43 % fast on a side the water nearly misses.
+
 The burst. The bow enters like a wedge and the water leaves along the hull side as a thin jet (Wagner's theory, [1] ch. 2; exact for
 small deadrise b, too fast for steep sides):
-  speed     pi V / tan(b), twice the speed at which the wetted edge runs out; direction: outward, tilted up by b. So spray makes
-            low wings, several times faster than the slam itself.
-  water     water x density x L^2 V^2 / g [kg]. In theory pi/16 h^2 per metre of each side for an entered depth h, whatever b.
+  speed     pi v / tan(b), twice the speed at which the wetted edge runs out; direction: outward, up along the hull side. So spray
+            makes low wings, several times faster than the slam itself.
+  water     water x density x L^2 v^2 / g [kg], half of it a side. In theory pi/16 h^2 per metre of each side for an entered depth
+            h, whatever b.
   forward   the bow also pushes water aside: + push U sin(a) along the hull's outward normal (U: forward speed through the water,
             a: angle of the waterline to the keel). push 1: the water keeps only its motion along the hull; 2: mirror image, as [2].
   fingers   each side throws `fingers` streaks from random places along the waterline, 0.15 to 0.45 L ahead of midship, each with
@@ -36,9 +49,11 @@ water counts in `thinned` and, on its own, in `crowded`. How hard each boat slam
 Numbers. Nobody has measured the water a 6 m boat throws, so each boat draws its own values from the wide ranges in SprayCfg
 (again at each reset). Read, the parts used: [1] Oliver 2002, Water entry and related problems, Oxford thesis. [2] Wagner 1933,
 NACA TM 1139. [3] Hoes et al. 2016, OTC-27405. [4] Aalbers & Hoving 2019, POAC19-127. [5] Chen et al. 2023, Experimental study of
-spray from wave impact, TU Delft. [6] Watanabe & Ingram 2016, Proc. R. Soc. A. Seen only quoted or in summaries: Ochi's threshold,
+spray from wave impact, TU Delft. [6] Watanabe & Ingram 2016, Proc. R. Soc. A. [10] Semenov & Wu,
+Water-entry of a wedge with rolled-up vortex sheet, J. Fluid Mech. (authors' copy, UCL Discovery 10040383), figures 7 and 10. Seen only quoted or in summaries: Ochi's threshold,
 [7] arXiv 2505.21707, [8] ISO 2015 turbulence formula as given in Wind Energ. Sci. 11, 1853, [9] Ryerson 1995.
-NOT modelled: how long a slam lasts (the burst is instant), water shed without a slam (bow wave, planing, run-up of steep
+NOT seen, so no spray: the bottom slamming anywhere but at `bow_station`, and waves hitting the flat of the side, the usual hit in a sea
+from abeam. NOT modelled: how long a slam lasts (the burst is instant), water shed without a slam (bow wave, planing, run-up of steep
 waves), drops sheltering each other or dragging the air along (dense young puffs really fly further), drops torn apart by the air
 (faster boats should make more mist) or drying, the air flow around the hull, spray passing through the hull or wetting the deck.
 """
@@ -51,7 +66,7 @@ from dataclasses import dataclass
 import torch
 
 from .constants import GRAVITY
-from .conventions import BodyState, body_to_world, world_to_body
+from .conventions import BodyState, quat_to_matrix
 from .hull import HullCfg
 
 AIR_DENSITY, AIR_VISCOSITY = 1.225, 1.46e-5             # [kg/m^3], [m^2/s] at 15 C
@@ -142,7 +157,7 @@ def _fly(pos, vel, wind, diameter, dt, density, sheet=None):
 
 class SprayCloud:
     """Puffs [N, P]: pos, vel [N, P, 3]; radius, mass, drop, age [N, P]. Ledger [N]: thrown, landed, thinned, crowded [kg].
-    Last step [N]: slam (bool), closing [m/s], 0 without a slam; slams counts them."""
+    Last step [N]: slam (bool), closing [m/s], sides [N, 2] the same for the left and right side, 0 without a slam; slams counts them."""
 
     def __init__(self, hull: HullCfg, num_boats: int, cfg: SprayCfg | None = None, device: torch.device | str = "cpu",
                  dtype: torch.dtype = torch.float32, seed: int = 0) -> None:
@@ -158,11 +173,15 @@ class SprayCloud:
             torch.zeros(n, device=self.device, dtype=torch.float64) for _ in range(4))
         self.slams = torch.zeros(n, device=self.device, dtype=torch.long)
         self.slam, self.closing = torch.zeros(n, device=self.device, dtype=torch.bool), torch.zeros(n, **kw)
+        self.sides = torch.zeros(n, 2, **kw)
         self._gap, self._rate = torch.full((n,), math.nan, **kw), torch.full((n,), math.nan, **kw)
+        self._bow = torch.full((n, 3), math.nan, **kw)                                  # slant, speed across, roll at the last step
         self._last_dt = 0.0
         self.draw = {name: torch.zeros(n, **kw) for name in LIMITS}                     # each boat's own numbers
         x = self.cfg.bow_station * hull.length
         self._keel = torch.tensor([x - hull.com[0], -hull.com[1], -hull.draft - hull.com[2]], **kw)
+        self._half = max(hull.breadth(x), 0.2 * hull.beam) / 2                           # the hull's sides there
+        self._across = torch.tensor([[0.0, 0.0, 0.0], [0.0, self._half, 0.0], [0.0, -self._half, 0.0]], **kw)
         self._com = torch.tensor(hull.com, **kw)
         self._side = torch.tensor([1.0, -1.0], **kw).repeat_interleave(self.cfg.fingers)
         self._share = torch.tensor(SHARES, **kw)
@@ -180,9 +199,9 @@ class SprayCloud:
         """Clear these boats (None: all): no puffs, ledger at zero, new numbers drawn, no slam on the first step after."""
         ids = torch.arange(self.num_boats, device=self.device) if ids is None else torch.as_tensor(ids, device=self.device)
         for v in (self.pos, self.vel, self.radius, self.mass, self.drop, self.age, self._sheet, self.thrown, self.landed,
-                  self.thinned, self.crowded, self.slams, self.slam, self.closing):
+                  self.thinned, self.crowded, self.slams, self.slam, self.closing, self.sides):
             v[ids] = 0
-        self._gap[ids] = self._rate[ids] = math.nan
+        self._gap[ids] = self._rate[ids] = self._bow[ids] = math.nan
         for name, v in self.draw.items():
             lo, hi = getattr(self.cfg, name)
             u = self._rand(v[ids].shape)
@@ -230,9 +249,12 @@ class SprayCloud:
         c, d, L, n = self.cfg, self.draw, self.hull.length, self.num_boats
         f, b = 2 * c.fingers, len(SHARES) + 1                                           # streaks, puffs in each
         k = f * b
-        bow = state.pos + body_to_world(state.quat, self._keel.to(state.pos).expand(n, 3))
-        surface = sea.height(bow[:, None, :2], t)                                       # [N, 1]
-        gap = (bow[:, 2] - surface[:, 0]).to(self.dtype)
+        R = quat_to_matrix(state.quat).transpose(-1, -2)                                # once: rows to the world, v @ R; v @ R.T back
+        points = (self._keel + self._across).to(state.pos) @ R
+        bow = state.pos + points[:, 0]                                                  # the keel; then below its left and right side
+        surface = sea.height(state.pos[:, None, :2] + points[..., :2], t)               # [N, 3]
+        gaps = (state.pos[:, None, 2] + points[..., 2] - surface).to(self.dtype)
+        gap = gaps[:, 0]
         rate = (self._gap - gap) / dt                                                   # mean closing speed over the step
         part = (self._gap / (self._gap - gap)).clamp(0.0, 1.0)                          # where in the step they met
         bend = (rate - self._rate) / (0.5 * (dt + self._last_dt))                       # and how fast it was changing
@@ -241,8 +263,19 @@ class SprayCloud:
         slam = (self._gap > 0) & (gap <= 0) & (V > SLAM_FROUDE * top)                   # False for NaN: first step, after a reset
         V = torch.where(slam, V, 0.0).clamp(max=top)
         left = torch.where(slam, (1 - part) * dt, 0.0)
-        self._gap, self._rate, self._last_dt = gap, rate, dt
-        self.slam, self.closing, self.slams = slam, V, self.slams + slam
+        # the same moment, across the boat: slant of the water (+: higher up the left side), speed to the left along it, roll
+        water = sea.velocity(torch.cat([bow[:, None, :2], surface[:, :1, None]], -1), t)[:, 0]
+        through, turn = (torch.stack([state.lin_vel - water, state.ang_vel], 1) @ R.transpose(-1, -2)).to(self.dtype).unbind(1)
+        moves = through + torch.linalg.cross(turn, self._keel.expand(n, 3))
+        slant = torch.asin(((gaps[:, 2] - gaps[:, 1]) / (2 * self._half)).clamp(-0.9, 0.9))
+        left_ward = (moves[:, 1] - turn[:, 0] * self.hull.draft / 2) * torch.cos(slant) + moves[:, 2] * torch.sin(slant)
+        now = torch.stack([slant, left_ward, -turn[:, 0] * self._half / 2], 1)          # middle of each side, halfway up to the waterline
+        met = torch.where(slam[:, None], self._bow + part[:, None] * (now - self._bow), 0.0)[..., None] * self._side[[0, -1]]
+        rise = torch.deg2rad(d["deadrise"])
+        angle = (rise[:, None] - met[:, 0]).clamp(*map(math.radians, LIMITS["deadrise"]))                       # [N, 2] to the water
+        sides = (V[:, None] + 2 / math.pi * met[:, 1] * torch.tan(angle) + met[:, 2]).clamp(0.0, top) * slam[:, None]
+        self._gap, self._rate, self._bow, self._last_dt = gap, rate, now, dt
+        self.slam, self.closing, self.sides, self.slams = slam, V, sides, self.slams + slam
 
         # each streak: a place on the waterline, a direction, a share of the water
         def spread(v):                                                                  # [N, f] -> [N, k], puff by puff
@@ -255,7 +288,7 @@ class SprayCloud:
         else:
             half, normal = torch.full_like(x, self.hull.beam / 2), torch.zeros_like(x)
         start = torch.stack([x, side * half, torch.zeros_like(x)], -1) - self._com
-        start = body_to_world(state.quat, start.to(state.pos)) + (state.pos - state.lin_vel * left[:, None])[:, None]
+        start = start.to(state.pos) @ R + (state.pos - state.lin_vel * left[:, None])[:, None]
         radius = d["start_radius"][:, None].expand(n, k)
         z = sea.height(start[..., :2], t).to(self.dtype) + radius
         start = torch.cat([start[..., :2].to(self.dtype), z[..., None]], -1)
@@ -271,23 +304,22 @@ class SprayCloud:
         larger = torch.cat([top, top[:1]]).repeat(f) + r * torch.cat([self._share, self._share[:1]]).repeat(f)
         drop = d["drop"][:, None] * torch.exp(-c.drop_spread * torch.special.ndtri(larger.clamp(1e-4, 1 - 1e-4)))
         drop = torch.where(last, d["mist_drop"][:, None], drop).clamp(*DROP_RANGE)
-        rise, slowest = torch.deg2rad(d["deadrise"]), d["slowest"][:, None]
-        full = math.pi * V / torch.tan(rise)
-        jet = full[:, None] * (slowest + (1 - slowest) * rank)
+        slowest = d["slowest"][:, None]
+        full = (math.pi * sides / torch.tan(angle)).repeat_interleave(k // 2, 1)
+        jet = full * (slowest + (1 - slowest) * rank)
         wobble = torch.deg2rad(d["jitter"])[:, None] * torch.stack(
             [spread(self._rand((n, f), normal=True)) + self._rand((n, k), normal=True) / 3 for _ in range(2)])
         up, turned = rise[:, None] + wobble[0], normal + wobble[1]
-        water = sea.velocity(torch.cat([bow[:, None, :2], surface[..., None]], -1), t)[:, 0]
-        ahead = world_to_body(state.quat, state.lin_vel - water)[:, :1].to(self.dtype).clamp_min(0.0)
+        ahead = through[:, :1].clamp_min(0.0)
         aside = d["push"][:, None] * ahead * torch.sin(normal)
         vel = torch.stack([jet * torch.cos(up) * torch.sin(turned) + aside * torch.sin(normal),
                            side * (jet * torch.cos(up) * torch.cos(turned) + aside * torch.cos(normal)),
                            jet * torch.sin(up)], -1)
-        vel = (body_to_world(state.quat, vel.to(state.pos)) + water[:, None]).to(self.dtype)
-        sheet = (d["sheet"] / full.clamp_min(1e-6))[:, None] * torch.where(last, 1 + 2 * r, 1.0)
+        vel = (vel.to(state.pos) @ R + water[:, None]).to(self.dtype)
+        sheet = d["sheet"][:, None] / full.clamp_min(1e-6) * torch.where(last, 1 + 2 * r, 1.0)
 
         # into the pool: empty slots first, then the thinnest puffs
-        mass = (d["water"] * self.hull.density * L**2 / GRAVITY * V**2)[:, None] * portion
+        mass = (d["water"] * self.hull.density * L**2 / GRAVITY)[:, None] * sides.repeat_interleave(k // 2, 1) ** 2 * portion
         slot = torch.where(self.mass > 0, self.depth(), -1.0).topk(k, largest=False).indices
         on = slam[:, None]
         pushed_out = (self.mass.gather(1, slot) * on).sum(-1, dtype=torch.float64)

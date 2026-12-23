@@ -18,7 +18,7 @@ from isaaclab.utils import configclass
 from isaaclab.visualizers import VisualizerCfg
 from isaaclab_physx.physics import PhysxCfg
 
-from usv_core import ActuatorCfg, AutopilotCfg, DampingCfg, HullCfg, LidarCfg, RomCfg, SeaCfg, ThrusterCfg
+from usv_core import ActuatorCfg, AddedMassCfg, AutopilotCfg, DampingCfg, HullCfg, LidarCfg, RomCfg, SeaCfg, ThrusterCfg
 
 from usv_lab import mdp
 from .usv_env_cfg import DECK_Z, HULL, TANKER, TRAFFIC, UsvSceneCfg
@@ -30,6 +30,7 @@ class TankerCfg:
 
     hull: HullCfg = TANKER
     damping: DampingCfg = DampingCfg()
+    added_mass: AddedMassCfg | None = None       # as for the ego (UsvFloatManagerEnvCfg)
     thruster: ThrusterCfg = ThrusterCfg(max_thrust=25_000.0)   # per screw: 50 kN gives ~5 m/s top speed
     actuators: ActuatorCfg = ActuatorCfg()
     autopilot: AutopilotCfg = AutopilotCfg()
@@ -118,6 +119,9 @@ class UsvFloatManagerEnvCfg(ManagerBasedRLEnvCfg):
     hull: HullCfg = HULL
     sea: SeaCfg | None = SeaCfg(hs=(0.5, 2.0), tp=(5.0, 9.0))   # None: flat water (no wave maths at all)
     damping: DampingCfg = DampingCfg()
+    # AddedMassCfg(): the water's inertia, the waves the hull makes, and slams (usv_core/added_mass.py), in place of the
+    # heave and pitch drag. None: off, the physics every policy up to 19 Dec 2026 was trained in.
+    added_mass: AddedMassCfg | None = None
     thruster: ThrusterCfg = ThrusterCfg(max_thrust=1000.0)
     actuators: ActuatorCfg = ActuatorCfg()
     # one lidar per boat, 1 m above the deck centre; None switches it off
