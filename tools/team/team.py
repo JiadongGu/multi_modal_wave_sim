@@ -317,7 +317,7 @@ def main() -> int:
         print(f"NOT MERGED: the full tests fail once combined\n{tail}")
         return 1
     sh("git", "commit", "-q", "-m", f"{p.read_text().splitlines()[0].lstrip('# ')}\n\n"
-       "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>")
+       "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>")
     sh("git", "worktree", "remove", str(wt))
     sh("git", "branch", "-d", branch)
     set_status(p, "merged")

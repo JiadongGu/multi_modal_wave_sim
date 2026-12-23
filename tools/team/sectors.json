@@ -2,8 +2,8 @@
   "sectors": {
     "physics": {
       "does": "waves, hull, buoyancy, drag, thrust, the ROM socket, frames and numerics",
-      "owns": ["usv_core/usv_core/{hull,model,damping,added_mass,propulsion,waves,spectrum,seastate,rom,adapters,conventions,fleet,constants}.py",
-               "usv_core/tests/{sim6dof,test_hull,test_model_and_adapters,test_damping,test_added_mass,test_propulsion,test_waves,test_spectrum,test_seastate,test_rom,test_conventions,test_fleet}.py",
+      "owns": ["usv_core/usv_core/{hull,model,damping,added_mass,planing,propulsion,waves,spectrum,seastate,rom,adapters,conventions,fleet,constants}.py",
+               "usv_core/tests/{sim6dof,test_hull,test_model_and_adapters,test_damping,test_added_mass,test_planing,test_propulsion,test_waves,test_spectrum,test_seastate,test_rom,test_conventions,test_fleet}.py",
                "usv_lab/usv_lab/assets.py", "usv_lab/tests/test_assets.py", "usv_lab/scripts/diag_*.py",
                "tools/analysis/{drift*,sea_motion*}", "docs/{METHODS,ROM_INTERFACE}.md", "docs/rom_example.py"],
       "tests": ["usv_core/tests", "usv_lab/tests/test_assets.py"]
