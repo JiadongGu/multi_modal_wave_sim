@@ -539,7 +539,8 @@ Listed because this is the section a hydrodynamicist should read first.
 - **Planing lift.** Everything is displacement-mode. A planing hull rises and
   its resistance collapses; that is not represented, so true planing speeds
   are unreachable. The surge drag coefficient (0.05) is explicitly labelled
-  in the code as a stand-in for this, not a measured value.
+  in the code as a stand-in for this, not a measured value. (`usv_core` has a
+  planing model: `planing.py`.)
 - **Spray, air entrainment, green water.**
 - **Wind loads on the hull and superstructure.**
 

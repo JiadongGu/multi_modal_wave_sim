@@ -17,6 +17,9 @@ Coefficients from the hull's size, as in the extension's damping.py
                    spinning hull's ends move fastest: rho Cd w S^4 / 64
     linear         a tenth of the quadratic, so damping still acts below ~0.1 m/s
 
+A "planing" hull's surge drag is skin friction instead of the box: the rest of its drag, the buoyancy and lift that push
+square to a keel that points up, is in planing.py.
+
 Two changes from the extension
 ------------------------------
 Relative to the water   the translational velocity damped is the hull's minus
@@ -42,6 +45,7 @@ step, never past it. It needs ctx.dt, and m is mass (translation) or inertia
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import torch
@@ -73,6 +77,9 @@ def derived_coefficients(geometry: HullGeometry, cfg: DampingCfg) -> tuple[list[
     rho, cd = c.density, cfg.drag_coefficient
     areas = (ly * lz, lx * lz, lx * ly)
     quad = [0.5 * rho * cd[i] * areas[i] for i in range(3)]
+    if c.shape == "planing":     # ahead: skin friction of the bottom wet at rest (ITTC 1957, at Froude 1, water at 15 C)
+        wet = geometry.waterplane_area / math.cos(math.radians(c.deadrise))
+        quad[0] = 0.5 * rho * wet * 0.075 / (math.log10(math.sqrt(c.gravity * lx) * lx / 1.14e-6) - 2) ** 2
     cd_rot = max(cd[1], cd[2])
     quad += [rho * cd_rot / 64.0 * v for v in (lx * ly**4, ly * lx**4, lz * lx**4)]
     if cfg.quadratic is not None:
