@@ -48,5 +48,8 @@
   "shared": ["usv_core/usv_core/__init__.py", "usv_lab/usv_lab/__init__.py",
              "usv_lab/usv_lab/tasks/{__init__,usv_manager_env,usv_manager_env_cfg,usv_env_cfg,timing}.py"],
   "anyone": ["ARCHITECTURE.md"],
+  "split": ["usv_core/tests/test_transitpilot_corridor.py", "usv_core/tests/test_transitpilot.py", "usv_core/tests/test_interference.py",
+            "usv_core/tests/test_autopilot.py", "usv_core/tests/test_slotkeeper.py", "usv_core/tests/test_corridor.py",
+            "usv_core/tests/test_lidar_spray.py", "usv_core/tests/test_hull.py", "usv_lab/tests/test_corridor_task.py"],
   "full_tests": ["usv_core/tests", "usv_lab/tests", "tools/runs", "tools/lab", "tools/dashboard", "tools/team"]
 }
