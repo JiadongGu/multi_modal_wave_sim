@@ -421,6 +421,16 @@ def test_lumps_are_the_puff_cut_up(lumps):
     assert float(((off * water[..., None]).sum(2) / whole[..., None]).norm(dim=-1).max()) < 0.02
     assert float((b.radius.amax(-1) / b.radius.amin(-1)).median()) > 1.2 and float((water.amax(-1) / water.amin(-1)).median()) > 1.5
     assert len({tuple(v) for v in (off / c.radius[..., None, None])[:, :, 0].reshape(-1, 3).round(decimals=6).tolist()}) > 200     # all sorts
+    x = torch.linspace(-1, 1, 41, dtype=torch.float64)                                              # seen along z, by a grid of rays
+    ray = torch.stack(torch.meshgrid(x, x, indexing="ij"), -1).reshape(-1, 1, 2)
+    ray = ray[ray.norm(dim=-1)[:, 0] < 1]
+    place, size = (off / c.radius[..., None, None])[0, :, None, :, :2], (b.radius / c.radius[..., None])[0, :, None]
+    chord = (1 - ((ray - place) / size[..., None]).square().sum(-1)).clamp_min(0.0).sqrt()          # [P, rays, lumps] of their diameter
+    share = (b.depth / c.depth()[..., None])[0, :, None]
+    for deep in (0.5, 2.0, 10.0, 144.0):
+        ours = -torch.expm1(-(deep * share * chord).sum(-1)).mean(1)
+        even = -torch.expm1(-deep * (1 - ray.square().sum(-1)).sqrt()).mean()
+        assert 0.25 < float((ours / even).min()) and float((ours / even).max()) < 1.0
     c.pos += 1.0
     c.radius *= 1.5
     after = c.balls()

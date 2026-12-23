@@ -1,6 +1,6 @@
 """GPU cost of spray in the camera's picture: 2,048 boats at 128 x 96 and one boat at 720 x 420 (the boat camera of usv_env_cfg.py).
 
-    PYTHONPATH=usv_core python3 tools/perception/bench_camera_spray.py [boats 2048]
+    PYTHONPATH=usv_core python3 tools/perception/bench_camera_spray.py [boats 2048] [lumps 8]
 
 The boats bob 1.2 m every 3 s and slam each time, far more often than at sea, so a second line keeps the spray and the wet lenses of one boat in
 ten only. Mean and slowest of 60 pictures over 6 s. The pictures are random: what is in them does not matter for the time.
@@ -14,10 +14,11 @@ import time
 import torch
 
 from usv_core import BodyState, HullCfg, SineWaveField, body_to_world, quat_from_euler, sea_state
-from usv_core.interference import SprayCloud
+from usv_core.interference import SprayCfg, SprayCloud
 from usv_core.interference_camera import LensWater, through_spray
 
 dev, hull = "cuda", HullCfg(com=(0.0, 0.0, -0.1), bow_freeboard=0.97)
+many, lumps = (int(a) for a in (sys.argv[1:] + ["2048", str(SprayCfg.lumps)][len(sys.argv) - 1:]))
 
 
 def run(n, width, height, focal, share, drops=0):
@@ -25,7 +26,7 @@ def run(n, width, height, focal, share, drops=0):
     K = torch.tensor([[focal, 0.0, width / 2], [0.0, focal, height / 2], [0.0, 0.0, 1.0]])
     g = torch.Generator(dev).manual_seed(3)
     sea = SineWaveField(sea_state(4, period="wind"), n, device=dev, seed=3)
-    cloud, glass = SprayCloud(hull, n, device=dev), LensWater(n, K, (width, height), device=dev)
+    cloud, glass = SprayCloud(hull, n, SprayCfg(lumps=lumps), device=dev), LensWater(n, K, (width, height), device=dev)
     phase, still = torch.rand(n, generator=g, device=dev) * 2 * math.pi, torch.zeros(n, 3, device=dev)
     psi, down = sea.waves.heading.float() + math.pi, torch.full((n,), math.radians(10), device=dev)
     boat, camera = quat_from_euler(still[:, 0], still[:, 0], psi), quat_from_euler(still[:, 0], down, psi)
@@ -70,8 +71,7 @@ def run(n, width, height, focal, share, drops=0):
           + f"; peak memory {torch.cuda.max_memory_allocated() / 2**20:.0f} MB", flush=True)
 
 
-print(f"load {os.getloadavg()[0]:.0f}")
-many = int((sys.argv[1:] + ["2048"])[0])
+print(f"load {os.getloadavg()[0]:.0f}, {lumps} lumps")
 run(1, 720, 420, 360.0, 1.0)
 run(1, 720, 420, 360.0, 1.0, drops=10)
 for share in (1.0, 0.1):

@@ -43,7 +43,8 @@ water is our extrapolation). Seen quoted only: Raindrop Clarity, 2407.16957 (dro
 NOT modelled: the sun itself (glare, sparkle, rainbows); the half of the lost light that large drops only bend by a fraction of a pixel (the
 depth is up to twice too large for them, as for the lidar); drops turning the scene upside down in the air; blur by the boat's own turning;
 splashing on the glass, trails behind running drops, wind pushing them (needs over 10 m/s along the glass [1]), salt left behind; water
-falling from the rim; that a single drop near the lens hides what is behind it (all of them together dim it evenly); a housing that air and mist flow around; what lies outside the picture (the edge is repeated).
+falling from the rim; a single drop near the lens hiding what is behind it (all of them together dim it evenly); a housing that air and
+mist flow around; what lies outside the picture (the edge is repeated).
 """
 
 from __future__ import annotations
