@@ -51,7 +51,9 @@ hull's own height. No lift at zero or negative angle.
 
 Against Fridsma's towing tank (24 hulls, calm water, Froude 0.6-1.8): trim within 12 % typically, the rise 0.01-0.03 beam low, as
 Savitsky's own method is; in regular head waves the motions near resonance are too small above Froude 1, and our hulls do not
-porpoise where seven of his did.
+porpoise where seven of his did. A blind comparison with footage of one small inflatable failed: in waves that pitch it like the
+real one our boat sits 11 deg bow up and none of its bow slams fell on the real splashes. Use it for speed, trim and rise in calm
+water; its motions and slams in waves are not proven.
 
 Left out: side forces and heeling moments of planing, spray drag, steps, trim tabs. Over 15 deg the lift grows as sin(2 tau).
 """
