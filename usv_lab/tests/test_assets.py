@@ -80,3 +80,30 @@ def test_raised_bow_is_drawn_where_the_physics_puts_it(tmp_path, monkeypatch):
     low = assets.wigley_usd(Hull(L, B, T, F, (0.0, 0.0, -0.1)))
     high = assets.wigley_usd(Hull(L, B, T, F, (0.0, 0.0, -0.1), bow))
     assert low != high and "(3.05000, 1.36000, 1.07000)" in Path(high).read_text()         # extent: stem about the CoM
+
+
+def test_a_planing_hull_is_drawn_on_the_lines_the_physics_uses(tmp_path, monkeypatch):
+    from usv_core import HullCfg
+
+    T, F = 0.2, 0.7
+    cfg = HullCfg(shape="planing", length=5.0, beam=1.8, draft=T, freeboard=F, deadrise=20.0, com=(-0.4, 0.0, 0.1))
+    pts, quads = assets.planing_mesh(cfg)
+    x, y, z = zip(*pts)
+    assert math.isclose(max(x), 2.5 + 0.4) and math.isclose(max(y), 0.9) and math.isclose(min(z), -T - 0.1)
+    stern = [p for p in pts if math.isclose(p[0], -2.5 + 0.4)]
+    assert len(stern) == 5 and math.isclose(max(p[1] for p in stern), 0.9)                 # cut off, not pointed
+    count = {}
+    for q in quads:                                                                        # closed
+        for a, b in zip(q, q[1:] + q[:1]):
+            if pts[a] != pts[b]:
+                key = tuple(sorted((pts[a], pts[b])))
+                count[key] = count.get(key, 0) + 1
+    assert set(count.values()) == {2}
+    n, want = 20000, 0.0                                                                   # hull below the deck, station by station
+    for i in range(n):
+        s = -2.5 + 5.0 * (i + 0.5) / n
+        c, k = cfg.chine(s), cfg.keel_rise(s)
+        want += (c * (T + F - k) - c * c / 4 * math.tan(math.radians(20.0))) * 5.0 / n
+    assert math.isclose(assets.mesh_volume(pts, quads), want, rel_tol=0.01)
+    monkeypatch.setattr(assets, "CACHE", tmp_path)
+    assert "planing" in assets.wigley_usd(cfg) and assets.wigley_usd(cfg) != assets.wigley_usd(HullCfg(length=5.0, beam=1.8, draft=T, freeboard=F))

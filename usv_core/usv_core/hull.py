@@ -57,7 +57,9 @@ class HullCfg:
     """A hull. Lengths in metres; defaults are the Journee (1992) Wigley model the extension uses.
 
     shape      "wigley": y = (B/2)(1 - (2x/L)^2)(1 + a2 (2x/L)^2)(1 - (z/T)^2) below the waterline,
-               wall-sided above it; "box": rectangular; "wedge": a V bottom all along (drop tests)
+               wall-sided above it; "box": rectangular; "wedge": a V bottom all along (drop tests);
+               "planing": a V bottom of constant deadrise with vertical sides, a cut-off stern and a rounded bow: the
+               models of Fridsma (1969, Davidson Laboratory report 1275, fig. 1)
     a2         fuller ends for a Wigley hull: 0.2 for the models Journee tested (his report's eq. in section 2)
     draft      depth of the keel below the design waterline (T)
     freeboard  deck height above the design waterline
@@ -66,13 +68,18 @@ class HullCfg:
                bow rise at midship, 1/3 L, 1/6 L and 0 from the stem); flat aft of midship. None: flat deck all along.
                Adds reserve buoyancy only; mass, inertia and CoM stay as set by the other fields.
                For the 6.1 m ego use 0.97: a 22'-0" workboat with 3'-6" at the bow (glen-l.com/eagle), scaled by length.
+    deadrise   "planing" only: how much the bottom rises to the sides [deg]
+    bow_length  "planing" only: the bow, seen from above and from the side, is a quarter ellipse this long, the keel rising
+               to the deck at the stem; None: one beam. Such a hull floats level only with com[0] at its
+               HullGeometry.center_of_buoyancy[0] (aft of midship); give it 16 x 6 columns or more, and at more than 3 m/s
+               AddedMassCfg(planing=PlaningCfg()): without it, boats that surfed turned over (up to 6 % in a minute at SS2-4)
     columns    (along, across) grid of buoyancy columns
     com        centre of mass in the hull frame (z measured from the design waterline)
     gyration   radii of gyration about x, y, z as fractions of (beam, length, length);
                rule-of-thumb ship values, used only for the inertia handed to the physics engine
     """
 
-    shape: Literal["wigley", "box", "wedge"] = "wigley"
+    shape: Literal["wigley", "box", "wedge", "planing"] = "wigley"
     length: float = 6.10
     beam: float = 2.72
     draft: float = 0.60
@@ -85,10 +92,33 @@ class HullCfg:
     integration_samples: int = 64  # per cell side, for the exact per-cell volume at construction
     bow_freeboard: float | None = None
     a2: float = 0.0
+    deadrise: float = 20.0
+    bow_length: float | None = None
 
     def __post_init__(self) -> None:
         if self.bow_freeboard is not None and self.bow_freeboard < self.freeboard:
             raise ValueError("bow_freeboard must be at least freeboard: the deck rises toward the bow")
+        if self.shape == "planing":
+            if not 0.0 <= self.deadrise <= 45.0:
+                raise ValueError("deadrise must lie between 0 and 45 degrees")
+            if self.beam / 2 * math.tan(math.radians(self.deadrise)) >= self.draft + self.freeboard:
+                raise ValueError("the V bottom of this beam and deadrise reaches above the deck")
+            if not 0.0 < (self.beam if self.bow_length is None else self.bow_length) < self.length:
+                raise ValueError("the bow must be shorter than the hull")
+
+    def _bow(self, x):
+        """1 along the hull, falling to 0 at the stem as a quarter ellipse ("planing")."""
+        bow = self.beam if self.bow_length is None else self.bow_length
+        s = (x > self.length / 2 - bow) * (x - self.length / 2 + bow) / bow
+        return abs(1 - s * s) ** 0.5
+
+    def keel_rise(self, x):
+        """Height of a "planing" hull's keel at x above its lowest point (a float, an array or a tensor)."""
+        return (self.draft + self.freeboard) * (1 - self._bow(x))
+
+    def chine(self, x):
+        """Breadth between the chines of a "planing" hull at x: where its V bottom meets the sides."""
+        return self.beam * self._bow(x)
 
     def bow_rise(self, x):
         """Deck height above `freeboard` at x (hull frame; a float or a tensor)."""
@@ -97,6 +127,10 @@ class HullCfg:
 
     def breadth(self, x):
         """Breadth at the design waterline at x (hull frame; a float, an array or a tensor)."""
+        if self.shape == "planing":
+            wide, wet = self.chine(x), self.draft - self.keel_rise(x)
+            wet = (wet + abs(wet)) / max(math.tan(math.radians(self.deadrise)), 1e-9)            # 2 x half breadth
+            return (wide + wet - abs(wide - wet)) / 2                                            # the smaller of the two
         u = (2 * x / self.length) ** 2
         return 2 * (self.beam / 2) * (1 - u) * (1 + self.a2 * u) if self.shape == "wigley" else self.beam
 
@@ -126,11 +160,15 @@ class HullGeometry:
             inside = (ratio < 1.0) & (half > 0).expand(nx, ny, s, s)
             depth = (1 - ratio).clamp_min(0.0)                               # hull depth below the waterline at (x, y)
             depth = T * (torch.sqrt(depth) if cfg.shape == "wigley" else depth)
+        elif cfg.shape == "planing":                                         # below zero: above the waterline, in the bow
+            inside = (y.abs() < cfg.chine(x) / 2).expand(nx, ny, s, s)
+            depth = (T - cfg.keel_rise(x) - y.abs() * math.tan(math.radians(cfg.deadrise))).expand(nx, ny, s, s)
         else:
             raise ValueError(f"unknown hull shape {cfg.shape!r}")
 
         area = inside.sum((-1, -2)).to(torch.float64) * dA                   # [nx, ny] waterplane area per cell
         volume = (depth * inside).sum((-1, -2)) * dA                         # [nx, ny] design volume per cell
+        waterplane = area
         keep = area > 1e-9 * L * B
         xs = (x * inside).sum((-1, -2)) * dA / area.clamp_min(1e-30)         # area centroid of each cell
         ys = (y * inside).sum((-1, -2)) * dA / area.clamp_min(1e-30)
@@ -142,8 +180,11 @@ class HullGeometry:
         self._rise = (cfg.bow_rise(x) * inside).sum((-1, -2))[keep] * dA / area[keep]
         self.top = torch.full_like(self.bottom, cfg.freeboard) + self._rise.to(self.bottom)
 
+        if cfg.shape == "planing":                                           # columns that stand above the water displace none
+            volume = volume.clamp_min(0.0)
+            waterplane = (inside & (depth > 0)).sum((-1, -2)).to(torch.float64) * dA
         self.volume = volume[keep].sum().item()                              # design displacement [m^3]
-        self.waterplane_area = area[keep].sum().item()
+        self.waterplane_area = waterplane[keep].sum().item()
         self.mass = cfg.density * self.volume                                # floats at the design draft
         self.center_of_buoyancy = (
             (xs[keep] * volume[keep]).sum().item() / self.volume,
