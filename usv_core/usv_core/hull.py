@@ -71,7 +71,8 @@ class HullCfg:
     deadrise   "planing" only: how much the bottom rises to the sides [deg]
     bow_length  "planing" only: the bow, seen from above and from the side, is a quarter ellipse this long, the keel rising
                to the deck at the stem; None: one beam. Such a hull floats level only with com[0] at its
-               HullGeometry.center_of_buoyancy[0] (aft of midship); give it 16 x 6 columns or more
+               HullGeometry.center_of_buoyancy[0] (aft of midship); give it 16 x 6 columns or more, and at more than 3 m/s
+               AddedMassCfg(planing=PlaningCfg()): without it, boats that surfed turned over (up to 6 % in a minute at SS2-4)
     columns    (along, across) grid of buoyancy columns
     com        centre of mass in the hull frame (z measured from the design waterline)
     gyration   radii of gyration about x, y, z as fractions of (beam, length, length);
