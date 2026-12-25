@@ -107,6 +107,9 @@ The clip measures again, misses first (12 bursts redrawn from their saved depth 
 | lumps | 0.15-0.23 | 0.25 | 0.24 | 0.24 | 0.18 | inside, but so is the control: says nothing |
 | streaks | 0.07-0.22 | 0.19 | 0.19 | 0.18 | 0.80 | **match** |
 
+A new Isaac run (25 Dec, same boats and moments, but the cloud now also throws by side): life 0.18 s, grain 0.475, streaks 0.215, white 0.98, lumps 0.24; the same
+verdicts, with grain further out; its flat control also misses life (0.20 s).
+
 So 1 of 7 matches, 2 say nothing, 4 miss: one worse than before. **The look is worse too:** a thick burst now has the outline of a heap of smooth balls, where the
 ragged pattern looked like torn water, and single drops near the lens no longer darken what is behind them. More lumps (up to 64) do not cure it: an even
 ball of depth 5 or more has a sharp edge however small it is. What would: a ragged surface for each lump, as a fixed function of where a ray passes it, read by
