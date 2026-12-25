@@ -117,3 +117,10 @@ both sensors. Tried on two bursts for the look only; not built.
 
 A thick puff cut into lumps hides about half of what the even puff hides (0.97 at depth 0.05, 0.79 at 0.5, 0.58 at 2, 0.52 from 10 on), because the gaps stay open: the
 12 bursts hide 0.69 times as much at 90 degrees and 0.44 times at 47. That holds for the lidar and the camera alike.
+
+## Ragged lumps (25 Dec 2026; this paragraph written before the measures were run again)
+
+Each lump now thins out towards its edge and is torn there: one chord formula in the cloud (`interference.chord`), read by the camera and both forms of the lidar.
+Single drops, near the lens and in the pixels, darken or brighten what is behind them again; on average the picture loses what the lidar loses (`lost`), and `drawn`
+says what one picture lost. The surface (FADE 4, SWING 1.2, five sizes of waves) was the first try and stayed after a look at three moments beside the
+approved stills, with two other settings. Measured next, with nothing changed for it: the same clip measures and road scans, 8 and 16 lumps.
