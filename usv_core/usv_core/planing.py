@@ -20,7 +20,7 @@ water that is there, so it is not taken from the trim but from the buoyancy colu
                The stern runs dry only from speed / sqrt(g x its depth) = 2.5 (`DRY_STERN`); below that the loss is taken
                as the square of the speed, as Bernoulli's drop of the water behind it. So a heavy boat that is slow for
                its depth keeps its buoyancy, and there the lift is above Savitsky's formula, on purpose: with the full
-               loss a 4.5 t boat sat 15 cm deeper at 3 m/s, and the rise in Fridsma's tests at Froude 0.6 came out worse.
+               loss a 4.5 t boat sits 14 cm deeper at 4 m/s, and the rise in Fridsma's tests at Froude 0.6 came out worse.
     lift       the formula's first part, with the deadrise rule, at 0.75 lam b ahead of the end of the wet bottom
     lam        wet area of the bottom seen from below / b^2. Water piles up by pi/2 at the sides, as in Savitsky's own rule
                for the chines (Wagner 1932)
@@ -52,8 +52,9 @@ hull's own height. No lift at zero or negative angle.
 Against Fridsma's towing tank (24 hulls, calm water, Froude 0.6-1.8): trim within 12 % typically, the rise 0.01-0.03 beam low, as
 Savitsky's own method is; in regular head waves the motions near resonance are too small above Froude 1, and our hulls do not
 porpoise where seven of his did. A blind comparison with footage of one small inflatable failed: in waves that pitch it like the
-real one our boat sits 11 deg bow up and none of its bow slams fell on the real splashes. Use it for speed, trim and rise in calm
-water; its motions and slams in waves are not proven.
+real one our boat sits 11 deg bow up and none of its bow slams fell on the real splashes. Use it for trim and rise in calm water;
+its slams in waves are not proven. Its drag is too low: at Froude 1.8 by a fifth for his heavy hulls and by half for the light
+ones, at Froude 0.6 by half for the heavy ones; near Froude 0.9-1.2 it is within a sixth on average.
 
 Left out: side forces and heeling moments of planing, spray drag, steps, trim tabs. Over 15 deg the lift grows as sin(2 tau).
 """

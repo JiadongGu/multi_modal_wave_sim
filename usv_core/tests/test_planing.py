@@ -87,11 +87,12 @@ def test_lift_and_its_centre_are_savitskys(beta, tau, lam, cv):
 
 
 def test_a_deep_stern_keeps_its_buoyancy_until_it_runs_dry():
-    """4.5 t on a V bottom 2.72 m wide and 0.56 m deep: at 3 m/s its stern is still wet (speed / sqrt(g x depth) = 1.3)."""
+    """4.5 t on a V bottom 2.72 m wide and 0.56 m deep: at 4 m/s it planes by its weight, but its stern is still wet
+    (speed / sqrt(g x depth) = 1.7). Losing the buoyancy of a dry stern there would set it 10 cm down and 10 deg bow up."""
     c = HullCfg(shape="planing", length=6.1, beam=2.72, draft=0.56, freeboard=0.54, deadrise=18.0, columns=(16, 6))
     c = replace(c, com=(HullGeometry(c).center_of_buoyancy[0] - 0.15, 0.0, -0.05))
-    trim, z, _ = tow(c, [0.0, 3.0, 8.0])
-    assert abs(float(z[1] - z[0])) < 0.04 and float(trim[1] - trim[0]) < 1.0
+    trim, z, _ = tow(c, [0.0, 4.0, 8.0])
+    assert 0.0 < float(z[1] - z[0]) < 0.08 and float(trim[1]) < 7.0
     assert float(z[2] - z[0]) > 0.12
 
 

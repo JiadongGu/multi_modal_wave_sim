@@ -539,8 +539,12 @@ Listed because this is the section a hydrodynamicist should read first.
 - **Planing lift.** Everything is displacement-mode. A planing hull rises and
   its resistance collapses; that is not represented, so true planing speeds
   are unreachable. The surge drag coefficient (0.05) is explicitly labelled
-  in the code as a stand-in for this, not a measured value. (`usv_core` has a
-  planing model: `planing.py`.)
+  in the code as a stand-in for this, not a measured value. `usv_core` has a
+  planing model, off by default, for calm water only (`planing.py`): trim within
+  20 % of Fridsma's towing tank in 95 of 110 points, the rise in 39 of 110, drag
+  up to half too low. The speeds at which it takes over were chosen on the same
+  tank data it is judged on. In waves its slams are unproven (a blind comparison
+  with footage failed) and its motions are overdamped above Froude 1.
 - **Spray, air entrainment, green water.**
 - **Wind loads on the hull and superstructure.**
 
