@@ -7,12 +7,14 @@ formula, and mass and inertia are set from HullGeometry, so swapping the box for
 
 Shape: below the waterline the classic Wigley hull, y = (B/2)(1 - (2x/L)^2)(1 - (z/T)^2) for -T <= z <= 0; above it
 the waterline section carried straight up to a flat deck at z = F (freeboard), or, if the hull has a bow_freeboard, to
-a deck rising toward the stem (the line of HullCfg.bow_rise). Coordinates are about the body origin, which is the
+a deck rising toward the stem (the line of HullCfg.bow_rise). A hull of shape "planing" is drawn as its V bottom, chines,
+upright sides and cut-off stern (`planing_mesh`, on HullCfg's own lines). Coordinates are about the body origin, which is the
 centre of mass the env uses (HullCfg.com), x forward, y port, z up, in metres.
 """
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 
@@ -47,6 +49,23 @@ def wigley_mesh(length: float, beam: float, draft: float, freeboard: float, com=
     return points, quads
 
 
+def planing_mesh(hull, stations: int = 61):
+    """The same for a usv_core HullCfg of shape "planing": per station deck edge, chine, keel, chine, deck edge."""
+    points, quads = [], []
+    L, T, tan = hull.length, hull.draft, math.tan(math.radians(hull.deadrise))
+    for i in range(stations):
+        x = L / 2 - L * (1 - i / (stations - 1)) ** 2                       # closer together in the rounded bow
+        half, keel, deck = hull.chine(x) / 2, hull.keel_rise(x) - T, hull.freeboard + hull.bow_rise(x)
+        for y, z in ((half, deck), (half, keel + half * tan), (0.0, keel), (-half, keel + half * tan), (-half, deck)):
+            points.append((x - hull.com[0], y - hull.com[1], z - hull.com[2]))
+    ring = lambda i: range(5 * i, 5 * i + 5)
+    for a, b in zip(map(ring, range(stations - 1)), map(ring, range(1, stations))):
+        quads += [(a[k], a[(k + 1) % 5], b[(k + 1) % 5], b[k]) for k in range(5)]        # the last one is the deck
+    s = ring(0)
+    quads += [(s[4], s[3], s[1], s[0]), (s[3], s[2], s[2], s[1])]                         # the stern
+    return points, quads
+
+
 def mesh_volume(points, quads) -> float:
     """Volume enclosed by a closed quad surface (divergence theorem, triangles fanned from each quad's first vertex)."""
     v = 0.0
@@ -61,11 +80,15 @@ def wigley_usd(hull, name: str | None = None) -> str:
     """Write the hull of a usv_core HullCfg as a USD mesh (once; cached by its dimensions) and return the path."""
     L, B, T, F, bow = hull.length, hull.beam, hull.draft, hull.freeboard, hull.bow_freeboard
     sheer = "" if bow is None else f"_bow{bow:g}"
-    name = name or f"wigley_v2_{L:g}x{B:g}x{T:g}x{F:g}_com{hull.com[2]:g}{sheer}".replace(".", "p")
+    planing = getattr(hull, "shape", "wigley") == "planing"
+    if planing:
+        nose = B if hull.bow_length is None else hull.bow_length
+        sheer += f"_v{hull.deadrise:g}_nose{nose:g}_comx{hull.com[0]:g}".replace("-", "m")
+    name = name or f"{'planing' if planing else 'wigley_v2'}_{L:g}x{B:g}x{T:g}x{F:g}_com{hull.com[2]:g}{sheer}".replace(".", "p")
     path = CACHE / f"{name}.usda"
     if path.exists():
         return str(path)
-    points, quads = wigley_mesh(L, B, T, F, hull.com, bow_freeboard=bow)
+    points, quads = planing_mesh(hull) if planing else wigley_mesh(L, B, T, F, hull.com, bow_freeboard=bow)
     CACHE.mkdir(parents=True, exist_ok=True)
     pts = ", ".join(f"({x:.5f}, {y:.5f}, {z:.5f})" for x, y, z in points)
     idx = ", ".join(str(i) for q in quads for i in q)

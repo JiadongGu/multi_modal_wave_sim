@@ -34,7 +34,10 @@ Acceleration        forces that need it are solved, not lagged: (M + A) a = ever
                     Stable when the water weighs more than the boat.
 At speed            U in U d(m v)/dx stops growing at Froude 0.4 (3.1 m/s for the 6.1 m boat), the fastest it was
                     checked at. Strip theory is for slow ships: left to grow, the term tips a boat that surfs at
-                    6-7 m/s nose first under the sea.
+                    6-7 m/s nose first under the sea. With `planing` the measured lift takes over instead.
+Cut-off stern       ("planing" hulls) the flow leaves its edge at any speed, so it gets no momentum back there: the end
+                    term of Salvesen, Tuck & Faltinsen.
+Planing             `AddedMassCfg(planing=PlaningCfg())`: planing.py. Only for "planing" hulls.
 Left out            added mass in surge, sway, roll and yaw, and full diffraction.
 
 It remembers the lagged wave force, so call it once per physics step, and reset() boats that restart.
@@ -50,15 +53,18 @@ import torch
 
 from .conventions import BodyState, Wrench, quat_to_matrix
 from .damping import DampingCfg, derived_coefficients
-from .hull import HullGeometry
-from .model import HullModel, ModelContext
+from .hull import ColumnBuoyancy, HullGeometry
+from .model import Composite, HullModel, ModelContext
+from .planing import PlaningCfg, PlaningLift
 
 
 @dataclass
 class AddedMassCfg:
-    """stations  sections along the hull"""
+    """stations  sections along the hull
+    planing   the lift of a fast hull with a cut-off stern (planing.py); None: off"""
 
     stations: int = 12
+    planing: PlaningCfg | None = None
 
 
 def without_heave_pitch(geometry: HullGeometry, cfg: DampingCfg) -> DampingCfg:
@@ -130,6 +136,16 @@ def section_coefficients(y: np.ndarray, z: np.ndarray, omega: float, density: fl
     return float(force.real), float(omega * force.imag)
 
 
+def _v_section(half: float, chine: float, depth: float) -> tuple[np.ndarray, np.ndarray]:
+    """Outline of a V bottom with upright sides from the keel up to the waterline, `depth` above the keel."""
+    z = np.linspace(0, min(depth, chine), 13)
+    y = half * z / chine
+    if depth > chine:
+        side = np.linspace(chine, depth, 13)[1:]
+        y, z = np.r_[y, half + 0 * side], np.r_[z, side]
+    return y, z - depth
+
+
 class AddedMass(HullModel):
     """`model` (buoyancy, drag, thrust, ...) with the water's inertia, wave making and slams added. See the module text.
 
@@ -147,8 +163,8 @@ class AddedMass(HullModel):
         n, L, T, rho = self.cfg.stations, c.length, c.draft, c.density
         edges = np.linspace(-1, 1, n + 1)
         x, dx = (edges[1:] + edges[:-1]) / 2, L / n
-        wedge = c.shape == "wedge"
-        b = c.breadth(x * L / 2) * np.ones(n)
+        wedge, planing = c.shape == "wedge", c.shape == "planing"
+        b = (c.chine if planing else c.breadth)(x * L / 2) * np.ones(n)
         # 3D: share of the strip's water kept at x, p + r x^2, with p and r such that an ellipsoid (b^2 ~ 1 - x^2) gets
         # both its heave and its pitch added mass right. A wedge is a 2D section: all of it.
         heave, pitch = (1.0, 1.0) if wedge else ellipsoid_ratios(L, c.beam, T)
@@ -160,15 +176,27 @@ class AddedMass(HullModel):
         u = np.cos(np.linspace(0, math.pi / 2, 25))                                              # depth / T, keel first
         half = 1 - u if wedge else 1 - u * u
         stiffness, omega, done = rho * c.gravity * geometry.waterplane_area, math.sqrt(c.gravity / T), {}
+        if planing:                                                                              # each section its own depth
+            tan, rise = math.tan(math.radians(c.deadrise)), c.keel_rise(x * L / 2)
+            chine, own = np.maximum(b / 2 * tan, 0.005 * b), np.maximum(T - rise, 0.0)           # flat: a hair
+            wet = np.minimum(pile_up(np.full(n, math.radians(c.deadrise))) * own / chine, 1.0)   # as `wet()` has it at rest
         for _ in range(40):
-            for width in set(np.round(b, 9)):
-                done[width] = section_coefficients(width / 2 * half, -u * T, omega, rho, c.gravity)
-            slow, waves = (np.array([done[w][i] for w in np.round(b, 9)]) * dx for i in (0, 1))
+            if planing:
+                done = {j: section_coefficients(*_v_section(b[j] / 2, chine[j], own[j]), omega, rho, c.gravity)
+                        if wet[j] > 0.02 else (0.0, 0.0) for j in range(n)}
+            else:
+                for width in set(np.round(b, 9)):
+                    done[width] = section_coefficients(width / 2 * half, -u * T, omega, rho, c.gravity)
+            slow, waves = (np.array([done[w][i] for w in (range(n) if planing else np.round(b, 9))]) * dx for i in (0, 1))
             slow = slow * keep
             last, omega = omega, math.sqrt(stiffness / (self.mass + slow.sum()))
             if abs(omega / last - 1) < 1e-4:
                 break
-        lag = np.maximum(m - slow, 0.0) / waves                                                  # [s]
+        if planing:                                                      # for the whole breadth, as m: `wet()` takes its share
+            taper = np.diff(np.r_[slow[0], (slow[1:] + slow[:-1]) / 2, 0.0]) / dx                # nothing ends at the stern
+            dry = wet <= 0.02
+            slow, waves = (np.where(dry, f, v / np.maximum(wet, 0.02) ** 2) for f, v in ((m, slow), (0.0, waves)))
+        lag = np.maximum(m - slow, 0.0) / (np.where(waves > 0, waves, 1.0) if planing else waves)  # [s]
         self.heave_period, self.wave_number = 2 * math.pi / omega, omega * omega / c.gravity
         deadrise = np.arctan((2 if wedge else 1) * T / b)                                        # at the keel
         ends = np.r_[0.0, (slow[1:] + slow[:-1]) / 2, 0.0]
@@ -179,6 +207,19 @@ class AddedMass(HullModel):
                    "deck": T + c.freeboard + np.asarray(c.bow_rise(torch.as_tensor(x * L / 2))) * np.ones(n)}
         self._k["point"] = np.stack([self._k["x"], 0 * x, 0 * x - self.full * T - c.com[2]], -1)  # where the water is asked
         self._keel = -T * (1 - self.full)                                                        # the keel below that point
+        self.planing = None if self.cfg.planing is None else PlaningLift(geometry, self.cfg.planing, self._k["x"], dx)
+        if planing:
+            mean = np.where(own > chine, own - chine / 2, own / 2)                               # depth, on average, at rest
+            self._k["point"][:, 2] = rise - T + own - mean - c.com[2]
+            slope = (c.draft + c.freeboard) * np.gradient(1 - b / c.beam, dx)                    # of the keel, in the bow
+            self._k |= {"dslow": taper, "deck": self._k["deck"] - rise, "keel": mean - own, "chine_height": chine, "rise": rise,
+                        "gamma": pile_up(np.full(n, math.radians(c.deadrise))), "rest": np.maximum(own, 0.1 * T),
+                        "wide": b / c.beam, "slope": np.minimum(slope, 1.0)}
+        if self.planing is not None:
+            found = [m for m in model.models.values() if type(m) is ColumnBuoyancy] if type(model) is Composite else []
+            if len(found) != 1:
+                raise ValueError("planing changes the buoyancy, so AddedMass must wrap a Composite with one ColumnBuoyancy")
+            self._lifts = next(name for name, m in model.models.items() if m is found[0])
         self._cache: dict = {}
         self._waves_now: torch.Tensor | None = None                                              # [N, S] lagged wave force
 
@@ -200,6 +241,10 @@ class AddedMass(HullModel):
     def wet(self, h: torch.Tensor, k: dict) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """For each section under water to height h above the keel: (share of its added mass, how fast that grows with h,
         share of its breadth in still water)."""
+        if self.geo.cfg.shape == "planing":
+            s = h / k["chine_height"]
+            p = (k["gamma"] * s).clamp(max=1.0)
+            return p * p, 2 * p * (p < 1) * k["gamma"] / k["chine_height"], s.clamp(max=1.0)
         s = h / self.geo.cfg.draft
         p = (k["gamma"] * s).clamp(max=1.0)                                      # water piled up at the sides
         s = s.clamp(max=1.0)
@@ -210,7 +255,12 @@ class AddedMass(HullModel):
         return c * c, 2 * c * dc * (p < 1) * k["gamma"] / self.geo.cfg.draft, still
 
     def wrench(self, state: BodyState, ctx: ModelContext) -> Wrench:
-        dt, k, w = ctx.dt, self._constants(state.device, state.pos.dtype), self.model.wrench(state, ctx)
+        dt, k = ctx.dt, self._constants(state.device, state.pos.dtype)
+        if self.planing is None:
+            w = self.model.wrench(state, ctx)
+        else:
+            parts = {name: m.wrench(state, ctx) for name, m in self.model.models.items()}
+            w = sum(parts.values(), Wrench.zeros(state.num_envs, state.device, state.pos.dtype))
         R, x = quat_to_matrix(state.quat), k["x"]                                                # [N, 3, 3] body to world
         pitch_axis, up = R[..., 1], R[..., 2]                                                    # [N, 3] the hull's vertical
         point = state.pos[:, None, :] + k["point"] @ R.transpose(-1, -2)                         # [N, S, 3]
@@ -220,16 +270,33 @@ class AddedMass(HullModel):
         else:
             eta, felt, flow, flow_rate = ctx.sea.motion(point, ctx.t)
         flow_rate = (flow_rate @ up[..., None])[..., 0]                                          # [N, S] along `up`
-        deep = ((eta - point[..., 2]) / up[:, 2:3].clamp_min(0.2) - self._keel).clamp_min(0.0)    # along the hull's axis
+        deep = (eta - point[..., 2]) / up[:, 2:3].clamp_min(0.2) - k.get("keel", self._keel)      # along the hull's axis
+        line, deep = deep, deep.clamp_min(0.0)
         h = torch.minimum(deep, k["deck"])
         share, growth, breadth = self.wet(h, k)
+        if self.geo.cfg.shape == "planing":                              # a trimmed V may get wet to the chines within one section
+            step = self.geo.cfg.length / x.numel()
+            along_keel = torch.gradient(line, spacing=step, dim=1)[0]
+            d = (along_keel.abs() * step / 2).clamp_min(1e-3 * self.geo.cfg.beam)
+            growth = (self.wet((h + d).clamp_min(0.0), k)[0] - self.wet((h - d).clamp_min(0.0), k)[0]) / (2 * d)
 
         # the hull's speed through the water at each section, in its own axes: ahead U, to port, up v [N, S]
         (p, q), through = (state.ang_vel[:, None, :] @ R)[:, 0, :2, None].unbind(1), (state.lin_vel[:, None, :] - flow) @ R
         ahead, aside, v = through[..., 0], through[..., 1], through[..., 2] - q * x
         U = ahead.clamp(-self.fastest, self.fastest)
         m = k["m"] * share
+        fast, left = 0.0, 1.0                                                                    # planing's share; buoyancy left
+        if self.planing is not None:
+            fast = self.planing.share(ahead, deep - h)
+            bottom = v - ahead * k["slope"]                                                      # the bow's keel is not level
+            extra, left = self.planing(fast, k, h, ahead, bottom, p, dt, parts[self._lifts], R)
+            w, U = w + extra, U + fast * (ahead - U)
         rate = k["m"] * growth * (-v).clamp_min(0.0) + k["plate"] * (h >= k["deck"]) * v.abs()   # slam: entering only
+        slam = 0.0
+        if self.planing is not None:                                     # only what is not the hull's steady passage
+            grows = ahead * (along_keel + k["slope"]) - v
+            steep = fast * k["m"] * growth * grows.clamp_min(0.0) * (bottom < 0)
+            rate, slam = (1 - fast) * rate + steep, steep * (bottom - v)
         over = deep - h                                                                          # water above the deck
         wave = k["waves"] * share * v * torch.exp(-2 * self.wave_number * over)                  # follows v after `lag`
         if dt > 0:
@@ -243,9 +310,13 @@ class AddedMass(HullModel):
         along = torch.gradient(v, spacing=self.geo.cfg.length / x.numel(), dim=1)[0]             # dv/dx
         shed = U * k["dslow"]
         shed = torch.where((over > 0) & (shed > 0), 0.0, shed)                                   # see "Deck under water"
-        known = (-m * (q * ahead + q * U - p * aside - flow_rate) - rate * v - wave * (h > 0)
-                 + share * (shed * v - U * (k["m"] - k["slow"]) * along) + k["lift"] * breadth * (felt - eta)
-                 * h / deep.clamp_min(1e-6))                                     # deck under: only its own height's worth
+        passing, fade = share * (shed * v - U * (k["m"] - k["slow"]) * along), k["lift"] * breadth * (felt - eta)
+        if self.geo.cfg.shape == "planing":                                      # the taper is that of the hull at rest
+            passing = (h / k["rest"]).clamp(max=1.0) * shed * v - share * U * (k["m"] - k["slow"]) * along
+        if self.planing is not None:
+            passing, wave, fade = (1 - fast) * passing, (1 - fast) * wave, left * fade
+        known = (-m * (q * ahead + q * U - p * aside - flow_rate) - rate * v - slam - wave * (h > 0)
+                 + passing + fade * h / deep.clamp_min(1e-6))                    # deck under: only its own height's worth
 
         force = (w.force * up).sum(-1) - self.mass * self.geo.cfg.gravity * up[:, 2] + known.sum(-1)
         torque = (w.torque * pitch_axis).sum(-1) - (x * known).sum(-1)
