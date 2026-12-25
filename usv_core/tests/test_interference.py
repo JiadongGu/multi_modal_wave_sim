@@ -10,7 +10,7 @@ import torch
 from usv_core import (Autopilot, AutopilotCfg, BodyState, DampingCfg, FlatWater, HullGeometry, SineWaveField, WaveComponents,
                       cruise_command, quat_from_euler, sea_state)
 from usv_core.conventions import body_to_world, world_to_body
-from usv_core.interference import LIMITS, SprayCfg, SprayCloud, _fly
+from usv_core.interference import LIMITS, SprayCfg, SprayCloud, _fly, chord, kept
 
 from .sim6dof import EGO, KW, THRUST, Boats
 
@@ -408,7 +408,7 @@ def test_spray_grows_with_sea_and_speed_and_stops_running_with_the_waves(cells):
 def test_lumps_are_the_puff_cut_up(lumps):
     """All of its water, the same middle of mass, wholly inside it; uneven in size and in water; no puff wider or, seen whole, hiding more."""
     n, p = 4, 96
-    c = SprayCloud(HULL, n, SprayCfg(lumps=lumps), dtype=torch.float64)
+    c = SprayCloud(HULL, n, SprayCfg(lumps=lumps, ragged=0.0), dtype=torch.float64)
     c.mass[:], c.drop[:] = 0.5, 1e-3
     c.radius[:], c.pos[:] = 0.2 + torch.rand(n, p, dtype=torch.float64), torch.randn(n, p, 3, dtype=torch.float64) * 5
     b = c.balls()
@@ -437,10 +437,37 @@ def test_lumps_are_the_puff_cut_up(lumps):
     assert torch.allclose((after.pos - c.pos[:, :, None]), 1.5 * off, atol=1e-9) and torch.allclose(after.radius, 1.5 * b.radius)
 
 
+def test_a_ragged_surface_keeps_the_water_and_the_outline():
+    """Rays side by side through lumps, from many directions: nothing beyond the ball, never more than its chord, soft and uneven at the edge, and
+    on average all of the water; the same ray the same way every time, and the surface moves and grows with the lump."""
+    g, kw, n = torch.Generator().manual_seed(5), {"dtype": torch.float64}, 400
+    way, x = torch.randn(n, 3, generator=g, **kw), (torch.arange(61, **kw) - 30) / 28
+    way = way / way.norm(dim=-1, keepdim=True)
+    side = torch.linalg.cross(way, way.roll(1, -1))
+    side = side / side.norm(dim=-1, keepdim=True)
+    y, x = (v.reshape(-1, 1, 1) for v in torch.meshgrid(x, x, indexing="ij"))
+    u = x * side + y * torch.linalg.cross(way, side)                                                # [rays, lumps, 3]
+    b, phase = u.norm(dim=-1), 20 * torch.rand(n, generator=g, **kw)
+    lengths = {}
+    for ragged in (0.0, 0.3, 1.0, 2.0):
+        near, far = chord(4.0 * way - u, way, torch.ones(1, **kw), torch.full((1,), 60.0, **kw), phase, ragged)
+        lengths[ragged] = (far - near).clamp_min(0.0)
+        assert not bool(lengths[ragged][b > 1 + 1e-9].any()) and bool((lengths[ragged] <= lengths[0.0] + 1e-12).all())
+        water = lengths[ragged].sum(0) / lengths[0.0].sum(0) / kept(ragged)
+        assert abs(float(water.mean()) - 1) < 0.03 and float(water.std()) < 0.35, (ragged, float(water.mean()), float(water.std()))
+    edge = (lengths[1.0] / lengths[0.0].clamp_min(1e-9))[(b > 0.8) & (b < 0.95)]
+    assert float(edge.mean()) < 0.2 and float(edge.std() / edge.mean()) > 0.5
+    moved = chord(3.0 * (4.0 * way - u) + 5.0 * way, way, torch.full((1,), 3.0, **kw), torch.full((1,), 60.0, **kw), phase, 1.0)
+    assert torch.allclose((moved[1] - moved[0]).clamp_min(0.0), 3.0 * lengths[1.0], atol=1e-6)
+    for bad in (-0.1, 2.1, float("nan")):
+        with pytest.raises(ValueError):
+            SprayCfg(ragged=bad)
+
+
 def test_lumps_change_only_what_is_seen():
-    """The same slams with 1 and 16 lumps: every number of the cloud the same, bit for bit; a puff keeps its lumps while it flies, and the
+    """The same slams with 1 even and 16 ragged lumps: every number of the cloud the same, bit for bit; a puff keeps its lumps while it flies, and the
     next one in its slot gets others."""
-    clouds = [SprayCloud(HULL, 32, SprayCfg(lumps=k), seed=4) for k in (1, 16)]
+    clouds = [SprayCloud(HULL, 32, SprayCfg(lumps=k, ragged=e), seed=4) for k, e in ((1, 0.0), (16, 1.0))]
     sea, before, kept, new = FlatWater(32), None, 0, 0
     for i in range(240):
         t = i / 30

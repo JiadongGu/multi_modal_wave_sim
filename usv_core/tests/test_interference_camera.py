@@ -96,9 +96,9 @@ def test_no_spray_and_a_dry_lens_change_nothing():
     assert torch.equal(v.rgb[0], picture[0]) and torch.equal(v.rgb[2], picture[2]) and not torch.equal(v.rgb[1], picture[1])
 
 
-def spray(depth, x, y, r, n, lumps, drop=1e-3, dev="cpu"):
+def spray(depth, x, y, r, n, lumps, drop=1e-3, dev="cpu", ragged=1.0):
     """One puff ahead of each of n cameras, as a SprayCloud holds it: boat i, slot i, so each its own lumps."""
-    c = SprayCloud(HullCfg(), n, SprayCfg(lumps=lumps, puffs=12, fingers=1), device=dev)
+    c = SprayCloud(HullCfg(), n, SprayCfg(lumps=lumps, ragged=ragged, puffs=12, fingers=1), device=dev)
     c.radius[range(n), range(n)], c.drop[range(n), range(n)] = r, drop
     c.mass[range(n), range(n)] = depth * math.pi * c.hull.density * drop * r ** 2 / 4.5
     c.pos[range(n), range(n)] = torch.tensor([x, y, 0.2], device=dev)
@@ -108,8 +108,9 @@ def spray(depth, x, y, r, n, lumps, drop=1e-3, dev="cpu"):
 
 
 @pytest.mark.parametrize("wide", [47.0, 90.0])
-@pytest.mark.parametrize("lumps, dev", [(1, "cpu"), (8, "cpu"), *(pytest.param(k, "cuda", marks=CUDA.marks) for k in (1, 8, 16))])
-def test_camera_and_lidar_lose_the_same_light_ray_by_ray(lumps, wide, dev):
+@pytest.mark.parametrize("lumps, ragged, dev", [(1, 0.0, "cpu"), (8, 1.0, "cpu"),
+                                                *(pytest.param(k, e, "cuda", marks=CUDA.marks) for k, e in ((1, 0.0), (8, 1.0), (16, 1.0), (16, 2.0)))])
+def test_camera_and_lidar_lose_the_same_light_ray_by_ray(lumps, ragged, wide, dev):
     """Default settings: thin to the thickest of our bursts, far, near, around the camera, at the side of the picture; whole, or cut by a wall
     at its middle, just behind its front, or behind its middle. Each ray on its own, and all of a picture together. (Rays that graze a ball as
     thick as a wall are at the edge of float32: up to 1 in 10,000 may differ by more than 0.01.)"""
@@ -121,7 +122,7 @@ def test_camera_and_lidar_lose_the_same_light_ray_by_ray(lumps, wide, dev):
     d = (d / slant[:, None] @ quat_to_matrix(turn)[0].T).expand(n, -1, 3)
     for depth in (0.5, 5.0, 144.0, 440.0):
         for ahead, aside, r in ((12.0, 5.0, 0.3), (5.0, 2.0, 1.0), (2.2, 0.0, 1.0), (1.2, 0.3, 1.0), (0.5, 0.0, 1.0), (0.4, 0.1, 0.2)):
-            c, reach = spray(depth, ahead, aside, r, n, lumps, dev=dev), math.hypot(ahead, aside)
+            c, reach = spray(depth, ahead, aside, r, n, lumps, dev=dev, ragged=ragged), math.hypot(ahead, aside)
             for wall in (20.0, reach, max(reach - 0.8 * r, 0.06), reach + 0.5 * r):
                 far = torch.full((n, H, W), wall, device=dev)
                 beam = cross(torch.zeros(n, 3, device=dev), d, wall * slant.expand(n, -1), c, 0.5, 1.5, 40.0)
@@ -135,14 +136,20 @@ def test_camera_and_lidar_lose_the_same_light_ray_by_ray(lumps, wide, dev):
     assert seen > 50
 
 
-def test_what_the_picture_loses_is_what_lost_says():
-    """The share of a white wall's light that no longer shows, against a black one: near drops and grain do not hide anything of their own."""
+def test_what_the_picture_loses_is_what_drawn_says_and_on_average_lost():
+    """The share of a white wall's light that no longer shows, against a black one. Near drops and grain move it about, they do not add to it."""
     c = spray(3.0, 1.2, 0.0, 1.0, 1, 8)
     pictures = [look(c, rgb=torch.full((1, H, W, 3), v), light=torch.full((3,), 0.1)) for v in (0.0, 250.0)]
     light = [(v.rgb[0, H // 3:, :, 0].double() / 255) ** ic.GAMMA for v in pictures]
     through = (light[1] - light[0]) / (250 / 255) ** ic.GAMMA
-    lost = pictures[0].lost[0, H // 3:].double()
-    assert float((1 - through - lost).abs().max()) < 1e-4 and float(lost.std()) > 0.1 and float(light[0].std()) > 0.01
+    drawn = pictures[0].drawn[0, H // 3:].double()
+    assert float((1 - through - drawn).abs().max()) < 1e-4 and float(light[0].std()) > 0.01
+    for depth, x, r in ((0.3, 0.7, 0.6), (3.0, 1.2, 1.0), (30.0, 3.0, 1.0)):                                # drops all around, and far away
+        c = spray(depth, x, 0.0, r, 1, 8)
+        views = [look(c, seed=s) for s in range(40)]
+        lost, drawn = views[0].lost[0].double(), torch.stack([v.drawn[0].double() for v in views])
+        assert all(torch.equal(v.lost, views[0].lost) for v in views) and float((drawn[0] - lost).abs().max()) > 0.02
+        assert abs(float(drawn.mean() / lost.mean()) - 1) < 0.03, (depth, float(drawn.mean() / lost.mean()))
 
 
 def test_thick_spray_has_light_and_shade():

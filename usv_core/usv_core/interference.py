@@ -3,7 +3,7 @@
     cloud = SprayCloud(hull_cfg, num_boats, device=...)
     cloud.step(state, sea, t, dt, wind)          # after every physics or control step; state and sea at time t
     cloud.reset(ids)                             # boats that start again or were moved
-    cloud.balls()                                # the same puffs as sensors see them: each one a handful of smaller even balls
+    cloud.balls()                                # the same puffs as sensors see them: each one a handful of smaller ragged balls
 
 The cloud is a fixed pool of puffs per boat. A puff is a ball of air holding drops of ONE size: position, velocity, radius,
 water mass, drop diameter, age. mass 0 = empty slot, ignore the rest of it. Positions are env-local and must not jump: give
@@ -47,11 +47,16 @@ its centre meets the water, and is dropped as too thin when it takes less than `
 Ledger [kg per boat]: thrown = in_air() + landed + thinned. A burst that finds the pool full replaces the thinnest puffs; that
 water counts in `thinned` and, on its own, in `crowded`. How hard each boat slammed is kept in slam, closing, slams.
 
-Lumps. Real spray is uneven, an even ball is not. So for whoever looks at it a puff is `lumps` smaller even balls (`split`): uneven in size
+Lumps. Real spray is uneven, an even ball is not. So for whoever looks at it a puff is `lumps` smaller balls (`split`): uneven in size
 and in water, wholly inside the puff, together FILL of its volume and all of its water, their middle of mass on its own. Each puff keeps
 its lumps from birth to landing (`kind`); they move and grow with it. This changes only what is seen: paths, ledger and landing know
-nothing of it, and lumps = 1 gives the even puff. Uneven water hides less than even water: gaps stay open. How uneven a puff of bow
-spray is, nobody has measured: FILL and the two spreads are ours.
+nothing of it, and lumps = 1, ragged = 0 gives the even puff. Uneven water hides less than even water: gaps stay open. How uneven a puff
+of bow spray is, nobody has measured: FILL, the two spreads and the surface are ours, the surface chosen by eye.
+Surface. A lump is thinner towards its edge, and torn: a ray that passes its middle at u (in radii, a vector) crosses exp(-ragged w) of the
+even ball's chord, w = FADE u^2 + SWING n(u) and at least 0 (`wear`; n: waves of OCTAVES sizes, other ones for each lump). So a lump never
+reaches beyond its ball, and its water is packed tighter by 1 / `kept`, the mean share of the chord that is left. `chord` is the one
+formula for this; every sensor uses it (the Warp kernel of the lidar in its own copy, held to it by a test) and adds no edge of its own.
+A ray sees one outline: the lump is a shape for each direction, not one solid, so its water differs a little from side to side.
 
 Numbers. Nobody has measured the water a 6 m boat throws, so each boat draws its own values from the wide ranges in SprayCfg
 (again at each reset). Read, the parts used: [1] Oliver 2002, Water entry and related problems, Oxford thesis. [2] Wagner 1933,
@@ -85,6 +90,9 @@ STRIP = (0.15, 0.45)                                    # where the spray leaves
 SHARES = (0.35, 0.30, 0.20, 0.12, 0.03)                 # water in the puffs of a streak, large drops first (numerical choice)
 SUBSTEPS = (0.06, 0.24, 0.70)                           # parts of a step: drops are slowed most in the first milliseconds
 FILL, KINDS = 0.5, 256                                  # volume of a puff's lumps / its own (overlaps counted twice); ways to lie, drawn once
+FADE, SWING, OCTAVES = 4.0, 1.2, 5                       # surface of a lump: how it thins outwards, how torn it is, sizes of waves
+WAVES = 4.0                                             # [rad per radius of the lump] of the largest; each next is half as long and as high
+TURN = ((0.36, 0.48, -0.80), (-0.80, 0.60, 0.00), (0.48, 0.64, 0.60))         # a rotation from each size of waves to the next
 LUMP_SIZE, LUMP_WATER, LUMP_MOST = 0.3, 0.7, 0.7        # std of ln(radius) and of ln(water per m^3) among lumps; largest radius / the puff's
 
 # what each setting may be; the ranges drawn from must lie inside
@@ -123,7 +131,8 @@ class SprayCfg:
                                                         # moves along, 0.18 and up [7]
     gust: tuple[float, float] = (0.06, 0.16)            # turbulence / wind speed at sea, 2-10 m up in 5-20 m/s [8]
     thin: float = 0.01                                  # share of the light below which a puff no longer matters
-    lumps: int = 8                                      # balls a sensor sees in each puff; 1: one even ball
+    lumps: int = 8                                      # balls a sensor sees in each puff; 1: one ball
+    ragged: float = 1.0                                 # how thin and torn they are towards the edge; 0: even balls with a sharp edge
 
     def __post_init__(self) -> None:
         for name, (lo, hi) in LIMITS.items():
@@ -136,14 +145,60 @@ class SprayCfg:
             raise ValueError("bow_station must be within 0 to 0.5, drop_spread within 0 to 2, thin within 0 to 1")
         if not 1 <= self.lumps <= 64:
             raise ValueError(f"lumps must be within 1 to 64, got {self.lumps}")
+        if not 0 <= self.ragged <= 2:
+            raise ValueError(f"ragged must be within 0 to 2, got {self.ragged}")
 
 
 class Balls(NamedTuple):
-    """Even balls of drops, [N, P, lumps] and the place [.., 3]: lumps of puff p in row p; their drops are the puff's."""
+    """Balls of drops, [N, P, lumps] and the place [.., 3]: lumps of puff p in row p; their drops are the puff's. Trace them with `chord`."""
 
     pos: torch.Tensor
     radius: torch.Tensor
-    depth: torch.Tensor                                 # optical depth across the middle
+    depth: torch.Tensor                                 # optical depth across all of the diameter
+    phase: torch.Tensor                                 # which waves its surface has
+    ragged: float                                       # 0: even balls
+
+
+def wear(u, phase):
+    """w of the top of the file for rays that pass at u [M, 3], in radii, the middle of lumps with these phases [M]."""
+    p, n, high = WAVES * u + phase[:, None] * u.new_tensor([1.0, 1.7, 2.3]), 0.0, 1.0
+    turn = u.new_tensor(TURN)
+    for _ in range(OCTAVES):
+        a, b, c = p.unbind(-1)
+        n = n + high * (torch.sin(a) * torch.cos(b) + torch.sin(b) * torch.cos(c) + torch.sin(c) * torch.cos(a))
+        p, high = 2 * p @ turn.T, high / 2
+    return (FADE * u.square().sum(-1) + SWING * n).clamp_min(0.0)
+
+
+def chord(to, d, radius, limit, phase, ragged: float):
+    """Where rays from a sensor are inside balls: from, to [m], from 0 up to `limit`; nothing if from >= to. to: ball - sensor [.., 3], d: unit
+    directions [.., 3], shapes that broadcast."""
+    along = (to * d).sum(-1)
+    gap = to - along[..., None] * d
+    half = (radius.square() - gap.square().sum(-1)).clamp_min(0.0).sqrt()
+    if ragged > 0:
+        met = half > 0
+        r, f = radius.expand(half.shape)[met], phase.expand(half.shape)[met]
+        half[met] = half[met] * torch.exp(-ragged * wear(gap[met] / r[:, None], f))
+    return (along - half).clamp_min(0.0), torch.minimum(along + half, limit)
+
+
+@lru_cache(maxsize=32)
+def kept(ragged: float) -> float:
+    """Mean share of an even ball's water that is left when only its chords are cut: over 256 lumps, each from its own side."""
+    if ragged == 0:
+        return 1.0
+    g, kw = torch.Generator().manual_seed(2), {"dtype": torch.float64}
+    way = torch.randn(256, 3, generator=g, **kw)
+    way = way / way.norm(dim=-1, keepdim=True)
+    side = torch.linalg.cross(way, way.roll(1, -1) + 0.1)
+    side = side / side.norm(dim=-1, keepdim=True)
+    x = (torch.arange(41, **kw) - 20) / 20.5
+    x, y = (v.reshape(-1, 1, 1) for v in torch.meshgrid(x, x, indexing="ij"))
+    u = x * side + y * torch.linalg.cross(way, side)                                    # [rays, lumps, 3]
+    phase = 20 * torch.rand(256, generator=g, **kw).expand(len(u), -1)
+    even = (1 - u.square().sum(-1)).clamp_min(0.0).sqrt()
+    return float((even * torch.exp(-ragged * wear(u.reshape(-1, 3), phase.reshape(-1)).view_as(even))).sum() / even.sum())
 
 
 @lru_cache(maxsize=32)
@@ -162,15 +217,17 @@ def _lumps(lumps: int, device: torch.device, dtype: torch.dtype):
     for _ in range(300):                                                                # middle of mass to 0, then back inside
         place = place - (place * water[..., None]).sum(1, keepdim=True)
         place = place * (room / place.norm(dim=-1).clamp_min(1e-9)).clamp(max=1.0)[..., None]
-    return tuple(v.to(device, dtype) for v in (place, size, water / size ** 2))
+    phase = 20 * torch.rand(KINDS, lumps, generator=g, **kw)
+    return tuple(v.to(device, dtype) for v in (place, size, water / size ** 2, phase))
 
 
-def split(pos, radius, depth, kind, lumps: int) -> Balls:
-    """Puffs pos [N, P, 3], radius, depth [N, P] as `lumps` even balls each. kind [N, P]: which of the KINDS ways each puff's lie."""
+def split(pos, radius, depth, kind, lumps: int, ragged: float = 0.0) -> Balls:
+    """Puffs pos [N, P, 3], radius, depth [N, P] as `lumps` balls each. kind [N, P]: which of the KINDS ways each puff's lie."""
     if lumps == 1:
-        return Balls(pos[:, :, None], radius[..., None], depth[..., None])
-    place, size, share = (v[kind] for v in _lumps(lumps, pos.device, pos.dtype))
-    return Balls(pos[:, :, None] + radius[..., None, None] * place, radius[..., None] * size, depth[..., None] * share)
+        phase = torch.zeros_like(radius) if ragged == 0 else 0.08 * kind.to(radius)
+        return Balls(pos[:, :, None], radius[..., None], depth[..., None] / kept(ragged), phase[..., None], ragged)
+    place, size, share, phase = (v[kind] for v in _lumps(lumps, pos.device, pos.dtype))
+    return Balls(pos[:, :, None] + radius[..., None, None] * place, radius[..., None] * size, depth[..., None] * share / kept(ragged), phase, ragged)
 
 
 def balls(cloud) -> Balls:
@@ -252,8 +309,8 @@ class SprayCloud:
         return 4.5 * self.mass / (math.pi * self.hull.density * (self.drop * self.radius**2).clamp_min(1e-12))
 
     def balls(self) -> Balls:
-        """The puffs as sensors see them: `lumps` even balls each, the same ones from birth to landing."""
-        return split(self.pos, self.radius, self.depth(), self.kind, self.cfg.lumps)
+        """The puffs as sensors see them: `lumps` balls each, the same ones from birth to landing."""
+        return split(self.pos, self.radius, self.depth(), self.kind, self.cfg.lumps, self.cfg.ragged)
 
     def reset(self, ids=None) -> None:
         """Clear these boats (None: all): no puffs, ledger at zero, new numbers drawn, no slam on the first step after."""
