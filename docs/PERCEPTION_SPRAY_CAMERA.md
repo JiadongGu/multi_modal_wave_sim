@@ -124,3 +124,18 @@ Each lump now thins out towards its edge and is torn there: one chord formula in
 Single drops, near the lens and in the pixels, darken or brighten what is behind them again; on average the picture loses what the lidar loses (`lost`), and `drawn`
 says what one picture lost. The surface (FADE 4, SWING 1.2, five sizes of waves) was the first try and stayed after a look at three moments beside the
 approved stills, with two other settings. Measured next, with nothing changed for it: the same clip measures and road scans, 8 and 16 lumps.
+
+**Result.** Misses first (the same 12 boats and moments, new Isaac runs, 20 views; the kept setting is 16 lumps):
+
+| Measure | Real | 16 lumps | 8 lumps | Flat control | Verdict for 16 |
+|---|---|---|---|---|---|
+| life | 0.32-0.64 s | 0.167 s | 0.167 s | 0.20 s | **miss** (limit 0.21), as the control |
+| grain | 0.10-0.23 | 0.446 | 0.32 | 0.087 | **miss** (limit 0.34); 8 lumps are inside, but so is the control |
+| edge, veil (lens) | 0.48-0.54, 0.10-0.27 | not run again: nothing there changed | | | two **misses** |
+| white | 0.49-0.86 | 0.94 | 0.94 | 0.82 | inside, but so is the control: says nothing |
+| lumps | 0.15-0.23 | 0.23 | 0.26 | 0.19 | inside, but so is the control: says nothing |
+| streaks | 0.07-0.22 | 0.24 | 0.23 | 0.73 | **match** |
+
+Still 1 of 7. The look is close to the approved one again: torn edges, dark drops before bright things. The clouds are smaller, because a lump may not leave
+its puff, and some thick ones still show round lobes. The 12 bursts hide 0.63 of what even puffs hide at 90 degrees, 0.36 at 47. Camera against lidar: 1.000 on every burst
+in view; one puff, 2,016 cases: 6 of 161 million rays differ by more than 0.01 (worst 0.03).

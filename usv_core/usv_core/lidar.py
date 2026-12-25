@@ -47,8 +47,8 @@ at the start match: the range step between neighbouring echoes, and the share of
 scattered at random match too and which fails once a mistake in the tool is repaired. Misses: echoes too evenly faint (two measures), too
 little clumped, spread a little too wide along the beam (inside after the repair). Of two measures added later, car returns lost per
 echo matches, but chance does as well; "the next beam returns spray too" matched and misses after the repair. Echoes within 4 m: untested.
-All that was read with even puffs. With puffs of 4, 8 or 16 lumps the same drives, no longer unseen, give 3 of 6: the clumping comes
-inside, still at under half of the real median; the echoes stay too evenly faint.
+All that was read with even puffs. With puffs of 16 ragged lumps the same drives, no longer unseen, give 3 of 6 (8 lumps: 2): the clumping
+comes inside, at about half of the real median; the echoes stay too evenly faint.
 """
 
 from __future__ import annotations
