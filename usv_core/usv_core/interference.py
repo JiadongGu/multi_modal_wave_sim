@@ -131,7 +131,7 @@ class SprayCfg:
                                                         # moves along, 0.18 and up [7]
     gust: tuple[float, float] = (0.06, 0.16)            # turbulence / wind speed at sea, 2-10 m up in 5-20 m/s [8]
     thin: float = 0.01                                  # share of the light below which a puff no longer matters
-    lumps: int = 8                                      # balls a sensor sees in each puff; 1: one ball
+    lumps: int = 16                                     # balls a sensor sees in each puff; 1: one ball
     ragged: float = 1.0                                 # how thin and torn they are towards the edge; 0: even balls with a sharp edge
 
     def __post_init__(self) -> None:

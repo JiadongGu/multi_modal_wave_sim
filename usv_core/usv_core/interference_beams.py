@@ -140,13 +140,16 @@ def _load():
         return wp.max(fade * wp.dot(u, u) + swing * n, 0.0)
 
     @wp.func
-    def chord(to: wp.vec3, d: wp.vec3, radius: float, limit: float, phase: float, ragged: float) -> wp.vec2:         # as in interference.py
+    def chord(to: wp.vec3, d: wp.vec3, radius: float, limit: float, phase: float, ragged: float, start: float,
+              end: float) -> wp.vec2:                               # as in interference.py; nothing for balls outside start to end
         along = wp.dot(to, d)
         aside = to - along * d
         gap = radius * radius - wp.dot(aside, aside)
         if not (gap > 0.0):
             return wp.vec2(0.0, 0.0)
         half = wp.sqrt(gap)
+        if along + half <= start or along - half >= end:
+            return wp.vec2(0.0, 0.0)
         if ragged > 0.0:
             half = half * wp.exp(-ragged * wear(aside / radius, phase))
         return wp.vec2(wp.max(along - half, 0.0), wp.min(along + half, limit))
@@ -169,28 +172,22 @@ def _load():
         total = float(0.0)
         none = float(1.0e30)
         s = float(1.0e30)
+        before = float(0.0)
         for k in range(puffs):                                      # all the spray, and where the first stretch begins
             if lumps > 1 and past(whole, size, i, k, o, d):
                 continue
             for j in range(k * lumps, (k + 1) * lumps):
                 if thick[i, j] > 0.0:
-                    c = chord(wp.vec3(pos[i, j, 0], pos[i, j, 1], pos[i, j, 2]) - o, d, radius[i, j], limit[i, r], phase[i, j], ragged)
+                    c = chord(wp.vec3(pos[i, j, 0], pos[i, j, 1], pos[i, j, 2]) - o, d, radius[i, j], limit[i, r], phase[i, j], ragged, 0.0,
+                              limit[i, r])
                     if c[1] > c[0]:
                         total += (c[1] - c[0]) * thick[i, j]
+                        before += wp.max(wp.min(c[1], blind) - c[0], 0.0) * thick[i, j]
                         if c[1] > blind:
                             s = wp.min(s, wp.max(c[0], blind))
         depth[i, r] = total
         best = float(0.0)
         where = float(wp.inf)
-        before = float(0.0)
-        if s < none:
-            for k in range(puffs):
-                if lumps > 1 and past(whole, size, i, k, o, d):
-                    continue
-                for j in range(k * lumps, (k + 1) * lumps):
-                    if thick[i, j] > 0.0:
-                        c = chord(wp.vec3(pos[i, j, 0], pos[i, j, 1], pos[i, j, 2]) - o, d, radius[i, j], limit[i, r], phase[i, j], ragged)
-                        before += wp.max(wp.min(c[1], s) - c[0], 0.0) * thick[i, j]
         state = wp.rand_init(seed[i], r)
         while s < none and before < dark:
             e = s + pulse
@@ -205,7 +202,8 @@ def _load():
                     continue
                 for j in range(k * lumps, (k + 1) * lumps):
                     if thick[i, j] > 0.0:
-                        c = chord(wp.vec3(pos[i, j, 0], pos[i, j, 1], pos[i, j, 2]) - o, d, radius[i, j], limit[i, r], phase[i, j], ragged)
+                        c = chord(wp.vec3(pos[i, j, 0], pos[i, j, 1], pos[i, j, 2]) - o, d, radius[i, j], limit[i, r], phase[i, j], ragged, s,
+                                  after)
                         lo = wp.max(c[0], s)
                         hi = wp.min(c[1], e)
                         if hi > lo:
