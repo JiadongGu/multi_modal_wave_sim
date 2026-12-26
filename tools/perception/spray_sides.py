@@ -30,6 +30,8 @@ from usv_core import (AddedMassCfg, Autopilot, AutopilotCfg, BodyState, DampingC
 from usv_core.conventions import body_to_world, world_to_body  # noqa: E402
 from usv_core.interference import SLAM_FROUDE, SprayCfg, SprayCloud  # noqa: E402
 
+WEDGE = dict(source="wedge", puffs=96, foam=0.0)                                   # the split between the sides is the wedge's
+
 spec = importlib.util.spec_from_file_location("water_look", ROOT / "usv_lab" / "usv_lab" / "tasks" / "water_look.py")
 water_look = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(water_look)
@@ -75,7 +77,7 @@ def replay(file, spray=""):
     sea, way = the_sea(rec)
     wind = 0.8 * water_look.wind_speed(sea.waves.hs, sea.waves.tp).clamp(max=water_look.WHITECAP_MAX_WIND)
     wind = wind[:, None] * torch.stack([torch.cos(way), torch.sin(way)], -1)
-    cloud = SprayCloud(HULL, n, eval(f"SprayCfg({spray})"), dtype=torch.float64, seed=rec["seed"])
+    cloud = SprayCloud(HULL, n, eval(f"SprayCfg(**{{**WEDGE, **dict({spray})}})"), dtype=torch.float64, seed=rec["seed"])
     xs = torch.tensor([0.4, 0.2, 0.0, -0.2, -0.4], **KW) * HULL.length
     keel = torch.stack([xs, 0 * xs, 0 * xs - HULL.draft], -1) - torch.tensor(HULL.com, **KW)
     flat = torch.tensor([[0.0, s * HULL.beam / 2, 0.2] for s in (1, -1)], **KW) - torch.tensor(HULL.com, **KW)
@@ -155,7 +157,7 @@ def table(files, spray):
 def roll():
     n = 2048
     for angle, across in [(a, 0.0) for a in (0, 5, 10, 15, 20, -15)] + [(0, v) for v in (0.5, 1.0, 2.0, -1.0)]:
-        sea, cloud = FlatWater(n, **KW), SprayCloud(HULL, n, dtype=torch.float64)
+        sea, cloud = FlatWater(n, **KW), SprayCloud(HULL, n, SprayCfg(**WEDGE), dtype=torch.float64)
         quat = torch.tensor([[-math.sin(math.radians(angle) / 2), 0.0, 0.0, math.cos(math.radians(angle) / 2)]], **KW).expand(n, 4)
         keel = body_to_world(quat[:1], cloud._keel[None])[0]
         for i in range(8):

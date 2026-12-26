@@ -43,8 +43,8 @@ import torch  # noqa: E402
 import isaaclab.sim as sim_utils  # noqa: E402
 import usv_lab.tasks  # noqa: E402,F401
 from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
-from usv_core import Autopilot, AutopilotCfg, body_to_world, cruise_command, interference_camera, sea_state  # noqa: E402
-from usv_core.interference import SprayCfg, SprayCloud  # noqa: E402
+from usv_core import Autopilot, AutopilotCfg, body_to_world, cruise_command, sea_state  # noqa: E402
+from usv_core.interference import SprayCfg, SprayCloud, split  # noqa: E402
 from usv_core.interference_camera import CameraCfg, LensWater, through_spray  # noqa: E402
 from usv_lab.tasks.usv_env_cfg import HULL, HULL_MASS, hull_body  # noqa: E402
 from usv_lab.tasks.water_look import wind_speed  # noqa: E402
@@ -100,10 +100,9 @@ with launch_simulation(cfg, args):
         kw = dict(vel=vel)
         full = through_spray(rgb, depth, pos, quat, K, cloud, glass=glass, **kw)
         air = through_spray(rgb, depth, pos, quat, K, cloud, **kw)
-        was, interference_camera.G = interference_camera.G, 1.0
-        even = SimpleNamespace(pos=cloud.pos, vel=cloud.vel, radius=cloud.radius, drop=cloud.drop, depth=cloud.depth)
-        flat = through_spray(rgb, depth, pos, quat, K, even, cfg=CameraCfg(grain=False), **kw)
-        interference_camera.G = was
+        even = SimpleNamespace(pos=cloud.pos, vel=cloud.vel, radius=cloud.radius, drop=cloud.drop, depth=cloud.depth,
+                               balls=lambda: split(cloud.pos, cloud.radius, cloud.depth(), None, 1)._replace(specks=1))
+        flat = through_spray(rgb, depth, pos, quat, K, even, cfg=CameraCfg(sky=1.0, dim=0.0, glint=0.0), **kw)
         byte = lambda v: (v * 255).round().to(torch.uint8)
         past.append([v.cpu().numpy() for v in (rgb, air.rgb, flat.rgb, full.rgb, byte(full.lost), byte(full.wet), depth[..., 0].half(),
                                                   torch.cat([pos, quat, vel], -1), torch.cat([cloud.pos, cloud.vel, torch.stack([cloud.radius, cloud.mass, cloud.drop, cloud.kind.float()], -1)], -1))])
@@ -113,7 +112,7 @@ with launch_simulation(cfg, args):
             last[b] = i
             if quiet and float(cloud.closing[b]) >= args.closing and b not in open_ and made + len(open_) < args.bursts and len(past) > BEFORE:
                 open_[b] = ([[v[b].copy() for v in p] for p in past[:-1]], float(cloud.closing[b]), i,
-                            float((cloud.draw["water"][b] * 1025 * hull.length ** 2 / 9.81 * cloud.closing[b] ** 2)))
+                            float(cloud.thrown[b]))
         for b in list(open_):
             frames, closing, start, kg = open_[b]
             frames.append([v[b].copy() for v in past[-1]])
@@ -121,7 +120,7 @@ with launch_simulation(cfg, args):
                 name = os.path.join(args.out, f"burst_{made:02d}.npz")
                 np.savez(name, **{k: np.stack([f[j] for f in frames]) for j, k in enumerate(KEPT)})
                 lost, wet = np.stack([f[4] for f in frames]), np.stack([f[5] for f in frames])
-                print(f"FRAMES {name}: boat {b} at {start * dt:.1f} s, {closing:.1f} m/s, {kg:.0f} kg; most light lost {lost.mean((1, 2)).max() / 2.55:.0f} % "
+                print(f"FRAMES {name}: boat {b} at {start * dt:.1f} s, {closing:.1f} m/s, {float(cloud.thrown[b]) - kg:.0f} kg; most light lost {lost.mean((1, 2)).max() / 2.55:.0f} % "
                       f"of the picture, wet {wet.mean((1, 2))[0] / 2.55:.0f} -> {wet.mean((1, 2)).max() / 2.55:.0f} %, "
                       f"drops landed so far {int(glass.arrivals[b])}", flush=True)
                 made += 1

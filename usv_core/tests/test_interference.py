@@ -17,10 +17,17 @@ from .sim6dof import EGO, KW, THRUST, Boats
 HULL = replace(EGO, bow_freeboard=0.97)
 
 
+WEDGE = dict(source="wedge", puffs=96, foam=0.0)                               # the older source, which most tests here are about
+
+
+def wedge(**cfg):
+    return SprayCfg(**{**WEDGE, **cfg})
+
+
 def bob(n, speed, height=0.0, swing=1.0, dt=1 / 60, seconds=3.2, ahead=0.0, wind=None, cloud=None, draw=None, sea=None, **cfg):
     """Boats heaving as a sine, `speed` m/s at most, keel on average `height` above flat water. Yields the cloud after each step."""
     sea = sea or FlatWater(n)
-    cloud = cloud or SprayCloud(HULL, n, SprayCfg(**cfg))
+    cloud = cloud or SprayCloud(HULL, n, wedge(**cfg))
     cloud.draw.update(draw or {})
     quat = torch.tensor([[0.0, 0.0, 0.0, 1.0]]).expand(n, 4)
     w, zero = speed / swing, torch.zeros(n, 3)
@@ -87,7 +94,7 @@ def drop(n=2048, heel=0.0, across=0.0, turn=(0.0, 0.0, 0.0), fall=2.0, dt=1 / 60
     """Boats falling bow first into flat water, left side `heel` degrees down, moving left at `across`, turning at `turn` (body
     axes). Returns the cloud after its one slam, with the water [kg] thrown left and right, and the state."""
     sea = sea or FlatWater(n)
-    cloud = cloud or SprayCloud(HULL, n, SprayCfg(**cfg))
+    cloud = cloud or SprayCloud(HULL, n, wedge(**cfg))
     quat = torch.tensor([[-math.sin(math.radians(heel) / 2), 0.0, 0.0, math.cos(math.radians(heel) / 2)]]).expand(n, 4)
     omega = body_to_world(quat, torch.tensor([turn]).expand(n, 3))
     keel = body_to_world(quat, cloud._keel.expand(n, 3))
@@ -148,7 +155,7 @@ def test_yaw_and_moving_water_hit_a_side_as_moving_the_boat_does():
     assert want[:, 0].min() > 1.05 * want[:, 1].max()
     assert torch.allclose(drop(sea=Stream(2048))[0].sides, want, atol=1e-3)
     n, x = 2048, 0.4 * HULL.length                                                  # the bow swings left, the middle stays
-    c = SprayCloud(HULL, n)
+    c = SprayCloud(HULL, n, wedge())
     omega = torch.tensor([[0.0, 0.0, 0.8 / x]]).expand(n, 3)
     for z in (0.02, -0.01):
         c.step(BodyState(torch.tensor([[0.0, 0.0, z + HULL.draft + HULL.com[2]]]).expand(n, 3), torch.tensor([[0.0, 0.0, 0.0, 1.0]]).expand(n, 4),
@@ -172,7 +179,7 @@ def test_water_sloping_across_the_boat_counts_as_heel():
 def test_the_split_does_not_depend_on_the_step():
     sides = []
     for dt in (1 / 10, 1 / 30, 1 / 240):
-        c = SprayCloud(HULL, 1)
+        c = SprayCloud(HULL, 1, wedge())
         for i in range(round(3.0 / dt)):                                            # heaving, swaying and rolling at once
             t = i * dt
             roll, rate = 0.2 * math.sin(1.7 * t), 0.34 * math.cos(1.7 * t)
@@ -279,7 +286,7 @@ def test_a_fast_boat_throws_the_wings_seen_in_footage():
     """A clip of a planing boat: flat wings 2-3 boat widths out on each side, about one up. Its 12 m/s and a hard slam at 6 m/s are
     guesses from the picture."""
     sea, n = FlatWater(300), 300
-    c, out, up = SprayCloud(HULL, n), torch.zeros(n), torch.zeros(n)
+    c, out, up = SprayCloud(HULL, n, wedge()), torch.zeros(n), torch.zeros(n)
     for i in range(45):
         t = i / 30
         z = max(HULL.draft + HULL.com[2] + 0.1 - 6 * t, HULL.com[2])                             # falls in once and stays in
@@ -315,8 +322,8 @@ def test_water_is_accounted_for_also_when_the_pool_is_full():
 @pytest.mark.parametrize("dt, winds", [(1 / 30, [(-60.0, 60.0)]), (0.1, [None, (-60.0, 60.0)])])
 def test_every_corner_of_the_limits_stays_finite(dt, winds):
     """Every setting at either limit, together with every other setting at its limits, in a storm and at the hardest slam."""
-    names = list(LIMITS)
-    corners = torch.tensor(list(itertools.product(*LIMITS.values())), dtype=torch.float32)
+    names = [k for k in LIMITS if k not in ("scale", "neck", "reach", "lift", "widen")]                            # those are the beams'
+    corners = torch.tensor(list(itertools.product(*(LIMITS[k] for k in names))), dtype=torch.float32)
     draw = {name: corners[:, i].clone() for i, name in enumerate(names)}
     for wind in winds:
         for c in bob(len(corners), 20.0, swing=10.0, dt=dt, ahead=20.0, seconds=2.6, wind=wind, draw=draw, thin=0.0,
@@ -343,7 +350,7 @@ def test_reset_clears_only_those_boats_and_a_jump_is_no_slam():
     assert (c.thrown[[1, 3]] == 0).all() and (c.mass[[1, 3]] == 0).all() and (c.slams[[1, 3]] == 0).all()
     assert (c.thrown[[0, 2]] == before[[0, 2]]).all() and (c.mass[[0, 2]] > 0).any(1).all()
     assert (c.draw["water"][[1, 3]] != draw[[1, 3]]).all() and (c.draw["water"][[0, 2]] == draw[[0, 2]]).all()
-    c = SprayCloud(HULL, 1)
+    c = SprayCloud(HULL, 1, wedge())
     for z in (5.0, None, -0.5):                                                                 # lifted out, reset, put back
         if z is None:
             c.reset()
@@ -355,15 +362,15 @@ def test_reset_clears_only_those_boats_and_a_jump_is_no_slam():
 
 def test_settings_outside_the_limits_are_refused():
     for bad in (dict(water=(1e-3, 1.0)), dict(drop=(1e-3, 1e-2)), dict(deadrise=(50.0, 20.0)), dict(gust=(math.nan, 0.1)),
-                dict(fingers=0), dict(fingers=9), dict(thin=-1.0)):
+                dict(fingers=0), dict(fingers=9, puffs=96), dict(thin=-1.0)):
         with pytest.raises(ValueError):
             SprayCfg(**bad)
     with pytest.raises(ValueError):
-        SprayCloud(HULL, 1).step(None, None, 0.0, 0.0)
+        SprayCloud(HULL, 1, wedge()).step(None, None, 0.0, 0.0)
 
 
 def test_each_boat_draws_its_own_numbers_within_the_ranges():
-    c = SprayCloud(HULL, 4096)
+    c = SprayCloud(HULL, 4096, wedge())
     for name, v in c.draw.items():
         lo, hi = getattr(c.cfg, name)
         assert v.min() >= lo and v.max() <= hi and v.min() < lo + 0.02 * (hi - lo) and v.max() > hi - 0.02 * (hi - lo)
@@ -386,7 +393,7 @@ def cells():
     ap = Autopilot(m, AutopilotCfg(speed_gain=0.5, speed_integral=0.05, heading_gain=3.0, yaw_rate_gain=1.0), dtype=torch.float64)
     ap.speed[:], ap.heading[:] = speed, psi
     ap.feedforward[:] = cruise_command(HullGeometry(HULL), DampingCfg(), THRUST, speed)
-    c = SprayCloud(HULL, m)
+    c = SprayCloud(HULL, m, wedge())
     c.draw = {k: v[:n].repeat(len(plan)) for k, v in c.draw.items()}
     for i in range(50 * 30):
         b.step(lambda s: ap(s, 1 / 30))
@@ -408,7 +415,7 @@ def test_spray_grows_with_sea_and_speed_and_stops_running_with_the_waves(cells):
 def test_lumps_are_the_puff_cut_up(lumps):
     """All of its water, the same middle of mass, wholly inside it; uneven in size and in water; no puff wider or, seen whole, hiding more."""
     n, p = 4, 96
-    c = SprayCloud(HULL, n, SprayCfg(lumps=lumps, ragged=0.0), dtype=torch.float64)
+    c = SprayCloud(HULL, n, wedge(lumps=lumps, ragged=0.0), dtype=torch.float64)
     c.mass[:], c.drop[:] = 0.5, 1e-3
     c.radius[:], c.pos[:] = 0.2 + torch.rand(n, p, dtype=torch.float64), torch.randn(n, p, 3, dtype=torch.float64) * 5
     b = c.balls()
@@ -467,7 +474,7 @@ def test_a_ragged_surface_keeps_the_water_and_the_outline():
 def test_lumps_change_only_what_is_seen():
     """The same slams with 1 even and 16 ragged lumps: every number of the cloud the same, bit for bit; a puff keeps its lumps while it flies, and the
     next one in its slot gets others."""
-    clouds = [SprayCloud(HULL, 32, SprayCfg(lumps=k, ragged=e), seed=4) for k, e in ((1, 0.0), (16, 1.0))]
+    clouds = [SprayCloud(HULL, 32, wedge(lumps=k, ragged=e), seed=4) for k, e in ((1, 0.0), (16, 1.0))]
     sea, before, kept, new = FlatWater(32), None, 0, 0
     for i in range(240):
         t = i / 30
@@ -493,3 +500,106 @@ def test_lumps_change_only_what_is_seen():
     for bad in (0, 65):
         with pytest.raises(ValueError):
             SprayCfg(lumps=bad)
+
+
+# ------------------------------------------------------------------ the beams of splash.py, the default source
+
+def fall(n=64, speed=2.5, stop=-0.25, dt=1 / 60, seconds=0.6, ahead=3.0, wind=None, cloud=None, **cfg):
+    """Boats whose keel, 0.3 m over flat water, comes down at `speed` and stops at `stop` m. Yields the cloud and the keel's height after each step."""
+    sea, cloud = FlatWater(n), cloud or SprayCloud(HULL, n, SprayCfg(**cfg), seed=1)
+    quat, zero = torch.tensor([[0.0, 0.0, 0.0, 1.0]]).expand(n, 4), torch.zeros(n, 3)
+    for i in range(round(seconds / dt) + 1):
+        t = i * dt
+        keel = max(0.3 - speed * t, stop)
+        cloud.step(BodyState(torch.tensor([[ahead * t, 0.0, HULL.draft + HULL.com[2] + keel]]).expand(n, 3), quat,
+                             torch.tensor([[ahead, 0.0, -speed if keel > stop else 0.0]]).expand(n, 3), zero), sea, t, dt, wind)
+        yield cloud, keel
+
+
+def test_beams_throw_while_the_bow_goes_down_and_no_longer():
+    before, during, after, last = 0.0, 0, 0.0, None
+    for c, keel in fall():
+        more = c.thrown - (last if last is not None else 0.0)
+        before, during, after = (before + float(more.sum()) if keel > 0 else before, during + (keel > -0.25 and bool((more > 0).all())),
+                                 after + float(more.sum()) if keel == -0.25 and was == -0.25 else after)
+        last, was = c.thrown.clone(), keel
+        assert missing(c) < 1e-6
+    assert before == 0 and during >= 4 and after == 0 and c.slams.tolist() == [1] * 64
+    slow = [c for c, _ in fall(speed=0.4, stop=-0.1, seconds=1.2)][-1]                         # laid down, not slammed
+    assert not slow.thrown.any() and not slow.slams.any()
+
+
+def test_beams_go_out_to_both_sides_low_and_alike():
+    out = []
+    for c, keel in fall(256, wind=(0.0, 0.0)):
+        on = c.mass > 0
+        if keel < -0.1 and on.any():
+            assert float((c.pos[..., 1] * c.vel[..., 1] > 0)[on].float().mean()) > 0.97         # away from the hull
+            left = (c.mass * (c.pos[..., 1] > 0)).sum() / c.mass.sum()
+            assert 0.47 < float(left) < 0.53
+            out.append(float(c.pos[..., 2][on].quantile(0.95)))
+    assert max(out) < 1.2                                                                     # [m] an ordinary slam stays under the camera of a 6 m boat
+
+
+def test_beams_do_not_depend_on_the_step():
+    water = [float([c for c, _ in fall(512, dt=dt)][-1].thrown.mean()) for dt in (1 / 120, 1 / 60, 1 / 30)]
+    assert max(water) / min(water) < 1.15
+
+
+def test_a_harder_slam_and_a_deeper_one_throw_more():
+    kg = lambda **k: float([c for c, _ in fall(256, scale=(0.01, 0.01), **k)][-1].thrown.mean())
+    assert kg(stop=-0.4) > 1.5 * kg(stop=-0.2) > 0
+    fast = [float(c.vel[c.mass > 0].norm(dim=-1).max()) for c, k in fall(64, speed=4.0) if k < -0.1][0]
+    slow = [float(c.vel[c.mass > 0].norm(dim=-1).max()) for c, k in fall(64, speed=2.0) if k < -0.1][0]
+    assert fast > 1.2 * slow
+
+
+@pytest.mark.parametrize("dt", [1 / 30, 0.1])
+def test_beams_at_every_corner_of_the_limits_stay_finite(dt):
+    names = [k for k in LIMITS if k not in ("water", "deadrise", "slowest", "push", "start_radius", "entrain")]
+    corners = list(itertools.product((0, 1), repeat=len(names)))[::7]
+    draw = {k: torch.tensor([LIMITS[k][c[i]] for c in corners]) for i, k in enumerate(names)}
+    n = len(corners)
+    cloud = SprayCloud(HULL, n, SprayCfg(foam=1.0, puffs=100))
+    cloud.draw.update(draw)
+    for c, _ in fall(n, speed=7.0, stop=-0.9, dt=dt, seconds=1.0, wind=(-60.0, 60.0), cloud=cloud):
+        for v in (c.pos, c.vel, c.radius, c.mass, c.depth(), c.foam, *c.balls()[:3]):
+            assert bool(torch.isfinite(v).all())
+        assert bool((c.mass >= 0).all()) and missing(c) < 1e-5
+
+
+def test_white_water_lies_where_spray_landed_fades_and_is_left_behind():
+    foam = []
+    for c, keel in fall(32, seconds=3.0, scale=(0.02, 0.02)):
+        foam.append(float(c.foam.sum(dtype=torch.float64)) * 0.16 ** 2)                       # [m^2]
+        if keel > 0:
+            assert foam[-1] == 0
+    top = foam.index(max(foam))
+    assert max(foam) > 0.5 and foam[top + 60] < 0.75 * foam[top]                              # a second later: exp(-1 / 2.5) = 0.67
+    assert max(foam) == pytest.approx(float(c.landed.sum()), rel=0.6)                         # WHITE = 1 m^2 per kg, and some that never flew
+    c = SprayCloud(HULL, 1, SprayCfg(foam=60.0))
+    c.foam[0, 40, 50] = 1.0                                                                   # at x = 6.4-6.6 m
+    quat, zero = torch.tensor([[0.0, 0.0, 0.0, 1.0]]), torch.zeros(1, 3)
+    for i in range(12):                                                                       # 1.5 m a step: once 10 m behind, it is gone
+        x = 1.5 * i
+        c.step(BodyState(torch.tensor([[x, 8.0, 3.0]]), quat, zero, zero), FlatWater(1), i / 30, 1 / 30)
+        assert bool(c.foam.any()) == (x - 6.48 < 9.5), x
+    assert SprayCloud(HULL, 1, SprayCfg.light()).foam is None
+
+
+def test_the_pieces_of_a_puff_are_the_same_until_it_lands_and_hold_its_water():
+    c = [c for c, k in fall(8, seconds=0.2)][-1]
+    b, on = c.balls(), c.mass > 0
+    assert int(on.sum()) > 100 and b.radius.shape == (8, c.cfg.puffs, c.cfg.lumps)
+    lumps = (b.depth * b.radius ** 2)[..., 1:].sum(-1)[on]                                    # without the haze, whose depth is held down
+    assert torch.allclose(lumps, 0.97 * (c.depth() * c.radius ** 2)[on], rtol=1e-4)
+    kind = c.kind.clone()
+    c.step(BodyState(torch.tensor([[0.6, 0.0, 3.0]]).expand(8, 3), torch.tensor([[0.0, 0.0, 0.0, 1.0]]).expand(8, 4), torch.zeros(8, 3), torch.zeros(8, 3)), FlatWater(8), 0.21, 0.01)
+    assert torch.equal(c.kind[on], kind[on])
+
+
+def test_settings_of_the_beams_are_checked():
+    for bad in (dict(source="hose"), dict(lumps=1), dict(stream=0.0), dict(foam=-1.0), dict(specks=0), dict(scale=(0.0, 3.0)), dict(stretch=0.5)):
+        with pytest.raises(ValueError):
+            SprayCfg(**bad)
+    assert SprayCfg.light(puffs=96).puffs == 96 and SprayCfg.light().specks == 1

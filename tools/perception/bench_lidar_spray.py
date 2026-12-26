@@ -1,6 +1,6 @@
 """GPU cost of spray on the lidar: 2,048 boats in the corridor (obstacles and six other hulls each), SS4, every boat slamming all the time.
 
-    PYTHONPATH=usv_core python3 tools/perception/bench_lidar_spray.py [boats 2048] [lumps] [ragged 1]
+    PYTHONPATH=usv_core python3 tools/perception/bench_lidar_spray.py [boats 2048] [lumps] [ragged 1]     # with lumps: the wedge source, as in older results
 
 1 x 40 is the corridor's level ring, 16 x 180 a 3D lidar. Median of 80 (40) scans on the same scene, with and without the cloud.
 """
@@ -30,7 +30,7 @@ places = [still] + [torch.cat([fwd * (12 + 14 * k) * (1 if k % 2 else -1) + torc
                     for k in range(6)]
 boxes, slot = VesselBoxes.build(n, torch.arange(n, device=dev).repeat(7), torch.cat(places), quat.repeat(7, 1), 6.0, 2.0, 1.0)
 sea = SineWaveField(sea_state(4, period="wind"), n, device=dev, seed=3)
-cloud, phase, step = SprayCloud(HullCfg(com=(0.0, 0.0, -0.1), bow_freeboard=0.97), n, SprayCfg(lumps=int(lumps), ragged=ragged), device=dev), torch.rand(n, device=dev) * 2 * math.pi, []
+cloud, phase, step = SprayCloud(HullCfg(com=(0.0, 0.0, -0.1), bow_freeboard=0.97), n, SprayCfg(source="wedge", puffs=96, foam=0.0, lumps=int(lumps), ragged=ragged) if len(sys.argv) > 2 else SprayCfg(), device=dev), torch.rand(n, device=dev) * 2 * math.pi, []
 for i in range(100):                                     # 10 s at 10 Hz, 1.2 m up and down every 3 s
     t, pos, vel = i * 0.1, still.clone(), still.clone()
     pos[:, 2], vel[:, 2] = 0.5 + 1.2 * torch.sin(2 * t + phase), 2.4 * torch.cos(2 * t + phase)

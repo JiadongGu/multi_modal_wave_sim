@@ -238,7 +238,7 @@ def test_a_slam_reaches_the_lidar():
 @pytest.mark.parametrize("lumps, ragged", [(1, 0.0), (8, 0.0), (8, 1.0)])
 def test_the_lumps_of_the_cloud_are_what_the_beams_meet(lumps, ragged):
     """A SprayCloud gives the same as its balls handed over as puffs, one by one; with one even lump, the same as its puffs."""
-    c, g = SprayCloud(HullCfg(), 6, SprayCfg(lumps=lumps, ragged=ragged, puffs=24, fingers=2), dtype=F64), gen()
+    c, g = SprayCloud(HullCfg(), 6, SprayCfg(source="wedge", lumps=lumps, ragged=ragged, puffs=24, fingers=2), dtype=F64), gen()
     c.pos[:], c.radius[:] = torch.rand(6, 24, 3, generator=g, dtype=F64) * 6 - 3, 0.2 + torch.rand(6, 24, generator=g, dtype=F64)
     c.mass[:], c.drop[:] = 3.0 * torch.rand(6, 24, generator=g, dtype=F64), 2e-3
     b = c.balls()

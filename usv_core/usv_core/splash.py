@@ -4,7 +4,7 @@
     b = beams(shape, nose, heel, fall, ahead, left, depth, turn) # all [N]; see beams()
     b.pos, b.vel [N, S, 2, 3], b.water, b.spread_speed, b.spread_angle, b.known [N, S, 2]
 
-One beam per place along the hull (S) and side (left, right). How it is made (order 014):
+One beam per place along the hull (S) and side (left, right). How it is made:
  1. A formula. At each place the hull's side is a flat face coming down on still water; across its water line the flow is that of a wedge, whose jet runs along the face as seen from the hull (exact flows of Semenov & Wu and Iafrati, table
     JET, WATER). To that the hull's own motion is added: so the spray of a narrowing bow that moves ahead is thrown forward and out.
  2. A few corrections, fitted to 16 particle splashes in 3D and chosen by leaving out one splash at a time (COEF). Outside what those splashes covered they are switched off: `known` is False there, and only the capped formula speaks.
@@ -22,7 +22,7 @@ JET = ((0.0, 20.0, 30.0, 45.0, 60.0, 65.0, 70.0, 75.0, 80.0, 84.0, 86.0), (3.185
 RISE = ((0.0, 20.0, 30.0, 45.0, 60.0, 75.0, 90.0), (0.571, 0.554, 0.523, 0.454, 0.328, 0.17, 0.10))                    # how high over still water the jet leaves, in depths
 WATER = ((0.0, 20.0, 30.0, 45.0, 60.0, 75.0, 90.0), (0.196, 0.140, 0.1085, 0.0780, 0.0510, 0.024, 0.0))
 LEAST = 0.02                                                                    # less water than this, over (depth x falling speed), is none
-FIT = {"alone": {"speed": 0.0378, "water": -0.294, "across": 3.5126, "along": 1.7682}, "speed": {"one": -0.0278, "above": -0.4571, "lgrown": -0.4335, "g2": -0.0777, "g": 0.2024}, "water": {"one": 0.29, "g*p": -0.6919, "lt": 0.5983, "stern": -1.0345, "nose": 0.4586, "other": 0.1597}, "across": {"one": -2.0504, "above": 16.8086, "ahead": 6.5415, "lgrown": -1.4296, "g2": 2.4771}, "along": {"one": -4.3783, "lt*p": 6.9894, "ahead": 9.6834, "above": 11.5745, "rise": 5.1273}, "range": {"above": [-0.1211, 1.3323], "ahead": [-0.0959, 1.0549], "g": [-1.6542, 2.3648], "g*p": [-0.6987, 2.0565], "g2": [-0.412, 4.5324], "lgrown": [-1.725, 0.1568], "lt": [-1.6445, 2.1697], "lt*p": [-1.2012, 1.8672], "nose": [-1.4428, 0.4144], "other": [-1.9754, 3.0817], "rise": [-0.6277, 1.5094], "stern": [-0.0958, 1.0542]}, "most": {"speed": 7.5222, "water": 0.7355}, "spread": {"speed": 0.0419, "angle": 4.0235, "tip": 1.114}}      # written by fit_splash.py
+FIT = {"alone": {"speed": 0.0378, "water": -0.294, "across": 3.5126, "along": 1.7682}, "speed": {"one": -0.0278, "above": -0.4571, "lgrown": -0.4335, "g2": -0.0777, "g": 0.2024}, "water": {"one": 0.29, "g*p": -0.6919, "lt": 0.5983, "stern": -1.0345, "nose": 0.4586, "other": 0.1597}, "across": {"one": -2.0504, "above": 16.8086, "ahead": 6.5415, "lgrown": -1.4296, "g2": 2.4771}, "along": {"one": -4.3783, "lt*p": 6.9894, "ahead": 9.6834, "above": 11.5745, "rise": 5.1273}, "range": {"above": [-0.1211, 1.3323], "ahead": [-0.0959, 1.0549], "g": [-1.6542, 2.3648], "g*p": [-0.6987, 2.0565], "g2": [-0.412, 4.5324], "lgrown": [-1.725, 0.1568], "lt": [-1.6445, 2.1697], "lt*p": [-1.2012, 1.8672], "nose": [-1.4428, 0.4144], "other": [-1.9754, 3.0817], "rise": [-0.6277, 1.5094], "stern": [-0.0958, 1.0542]}, "most": {"speed": 7.5222, "water": 0.7355}, "spread": {"speed": 0.0419, "angle": 4.0235, "tip": 1.114}}      # fitted once, outside this repo
 
 
 @lru_cache(None)

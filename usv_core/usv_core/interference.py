@@ -1,6 +1,6 @@
 """Spray from bow slams: one cloud per boat, read by the lidar (interference_beams.py) and the camera (interference_camera.py) alike.
 
-    cloud = SprayCloud(hull_cfg, num_boats, device=...)
+    cloud = SprayCloud(hull_cfg, num_boats, device=...)          # SprayCfg.light() as cfg: for training
     cloud.step(state, sea, t, dt, wind)          # after every physics or control step; state and sea at time t
     cloud.reset(ids)                             # boats that start again or were moved
     cloud.balls()                                # the same puffs as sensors see them: each one a handful of smaller ragged balls
@@ -8,6 +8,20 @@
 The cloud is a fixed pool of puffs per boat. A puff is a ball of air holding drops of ONE size: position, velocity, radius,
 water mass, drop diameter, age. mass 0 = empty slot, ignore the rest of it. Positions are env-local and must not jump: give
 the voyage position (fleet.py) when a treadmill moves the boat. Spray never pushes on the boat.
+
+Two sources, `source`. "beams" (default) aims at a picture that looks like spray, "wedge" is the older formula, kept as a setting; what
+follows up to "Flight" about sides, streaks and fingers is the wedge.
+Beams. splash.py gives, for the hull's shape, its attitude and its speeds against the water under the bow, place, direction, speed and water
+along both sides. They are thrown as long as the bow goes down: at every step what splash.py says for the depth reached, less what has
+left already. Water x `scale`, speed x `reach`, its upward part x `lift`: these three, and the width of the puffs (`neck`, `widen`) were
+chosen BY EYE, so that ordinary slams of a 6 m boat hide some 5-15 % of its camera's picture and stay under the
+horizon, as in clips from boats; not measured. Water slower than 1-2.5 m/s only swells up and makes no spray. `stream` puffs a second.
+`slam`, `closing` and `slams` mean the same for both; `sides` is `closing` twice for the beams.
+Pieces. A puff of the beams is `lumps` small even balls, drawn out along its flight (`stretch`), a few outside its radius; the first one is thin
+haze that fills it. All sensors see these balls. What one sensor hides agrees with the other within some 20 %, by design no closer.
+White water (`foam` > 0; 66 KB a boat). Water that lands, and water that only swells up, whitens WHITE m^2 per kg on a grid of FOAM x FOAM cells that goes
+around with the boat, drifts with the surface and fades in `foam` seconds. For a camera; it changes nothing else.
+SprayCfg.light(): the same with a quarter of the puffs, larger, of few soft pieces, without foam: for training.
 
 A slam. The keel at `bow_station` comes out of the water and returns at V > 0.093 sqrt(g L) (0.72 m/s for 6.1 m; Ochi: 12 ft/s
 for a 520 ft ship, Froude-scaled). V is the closing speed of keel and water surface at the moment they meet, at most sqrt(g L),
@@ -65,7 +79,7 @@ spray from wave impact, TU Delft. [6] Watanabe & Ingram 2016, Proc. R. Soc. A. [
 Water-entry of a wedge with rolled-up vortex sheet, J. Fluid Mech. (authors' copy, UCL Discovery 10040383), figures 7 and 10. Seen only quoted or in summaries: Ochi's threshold,
 [7] arXiv 2505.21707, [8] ISO 2015 turbulence formula as given in Wind Energ. Sci. 11, 1853, [9] Ryerson 1995.
 NOT seen, so no spray: the bottom slamming anywhere but at `bow_station`, and waves hitting the flat of the side, the usual hit in a sea
-from abeam. NOT modelled: how long a slam lasts (the burst is instant), water shed without a slam (bow wave, planing, run-up of steep
+from abeam. NOT modelled: how long a slam lasts (the wedge's burst is instant), water shed without a slam (bow wave, planing, run-up of steep
 waves), drops sheltering each other or dragging the air along (dense young puffs really fly further), drops torn apart by the air
 (faster boats should make more mist) or drying, the air flow around the hull, spray passing through the hull or wetting the deck.
 """
@@ -112,7 +126,7 @@ class SprayCfg:
     fix a value."""
 
     puffs: int = 640                                    # pool per boat
-    fingers: int = 4                                    # streaks a side; a slam takes 12 x fingers puffs, here 48
+    fingers: int = 4                                    # wedge: streaks a side; a slam takes 12 x fingers puffs, here 48
     bow_station: float = 0.4                            # keel point watched for slams, boat lengths ahead of midship
     water: tuple[float, float] = (2e-4, 5e-3)           # 3-85 kg at V = 2.1 m/s for 6.1 m. Low: a 120 m frigate, 15-17 t a wave [3]
                                                         # at a V we put at 4-8 m/s. High: the theory above for an entered depth of
@@ -153,7 +167,7 @@ class SprayCfg:
     @classmethod
     def light(cls, **kw) -> "SprayCfg":
         """For training: a quarter of the puffs, larger ones, of few soft pieces, no foam. Hides about as much at the same place."""
-        return cls(**{**dict(puffs=160, stream=600.0, lumps=6, bulk=1.45, specks=1, foam=0.0), **kw})
+        return cls(**{**dict(puffs=160, stream=600.0, lumps=6, bulk=1.5, specks=1, foam=0.0), **kw})
 
     def __post_init__(self) -> None:
         for name, (lo, hi) in LIMITS.items():
@@ -168,6 +182,11 @@ class SprayCfg:
             raise ValueError(f"lumps must be within 1 to 64, got {self.lumps}")
         if not 0 <= self.ragged <= 2:
             raise ValueError(f"ragged must be within 0 to 2, got {self.ragged}")
+        if self.source not in ("beams", "wedge") or (self.source == "beams" and self.lumps < 2):
+            raise ValueError(f"source must be beams (with 2 lumps or more) or wedge, got {self.source}, {self.lumps} lumps")
+        for name, lo, hi in (("stream", 1, 1e5), ("bulk", 0.1, 10), ("specks", 1, 400), ("foam", 0, 60), ("stretch", 1, 10)):
+            if not lo <= getattr(self, name) <= hi:
+                raise ValueError(f"{name} must be within {lo:g} to {hi:g}, got {getattr(self, name)}")
 
 
 class Balls(NamedTuple):
@@ -561,7 +580,7 @@ class SprayCloud:
         self.slam, self.slams = slam, self.slams + slam
         self.closing = torch.where(slam, rate, 0.0).clamp(max=top)
         self._hit = torch.where(slam, self.closing, self._hit)
-        self.sides = self.closing[:, None].expand(n, 2)
+        self.sides = self.closing[:, None].repeat(1, 2)
         self._gap, self._rate, self._since, self._last_dt = gap, rate, since, dt
         ids = (since < math.inf).nonzero()[:, 0]
         if len(ids) == 0:

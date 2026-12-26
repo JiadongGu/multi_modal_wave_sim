@@ -11,20 +11,16 @@ Pictures as Isaac Lab's camera gives them: rgb [N, H, W, 3] 0-255, distance_to_i
 intrinsic matrix [3, 3] (or [N, 3, 3]; one lens for all boats). pos [N, 3] and quat [N, 4] (x, y, z, w; x forward, z up) of the camera
 in the frame of cloud.pos: subtract the env origins first. vel: the camera's velocity [m/s]. A picture without spray comes back bit for bit.
 
-Light lost. `lost` is what the lidar loses, ray by ray (interference_beams.py): the cloud's own lumps (SprayCloud.balls), depth x chord /
-diameter with the one chord formula of interference.py, only in front of the surface. The camera adds no edge and no pattern of its own.
-Single drops show like this:
-  grain     a pixel holds m = depth x its area / (pi d^2 / 2) drops of diameter d, so its depth scatters by 1 / sqrt(m) (lognormal), in
-            cells stretched along the path of the drops, raised so that the mean light lost stays (_even_out). The light of the drops
-            scatters as well, by GLINT / sqrt(drops seen).
-  near      from NEAR[0] to NEAR[-1] metres drops are drawn one by one, up to EACH in every range of distances; they darken or brighten
-            what is behind them, and the smooth part takes that much less. Each is a line as long as its way during
-            `exposure`, blurred by the pupil, and wider where it would take more than 0.9 of a pixel's light.
-So the light a picture loses scatters around `lost`, and on average is `lost`; what this very picture lost is `drawn`.
-Light given back. Water drops only scatter: light seen in the spray came in from somewhere, and followed backwards it leaves again, through
-spray of depth x in proportion to 1 / (1 + 0.75 (1 - G) x) (what a slab without absorption lets through, two streams; G = 0.85 for water
-drops much larger than the wavelength). So the light is the mean over five directions of the sky and five of the sea, weighted with the
-ways out: thick spray is as bright as the sky it faces, white above and grey below. Sky colour: the sky in the picture times `sky`.
+The aim is a picture that looks like spray; it was set by eye against clips from boats, not measured.
+Pieces. Every ball of the cloud (SprayCloud.balls, what the lidar sees too) is drawn as specks: more of them the larger it looks (SPECK), at
+most as broad as a thick drop (BROAD), each a line along its way while the shutter is open (`exposure`). Some lie in their piece, drawn out
+like a shred, some anywhere in the puff (LOOSE). What a ball hides beyond its specks is a smooth spot: drops too fine to be seen one by one.
+The places are fixed numbers of each puff, so a speck flies on from picture to picture and the same cloud always gives the same picture.
+`lost` is what this picture loses. It agrees with the lidar's loss on the same rays within about 20 % of the whole picture, not ray by ray.
+Balls are cut by a surface at their middle, not through it. With `specks` = 1 in the cloud (SprayCfg.light) each ball is one smooth spot.
+Light. Spray is white: `sky` times the sky of the picture, less the more spray lies above it (`dim`, never under `sea`), and bluer there.
+White water. Where the cloud keeps it (SprayCloud.foam) it is painted on the water: only on points of the picture that lie near the surface and
+not on the boat, in the pattern of a net that wears away as the cover falls. The lidar does not know of it.
 
 Water on the lens. A puff that sweeps over the glass leaves there the drops that were in its path: drops per m^3 x area x way, drawn at
 random. Drops from FINE up are kept one by one as caps of a sphere; finer ones wet the glass as a haze. Caps that touch merge. Then
@@ -33,24 +29,24 @@ random. Drops from FINE up are kept one by one as caps of a sphere; finer ones w
   dry       rho dV/dt = -pi a D (1 - humidity) c (0.27 theta^2 + 1.30) x ventilation, a: base radius (Hu & Larson 2002, seen only quoted),
             ventilation 1 + 0.3 sqrt(Re) Sc^(1/3) as for a drop in the open (Ranz & Marshall)
   seen      the pupil looks at a distant point through a disc of glass as wide as itself. The share of it under water shows the scene
-            through the curved surface (Snell), turned by up to 13 deg (42 if coated) at the rim: a soft veil, not a sharp drop.
+            through the curved surface (Snell), turned by up to 13 deg (42 if coated) at the rim: soft if the glass is near the pupil,
+            sharper further off (default: 1 mm and 40 mm, both by eye, within the range of small cameras).
 Pupil, glass distance, humidity and angles are settings. Contact angles: 40 / 10 deg by default (16-67 advancing read for glass; receding
 8 on aluminium [1]: our range 5-30), a drop at rest 0.8 of the first [1]; `coated` 109 / 88 (a silanised slide, seen quoted). `wiper`: the
 glass is dry again every so many seconds.
 
 Read, the parts used: [1] White & Schmucker 2020, arXiv 2009.04059. [2] Le Grand et al. 2005, J. Fluid Mech. 541 (slopes 0.0067-0.011, oils;
 water is our extrapolation). Seen quoted only: Raindrop Clarity, 2407.16957 (drops are blurred when the background is sharp).
-NOT modelled: the sun itself (glare, sparkle, rainbows); the half of the lost light that large drops only bend by a fraction of a pixel (the
-depth is up to twice too large for them, as for the lidar); drops turning the scene upside down in the air; blur by the boat's own turning;
-splashing on the glass, trails behind running drops, wind pushing them (needs over 10 m/s along the glass [1]), salt left behind; water
-falling from the rim; a housing that air and mist flow around; what lies outside the picture (the edge is repeated).
+NOT modelled: the sun itself (glare, sparkle, rainbows); the clear sheet at the hull before it breaks; drops turning the scene upside down in
+the air; blur by the boat's own turning; splashing on the glass, trails behind running drops, wind pushing them (needs over 10 m/s along the
+glass [1]), salt left behind; water falling from the rim; a housing that air and mist flow around; what lies outside the picture (the edge is
+repeated).
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from types import SimpleNamespace
 from typing import NamedTuple
 
 import torch
@@ -60,20 +56,14 @@ from .constants import GRAVITY
 from .conventions import quat_to_matrix
 from .interference import AIR_VISCOSITY, CELL as FOAM_CELL, balls
 
-NEAR = (0.05, 0.1, 0.2, 0.4, 0.8, 1.6)                  # [m] along the axis: ranges in which drops are drawn one by one
-EACH = 64                                               # at most so many places looked at in each of them
 LAYERS, REACH = 8, (0.3, 12.0)                          # [m] the spray is sorted into so many layers, for what hides what
-SIDES = torch.tensor([[0.0, 0.0, 1.0]] + [[x * 0.375 ** 0.5, y * 0.375 ** 0.5, 0.5] for x in (-1, 1) for y in (-1, 1)])
-                                                        # five directions of the sky; their opposites end in the sea
-FAR, NET, ROOM = 25.0, 2.5, FOAM_CELL                      # [m] foam is drawn up to here; size of its pattern; its cells
+FAR, NET = 25.0, 2.5                                    # [m] foam is drawn up to here; size of its pattern
 SPECK, SPECKS = 0.8, 400                                # [px] radius of a ball drawn as one speck, up to 4 x in pictures under 500 wide; most specks of a ball
 BROAD = 0.0022                                          # [m] half the breadth of the largest speck: a thick drop or a shred of a sheet
 SMOOTH = 3.0                                            # [ball radius^2] light a ball takes at most, specks and all
 LOOSE = 0.25                                            # two specks in five lie anywhere in the puff, the others in their piece
 THICK = 1.5                                             # deepest a speck is drawn
 GRID, CELL = (40, 40, 16), 0.25                         # cells around the camera, and their size [m], for the light from above
-GLINT = 0.5                                             # how much the light of single drops differs: each shows sky and sea upside down
-G = 0.85                                                # mean cosine of the light scattered by a drop
 GAMMA = 2.2                                             # pictures to light and back
 CHUNK = {"cuda": 16_000_000, "cpu": 2_000_000}          # pixel-puff pairs looked at together
 FINE = 3e-4                                             # [m] smaller drops wet the glass as a haze
@@ -83,7 +73,7 @@ TENSION, WATER, VISCOSITY = 0.073, 1025.0, 1.07e-3      # [N/m], [kg/m^3], [Pa s
 VAPOUR, SPREAD = 0.0128, 2.5e-5                         # [kg/m^3] in saturated air at 15 C, [m^2/s]
 INDEX = 1.34                                            # refraction, sea water
 
-LIMITS = {"exposure": (0.0, 0.1), "pupil": (1e-4, 0.05), "glass": (1e-3, 1.0), "sky": (0.1, 4.0), "sea": (0.0, 1.0),
+LIMITS = {"exposure": (0.0, 0.1), "pupil": (1e-4, 0.05), "glass": (1e-3, 1.0), "sky": (0.1, 4.0), "sea": (0.0, 1.0), "dim": (0.0, 10.0), "glint": (0.0, 1.0),
           "advancing": (5.0, 150.0), "receding": (1.0, 150.0), "humidity": (0.0, 1.0), "wiper": (0.0, math.inf)}
 
 
@@ -96,11 +86,10 @@ class CameraCfg:
     exposure: float = 3e-3                              # [s] daylight: 1/4000 in the sun to 1/250 under cloud
     pupil: float = 1e-3                                 # [m] opening of the lens; small cameras 1-3 mm
     glass: float = 0.04                                 # [m] from the pupil to the outer glass of the housing; 5-40 mm
-    grain: bool = True                                  # light of single drops: in the pixel, and one by one near the lens
-    sky: float = 1.8                                    # mean light of the upper sky / of the sky in the picture: 1 for an even sky,
-                                                        # 2.3 under cloud (CIE overcast sky, against its horizon)
+    sky: float = 1.8                                    # light of white spray / of the sky in the picture: by eye (mean upper sky:
+                                                        # 1 for an even sky, 2.3 under cloud, CIE overcast against its horizon)
     dim: float = 0.07                                   # how fast spray darkens below other spray
-    sea: float = 0.35                                   # light from below / from the sky; our range 0.05-0.3 (foam)
+    sea: float = 0.35                                   # least light left deep under other spray, by eye
     advancing: float = 40.0                             # [deg] contact angles of water on the glass
     receding: float = 10.0
     coated: bool = False                                # water-repellent: 109 / 88 deg instead
@@ -122,30 +111,12 @@ class SprayView(NamedTuple):
     rgb: torch.Tensor                                   # [N, H, W, 3], type as given
     lost: torch.Tensor                                  # [N, H, W] share of the light taken by spray in the air, as for the lidar
     wet: torch.Tensor                                   # [N, H, W] share of the light that came through water on the lens
-    drawn: torch.Tensor                                 # [N, H, W] `lost` with the single drops of this picture in their places
 
 
 def _lens(K) -> tuple[float, float, float, float]:
     K = torch.as_tensor(K)
     K = K[0] if K.dim() == 3 else K
     return tuple(float(K[i]) for i in ((0, 0), (1, 1), (0, 2), (1, 2)))
-
-
-def _even_out(depth, spread):
-    """Factor for a depth that is multiplied by exp(sqrt(spread) x normal - spread / 2): with it the mean light lost is that of `depth`."""
-    key = str(depth.device)
-    if key not in _tables:
-        x, s = torch.linspace(-9, 6, 61, dtype=torch.float64), torch.linspace(0, 4, 33, dtype=torch.float64)
-        q = torch.special.ndtri((torch.arange(1000, dtype=torch.float64) + 0.5) / 1000)
-        noise = s[:, None].sqrt() * q - s[:, None] / 2
-        low, high = torch.zeros(33, 61, dtype=torch.float64), torch.full((33, 61), 30.0, dtype=torch.float64)
-        for _ in range(30):
-            mid = (low + high) / 2
-            less = -torch.expm1(-torch.exp(mid[..., None] + x[:, None] + noise[:, None])).mean(-1) < -torch.expm1(-x.exp())
-            low, high = torch.where(less, mid, low), torch.where(less, high, mid)
-        _tables[key] = mid.float()[None, None].to(depth.device)
-    at = torch.stack([(depth.clamp_min(1e-9).log() + 9) / 7.5 - 1, spread / 2 - 1], -1)
-    return F.grid_sample(_tables[key], at[None, None], align_corners=True, padding_mode="border")[0, 0, 0].exp()
 
 
 def _boxes(lo, hi):
@@ -178,8 +149,8 @@ def _layer(store, at, distance, depth, light, layers):
 
 
 @torch.no_grad()
-def through_spray(rgb, depth, pos, quat, K, cloud, vel=None, cfg: CameraCfg | None = None, glass: "LensWater | None" = None, sky=None,
-                  generator=None) -> SprayView:
+def through_spray(rgb, depth, pos, quat, K, cloud, vel=None, cfg: CameraCfg | None = None, glass: "LensWater | None" = None,
+                  sky=None) -> SprayView:
     """See the top of the file. sky: light of the sky, linear rgb 0-1, [3] or [N, 3]; None: taken from the picture (its sky, or where it is
     brightest if none shows). cloud: a SprayCloud or anything with pos, vel, radius, drop and depth()."""
     cfg = cfg or (glass.cfg if glass is not None else CameraCfg())
@@ -189,7 +160,7 @@ def through_spray(rgb, depth, pos, quat, K, cloud, vel=None, cfg: CameraCfg | No
     dev, lens = rgb.device, _lens(K)
     far = depth.reshape(n, h, w).float()
     far = torch.where(torch.isfinite(far) & (far > 0), far, 1e4)
-    lost, wet, drawn = (torch.zeros(n, h, w, device=dev) for _ in range(3))
+    lost, wet = torch.zeros(n, h, w, device=dev), torch.zeros(n, h, w, device=dev)
     out = rgb.clone()
     spray = cloud.depth().float()
     spray = torch.where((cloud.radius > 0) & (spray > 0), spray, 0.0)
@@ -210,8 +181,8 @@ def through_spray(rgb, depth, pos, quat, K, cloud, vel=None, cfg: CameraCfg | No
         shade = (back / (1 - through).clamp_min(1e-6) / cfg.sky).clamp(0, 1)[..., None]
         cool = shade + (1 - shade) * torch.tensor([0.72, 0.9, 1.0], device=dev)                 # dim spray is lit through water
         seen = clean * through[..., None] + back[..., None] * light[:, None, None] * cool
-        lost[ids] = drawn[ids] = 1 - through
-        touched = (drawn[ids] > 0) | (back > 0)
+        lost[ids] = 1 - through
+        touched = (lost[ids] > 0) | (back > 0)
         if foamy:
             touched = touched | (white > 0)
         if bool(damp[ids].any()):
@@ -221,7 +192,7 @@ def through_spray(rgb, depth, pos, quat, K, cloud, vel=None, cfg: CameraCfg | No
         new = seen.clamp(0, 1) ** (1 / GAMMA) * 255
         new = new.round().to(rgb.dtype) if not rgb.is_floating_point() else new.to(rgb.dtype)
         out[ids] = torch.where(touched[..., None], new, rgb[ids])
-    return SprayView(out, lost, wet, drawn)
+    return SprayView(out, lost, wet)
 
 
 def _in_view(to, radius, spray, quat, lens, h, w):
@@ -266,7 +237,7 @@ def _air(cloud, lumps, ids, eye, move, far, turn, lens, cfg):
         way = way / way.norm(dim=-1, keepdim=True).clamp_min(1e-6)
         area = deep[b, p, l] * 2 / 3 * math.pi * r ** 2                                         # [m^2] of light the ball takes
         one = math.pi / 2 * cloud.drop[ids].float()[b, p] ** 2
-        light = _lit(cloud, ids, eye, to, b, cfg)
+        light = _lit(cloud, ids, eye, to, b, cfg, 1 if lumps.specks > 1 else 2)
         kind = cloud.kind[ids][b, p] if hasattr(cloud, "kind") else p
         light = light * torch.exp(cfg.glint * (_dice(dev)[(kind * 31 + l) % 65536, 4] + _dice(dev)[kind * 17 % 65536, 3]) / 3)
         if lumps.specks == 1:                                                                   # for training: every ball one soft spot
@@ -342,8 +313,8 @@ def _foam(cloud, ids, eye, far, turn, lens):
     hull, own = cloud.hull, off @ rows.transpose(1, 2) + off.new_tensor(cloud.hull.com)          # hull frame: z from the still water line
     aboard = (own[..., 0].abs() < hull.length / 2 + 0.02) & (own[..., 1].abs() < hull.breadth(own[..., 0]) / 2 + 0.02) \
         & (own[..., 2] < hull.freeboard + hull.bow_rise(own[..., 0]) + 0.02) & (own[..., 2] > -hull.draft)
-    ok = near.view(n, -1) & ~aboard & (off[..., :2].abs().amax(-1) < (cloud.foam.shape[1] / 2 - 5) * ROOM) & ((at[..., 2] - level).abs() < 0.8)
-    side, cell = cloud.foam.shape[1], ROOM
+    ok = near.view(n, -1) & ~aboard & (off[..., :2].abs().amax(-1) < (cloud.foam.shape[1] / 2 - 5) * FOAM_CELL) & ((at[..., 2] - level).abs() < 0.8)
+    side, cell = cloud.foam.shape[1], FOAM_CELL
     spot = at[..., :2] - cloud.drift[ids].float()[:, None]
     q = spot / cell - 0.5
     low, row, cover = q.floor(), ids[:, None], 0.0
@@ -378,33 +349,29 @@ def _dice(dev):
     return _tables[key]
 
 
-def _lit(cloud, ids, eye, to, b, cfg):
-    """Light of the spray at the points `to` [M, 3] from the eyes of the boats b, the sky of the picture = 1: less the more spray lies above."""
-    m, dev = len(ids), eye.device
-    cells = torch.tensor(GRID, device=dev)
-    low = torch.tensor([-GRID[0] * CELL / 2, -GRID[1] * CELL / 2, -2.5], device=dev)
-    at = ((cloud.pos[ids] - eye[:, None]).float() - low) / CELL - 0.5
-    shade = cloud.depth()[ids].float() * 2 / 3 * math.pi * cloud.radius[ids].float() ** 2 / CELL ** 2                  # [N, P] depth over one cell
-    grid = torch.zeros(m * GRID[0] * GRID[1] * GRID[2], device=dev)
+def _lit(cloud, ids, eye, to, b, cfg, coarse=1):
+    """Light of the spray at the points `to` [M, 3] from the eyes of the boats b, the sky of the picture = 1: less the more spray lies above it."""
+    m, dev, cell, room = len(ids), eye.device, CELL * coarse, [v // coarse for v in GRID]
+    cells = torch.tensor(room, device=dev)
+    low = torch.tensor([-room[0] * cell / 2, -room[1] * cell / 2, -2.5], device=dev)
+    at = ((cloud.pos[ids] - eye[:, None]).float() - low) / cell - 0.5
+    shade = cloud.depth()[ids].float() * 2 / 3 * math.pi * cloud.radius[ids].float() ** 2 / cell ** 2                  # [N, P] depth over one cell
+    grid = torch.zeros(m * room[0] * room[1] * room[2], device=dev)
     base, row = at.floor(), torch.arange(m, device=dev)[:, None].expand(shade.shape)
     for corner in range(8):
         k = torch.tensor([corner & 1, corner >> 1 & 1, corner >> 2 & 1], device=dev)
         i = base + k
         weight = (1 - (at - i).abs()).prod(-1) * ((i >= 0) & (i < cells)).all(-1) * shade
         i = torch.minimum(i.clamp_min(0), cells - 1).long()
-        grid.index_add_(0, (((row * GRID[0] + i[..., 0]) * GRID[1] + i[..., 1]) * GRID[2] + i[..., 2]).flatten(), weight.flatten())
-    grid = grid.view(m, *GRID)
-    total = grid.sum(-1, keepdim=True)
-    below = grid.cumsum(-1) - grid / 2
-    pair = torch.stack([total - below, below], 1)                                               # [N, 2, X, Y, Z]
-    out = torch.zeros(len(to), 2, device=dev)
-    where = ((to - low) / CELL / cells * 2 - 1)
-    # one volume per boat: sampled boat by boat in one go, by laying the boats end to end
-    x = ((where[:, 0] + 1) / 2 * GRID[0]).clamp(0.5, GRID[0] - 0.5) + b * GRID[0]
-    flat = pair.permute(1, 0, 2, 3, 4).reshape(1, 2, m * GRID[0], GRID[1], GRID[2])
-    spot = torch.stack([where[:, 2], where[:, 1], x / (m * GRID[0]) * 2 - 1], -1)
-    out = F.grid_sample(flat, spot[None, None, None], align_corners=False, padding_mode="border")[0, :, 0, 0]
-    return cfg.sky * (cfg.sea + (1 - cfg.sea) / (1 + cfg.dim * out[0]))
+        grid.index_add_(0, (((row * room[0] + i[..., 0]) * room[1] + i[..., 1]) * room[2] + i[..., 2]).flatten(), weight.flatten())
+    over = torch.tril(torch.ones(room[2], room[2], device=dev)) - 0.5 * torch.eye(room[2], device=dev)                # what lies above, and half of its own
+    above = grid.view(-1, room[2]) @ over
+    # one volume for all: the boats laid end to end
+    where = (to - low) / cell / cells * 2 - 1
+    x = ((where[:, 0] + 1) / 2 * room[0]).clamp(0.5, room[0] - 0.5) + b * room[0]
+    spot = torch.stack([where[:, 2], where[:, 1], x / (m * room[0]) * 2 - 1], -1)
+    out = F.grid_sample(above.view(1, 1, m * room[0], room[1], room[2]), spot[None, None, None], align_corners=False, padding_mode="border")[0, 0, 0, 0]
+    return cfg.sky * (cfg.sea + (1 - cfg.sea) / (1 + cfg.dim * out))
 
 
 def _lines(store, b, c, z, v, wide, area, light, far, lens, cfg, out=3.0):

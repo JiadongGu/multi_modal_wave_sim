@@ -1,5 +1,8 @@
 # Spray on the boat's camera: the comparison with real clips
 
+**The sections up to 25 Dec are about earlier models. Since 26 Dec 2026 the aim is an effect that looks right, judged by eye: see the last section.** The measures
+below have not been run on it, so no match or miss is claimed for it.
+
 ## Plan (committed before any picture of ours was made or measured; later text only adds to it)
 
 Tool: `tools/perception/camera_clips.py`. Two openly licensed clips from Wikimedia Commons, kept outside the repo:
@@ -78,7 +81,7 @@ With the defaults one puff hid 0.86 to 1.54 times what it hides from the lidar, 
 depth is set from a table so that it hides what the even ball hides, at every depth; near the camera it becomes the even ball. Grain is raised so that
 the mean light lost stays, and near drops never take more than 0.9 of a pixel's light. Measured (tests/test_interference_camera.py and the verifier's
 scripts): one puff within 6 % at depths 0.5 to 144, far and near; the 12 saved bursts 1.07 overall (was 1.28 by one of the verifier's scripts, 1.13 by the other
-verifier's, now 1.07 by both). Colour, light and raggedness were left as Jiadong judged them; the pattern's spread (WIDTH 0.17) was picked between
+verifier's, now 1.07 by both). Colour, light and raggedness were left as they had been judged by eye; the pattern's spread (WIDTH 0.17) was picked between
 agreement and raggedness. The same bursts with the new code (seed 11, first 12): white 0.95, life 0.23, grain 0.42, lumps 0.25, streaks 0.19: the verdicts
 of the table above do not change (one match, three that say nothing, grain still a miss). A wall that cuts off all but the front of a thick puff: 11 % less.
 
@@ -139,3 +142,42 @@ approved stills, with two other settings. Measured next, with nothing changed fo
 Still 1 of 7. The look is close to the approved one again: torn edges, dark drops before bright things. The clouds are smaller, because a lump may not leave
 its puff, and some thick ones still show round lobes. The 12 bursts hide 0.63 of what even puffs hide at 90 degrees, 0.36 at 47. Camera against lidar: 1.000 on every burst
 in view; one puff, 2,016 cases: 6 of 161 million rays differ by more than 0.01 (worst 0.03).
+
+## A splash effect, judged by eye (26 Dec 2026)
+
+The aim changed: a picture from the boat's camera that looks like spray, not a model proven against measures. New source (splash.py, thrown while the bow goes down), new
+drawing (thousands of specks a few pixels wide, in fixed places, streaks along their way, fine spray between them), white water where spray lands, smaller and sharper
+drops on the lens. All of it was set by eye beside the two clips above, in rounds on one recording (spray_record.py, 8 boats, 30 s, sea state 4, 3 m/s into the waves).
+
+**Size, by eye.** At the full speed of splash.py the wings stand over the horizon and hide a third of the picture in most slams, unlike the clips. So its speed is taken
+x 0.4-0.55, the upward part x 0.6-0.8 more, its water x 0.006-0.02. No source for these numbers. All 61 slams of the recording, share of the picture hidden at the peak
+(360 x 210, 90 degrees wide), 10 / 50 / 90 %:
+
+| Closing speed | slams | hidden | of the sky alone |
+|---|---|---|---|
+| under 1.5 m/s | 21 | 6 / 12 / 28 % | 0 / 1 / 10 % |
+| 1.5-2.5 m/s | 19 | 1 / 12 / 24 % | 0 / 1 / 5 % |
+| 2.5-3.5 m/s | 10 | 4 / 14 / 20 % | 0 / 1 / 7 % |
+| over 3.5 m/s | 11 | 18 / 27 / 42 % | 2 / 10 / 16 % |
+
+**What does not fit, first:** 20 of the 50 slams under 3.5 m/s hide more than 15 %, up to 44 %, mostly when the bow dives and the wind carries the spray to the camera. A bow that goes
+under without a slam makes no spray. No clear sheet at the hull before it breaks up. A thin gap shows between a deck under water and the white water beside it.
+Only 3 of the 61 slams wet the lens. The sky is flat and the sea turquoise: that is the scene.
+
+**Camera and lidar**, light hidden on the same rays, 128 x 96: 1.05 overall at 47 degrees (69 of 69 pictures within 20 %), 0.94 at 90 (94 of 94). A picture here is the
+mean of 16 throws of the dice for one boat at one moment.
+
+**The light setting** (`SprayCfg.light()`, a quarter of the puffs as soft spots, no white water) against the full one, same slams, same seas. Misses first: 37 of the 163 pictures
+hide over 20 % more or less, up to 1.5 times as much for a tenth of those at 47 degrees. Overall 1.07 at 47 degrees (47 of 69 within 20 %) and 0.95 at 90 (79 of 94); on an
+8 x 6 grid they hide at the same places (r = 0.95 and 0.97). Close up it is soft blobs, not spray: whether a detector trained on it carries over to the full look was not tested.
+
+**Cost** on an RTX 4090, 2,048 boats, 128 x 96, 47 degrees, sea state 4, each boat at its own moment (17 % in spray, 7 % of the lenses wet; 2 % in the full setting), mean and slowest of
+235 pictures:
+
+| | light | full |
+|---|---|---|
+| camera, spray and lens | 29 ms (46) | 167 ms (236) |
+| the same, lenses dry | 21 ms (34) | 156 ms (219) |
+| cloud step | 12 ms (16) | 19 ms (21) |
+| lens step | 2.5 ms (4) | 2.3 ms (3) |
+| lidar, 1 x 40 beams, all of the spray's part | 1.3 ms (2) | 13 ms (15) |
