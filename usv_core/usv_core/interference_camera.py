@@ -65,7 +65,7 @@ EACH = 64                                               # at most so many places
 LAYERS, REACH = 8, (0.3, 12.0)                          # [m] the spray is sorted into so many layers, for what hides what
 SIDES = torch.tensor([[0.0, 0.0, 1.0]] + [[x * 0.375 ** 0.5, y * 0.375 ** 0.5, 0.5] for x in (-1, 1) for y in (-1, 1)])
                                                         # five directions of the sky; their opposites end in the sea
-SPECK, SPECKS = 0.8, 400                                # [px] radius of a ball drawn as one speck; most specks of a ball
+SPECK, SPECKS = 0.8, 400                                # [px] radius of a ball drawn as one speck, up to 4 x in pictures under 500 wide; most specks of a ball
 BROAD = 0.0022                                          # [m] half the breadth of the largest speck: a thick drop or a shred of a sheet
 SMOOTH = 3.0                                            # [ball radius^2] light a ball takes at most, specks and all
 THICK = 1.5                                             # deepest a speck is drawn
@@ -258,8 +258,8 @@ def _air(cloud, ids, eye, move, far, turn, lens, cfg):
         one = math.pi / 2 * cloud.drop[ids].float()[b, p] ** 2
         light = _lit(cloud, ids, eye, to, b, cfg)
         kind = cloud.kind[ids][b, p] if hasattr(cloud, "kind") else p
-        light = light * torch.exp(cfg.glint * (_dice(dev)[(kind * 31 + l) % 65536, 4] + _dice(dev)[kind * 17 % 65536, 3]) / 2)
-        many = (r * f / z / SPECK).square().clamp(1, SPECKS).round().long()
+        light = light * torch.exp(cfg.glint * (_dice(dev)[(kind * 31 + l) % 65536, 4] + _dice(dev)[kind * 17 % 65536, 3]) / 3)
+        many = (r * f / z / (SPECK * min(max(500 / w, 1.0), 4.0))).square().clamp(1, SPECKS).round().long()
         if lumps.haze:
             many = torch.where(l == 0, 1, many)                                                 # smooth
         for part in _parts(many, CHUNK.get(dev.type, CHUNK["cpu"]) // 16):

@@ -130,12 +130,12 @@ class SprayCfg:
     mist_drop: tuple[float, float] = (0.5e-4, 3e-4)     # [m] falls at 0.07-1.2 m/s; the fine end of DROP_RANGE, our range
     sheet: tuple[float, float] = (0.4, 1.5)             # [m] broken up by 0.8 m above the water [6]; sheets rising 1-1.3 m [5]
     start_radius: tuple[float, float] = (0.05, 0.2)     # [m] our range
-    entrain: tuple[float, float] = (0.07, 0.18)         # a narrow water jet, our range; turbulent thermals, where all the air
+    entrain: tuple[float, float] = (0.03, 0.10)         # a narrow water jet, our range; turbulent thermals, where all the air
                                                         # moves along, 0.18 and up [7]
     gust: tuple[float, float] = (0.06, 0.16)            # turbulence / wind speed at sea, 2-10 m up in 5-20 m/s [8]
     thin: float = 0.01                                  # share of the light below which a puff no longer matters
     source: str = "beams"                               # "beams": splash.py, thrown while the bow goes down; "wedge": streaks, all at once
-    scale: tuple[float, float] = (0.03, 0.15)            # water thrown / water of splash.py. Chosen by look
+    scale: tuple[float, float] = (0.02, 0.10)            # water thrown / water of splash.py. Chosen by look
     neck: tuple[float, float] = (0.02, 0.05)            # [m] puffs of the beams where they leave
     stream: float = 2400.0                              # puffs a boat throws per second while its bow goes down
     stretch: float = 2.0                                # pieces of a puff lie along its flight, so many times longer than wide
