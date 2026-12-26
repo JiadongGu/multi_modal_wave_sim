@@ -3,6 +3,10 @@
 **The sections up to 25 Dec are about earlier models. Since 26 Dec 2026 the aim is an effect that looks right, judged by eye: see the last section.** The measures
 below have not been run on it, so no match or miss is claimed for it.
 
+**All numbers up to 25 Dec were measured while spray could fly through the boat** (found on 26 Dec: 38-45 % of the puffs' positions lay inside the hull; the older source was not counted). They
+stay here as they were measured. What they say about how much is hidden, how long spray is seen and how the sensors agree must be measured again before it is used; the same
+goes for lidar results of spray from before that day (tools/analysis/lidar_spray.py).
+
 ## Plan (committed before any picture of ours was made or measured; later text only adds to it)
 
 Tool: `tools/perception/camera_clips.py`. Two openly licensed clips from Wikimedia Commons, kept outside the repo:
@@ -50,6 +54,8 @@ Flat control: `lumps=0, grain=False` and no shade (G = 1). Single drops: at the 
 
 ## Result (20 Dec 2026, model as committed with the section above; the same numbers again with the final code)
 
+*Measured while spray flew through the hull; see the top.*
+
 23 views of 12 bursts (one side of one burst showed no spray); flat control: 20 views.
 
 | Measure | Real | Ours, median | Flat control | Verdict by the plan |
@@ -77,6 +83,8 @@ Nothing was tuned to these numbers. GLINT (the light of single drops differs by 
 
 ## Changed after the check of 21 Dec (failed: camera and lidar did not agree on how much a puff hides)
 
+*Measured while spray flew through the hull; see the top.*
+
 With the defaults one puff hid 0.86 to 1.54 times what it hides from the lidar, depending on its depth (verifier). Now a puff is a flat pattern facing the camera whose
 depth is set from a table so that it hides what the even ball hides, at every depth; near the camera it becomes the even ball. Grain is raised so that
 the mean light lost stays, and near drops never take more than 0.9 of a pixel's light. Measured (tests/test_interference_camera.py and the verifier's
@@ -86,6 +94,8 @@ agreement and raggedness. The same bursts with the new code (seed 11, first 12):
 of the table above do not change (one match, three that say nothing, grain still a miss). A wall that cuts off all but the front of a thick puff: 11 % less.
 
 ## The cloud itself is lumpy (23 Dec 2026; written before the measures were run again)
+
+*Measured while spray flew through the hull; see the top.*
 
 The second check failed too: the ragged pattern reached 1.5 radii out, so the camera saw spray where the lidar sees none. The pattern, its table and the grain that
 changed how much light is lost are gone. Now every puff is a handful of smaller even balls (`SprayCloud.balls`, `SprayCfg.lumps`), wholly inside it, and both sensors
@@ -123,6 +133,8 @@ A thick puff cut into lumps hides about half of what the even puff hides (0.97 a
 
 ## Ragged lumps (25 Dec 2026; this paragraph written before the measures were run again)
 
+*Measured while spray flew through the hull; see the top.*
+
 Each lump now thins out towards its edge and is torn there: one chord formula in the cloud (`interference.chord`), read by the camera and both forms of the lidar.
 Single drops, near the lens and in the pixels, darken or brighten what is behind them again; on average the picture loses what the lidar loses (`lost`), and `drawn`
 says what one picture lost. The surface (FADE 4, SWING 1.2, five sizes of waves) was the first try and stayed after a look at three moments beside the
@@ -159,34 +171,4 @@ meets the water and the way the water leans were placed by hand, not predicted. 
 - Spray is as bright as the sky and half way to white from the colour of its brightest part. Over the dinghy's clip: ours 196 / 198 / 207 where thick, the clip's own brightest tenth
   213 / 213 / 211. Not checked there: place, size, shape.
 
-**Size, by eye.** In that scene at most 5 % of the picture is hidden. On our own 6.1 m boat, all 61 slams of the recording (360 x 210, 90 degrees wide), 10 / 50 / 90 %:
-
-| Closing speed | slams | hidden | of the sky alone |
-|---|---|---|---|
-| under 1.5 m/s | 21 | 1 / 2 / 6 % | 0 / 0 / 2 % |
-| 1.5-2.5 m/s | 19 | 0 / 2 / 6 % | 0 / 1 / 1 % |
-| 2.5-3.5 m/s | 10 | 2 / 5 / 8 % | 0 / 1 / 2 % |
-| over 3.5 m/s | 11 | 5 / 11 / 15 % | 1 / 1 / 4 % |
-
-**What does not fit, first:** the weaker side is thinner than in the clip, and in the third splash loose tufts fly off to starboard; our plumes are whiter, softer and lower than the
-real ones, and the first real splash is grainier. On our own boat, in 17 m/s of wind, the plumes are torn apart at once and many slams barely show. A bow that goes under without a slam
-makes no spray. No clear sheet at the hull before it breaks up. Where the picture's sky is not what lights the scene (the plain grey behind our Isaac scenes) spray comes out dull:
-give `through_spray(sky=)`.
-
-**Camera and lidar**, light hidden on the same rays, 128 x 96: 1.00 overall at 47 degrees (11 of 11 pictures within 20 %), 0.86 at 90 (48 of 49). A picture here is the
-mean of 16 throws of the dice for one boat at one moment; the narrow lens ahead hardly sees the wings.
-
-**The light setting** (`SprayCfg.light()`, a quarter of the puffs as soft spots, no white water) against the full one, misses first: at 47 degrees it hides 1.53 times as much, 3 of 11
-pictures within 20 %; at 90 degrees 0.99 overall, but only 28 of 43 pictures. Same places (r = 0.81 and 0.96 on an 8 x 6 grid). Close up it is soft blobs: whether a detector trained on
-it carries over to the full look was not tested.
-
-**Cost** on an RTX 4090, 2,048 boats, 128 x 96, 47 degrees, sea state 4, each boat at its own moment (17 % in spray, 2 % of the lenses wet; 0.2 % in the full setting), mean and slowest of
-235 pictures:
-
-| | light | full |
-|---|---|---|
-| camera, spray and lens | 17 ms (24) | 151 ms (191) |
-| the same, lenses dry | 14 ms (17) | 148 ms (189) |
-| cloud step | 17 ms (21) | 27 ms (29) |
-| lens step | 1.9 ms (3) | 1.8 ms (3) |
-| lidar, 1 x 40 beams, all of the spray's part | 3.1 ms (3) | 16 ms (18) |
+SIZETABLE

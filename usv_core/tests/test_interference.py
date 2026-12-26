@@ -696,4 +696,42 @@ def test_the_lower_side_throws_more_and_a_slam_no_more_than_the_most():
         keel = max(0.2 - 3.0 * i / 60, -0.4)
         c.step(BodyState(torch.tensor([[3.0 * i / 60, 0.0, HULL.draft + HULL.com[2] + keel]]).expand(n, 3), quat, torch.tensor([[3.0, 0.0, -3.0]]).expand(n, 3), zero), sea, i / 60, 1 / 60)
     right = (c.mass * (c._seen(c.pos, *c.boat)[..., 1] < 0)).sum() / c.mass.sum()
-    assert float(right) > 0.75 and float(c.thrown.max()) <= c.cfg.most * HULL.length ** 3 * 1.0001 and float(c.thrown.min()) > 0
+    assert float(right) > 0.75 and float(c.thrown.max()) <= c.cfg.most * HULL.length ** 3 * (0.4 / 0.06 / HULL.length) ** 3 * 1.01 and float(c.thrown.min()) > 0
+
+
+def test_a_strong_wind_takes_new_spray_along_only_little_by_little():
+    """Up to 6 m/s it feels all of it at once; a drop in 18 m/s starts as in 6 and ends as in 18."""
+    quat, zero, sea = torch.tensor([[0.0, 0.0, 0.0, 1.0]]), torch.zeros(1, 3), FlatWater(1)
+    far, state = {}, BodyState(torch.tensor([[50.0, 0.0, 0.0]]), quat, zero, zero)
+    for wind in (6.0, 18.0):
+        for shelter in (0.1, 1e-3):
+            c = SprayCloud(HULL, 1, SprayCfg(foam=0.0, shelter=shelter))
+            c.mass[0, 0], c.drop[0, 0], c.radius[0, 0], c.pos[0, 0, 2] = 0.05, 2e-4, 0.1, 30.0
+            way = []
+            for i in range(60):
+                c.step(state, sea, i / 60, 1 / 60, (wind, 0.0))
+                way.append(float(c.vel[0, 0, 0]))
+            far[wind, shelter] = way
+    assert far[6.0, 0.1] == far[6.0, 1e-3]
+    assert far[18.0, 0.1][2] < 0.75 * far[18.0, 1e-3][2] and far[18.0, 0.1][-1] == pytest.approx(far[18.0, 1e-3][-1], rel=0.03)
+
+
+def test_a_plunge_throws_more_and_a_shallow_hit_does_not_know_of_it():
+    kg = lambda d, p: float([c for c, _ in fall(256, scale=(0.05, 0.05), stop=-d, seconds=0.8, plunge=p)][-1].thrown.mean())
+    assert kg(0.7, 3.0) > 1.2 * kg(0.7, 0.0) and kg(0.3, 3.0) == kg(0.3, 0.0)                  # DEEP is 0.37 m for this boat
+
+
+@pytest.mark.parametrize("inference", [False, True])
+def test_the_sensors_never_see_an_old_cloud(inference):
+    with torch.inference_mode(inference):
+        c = [c for c, _ in fall(4, seconds=0.2)][-1]
+        seen = c.balls()
+        assert c.balls() is seen                                                              # worked out once for all sensors
+        c.step(BodyState(torch.tensor([[0.6, 0.0, 3.0]]).expand(4, 3), torch.tensor([[0.0, 0.0, 0.0, 1.0]]).expand(4, 4), torch.zeros(4, 3), torch.zeros(4, 3)), FlatWater(4), 0.21, 0.01)
+        assert not torch.equal(c.balls().pos, seen.pos)
+        seen = c.balls()
+        c.reset([1])
+        assert bool((c.balls().depth[1] == 0).all()) and bool((seen.depth[1] > 0).any())
+    if not inference:
+        c.pos += 1.0                                                                          # by hand
+        assert not torch.equal(c.balls().pos[0], seen.pos[0])

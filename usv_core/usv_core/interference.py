@@ -20,7 +20,9 @@ already. The rest is BY EYE, beside clips from boats, not measured:
              along the hull behind them
   how fast   all of a plume moves alike, at twice the closing speed, in the direction splash.py gives; x `reach`, x `lift` upward, little of it
              ahead; its puffs differ by `round`, evenly within a ball, never toward the hull. After `before` it breaks into drops (`fine`), the air
-             stops it, and it hangs as a veil that the wind carries aft and the gusts of a puff's own size widen
+             stops it, and it hangs as a veil that the wind carries aft and the gusts of a puff's own size widen. Up to LEE of the wind acts at
+             once, the rest only in `shelter`: near the hull and inside its plume water is out of a strong wind
+  plunge     a bow that goes in deeper than DEEP throws more (`most` x (depth / DEEP) ^ `plunge`) and further (`before` x depth / DEEP)
 `stream` puffs a second. `slam`, `closing` and `slams` mean the same for both; `sides` is `closing` twice for the beams.
 The boat is solid (`solid`), for both sources and all sensors. A puff leaves outside the side; one that comes against it keeps only its motion
 along it; one that comes down on the deck, or into an open boat (full up to its rim), is landed, and counted in `aboard` too; so is one caught
@@ -30,7 +32,7 @@ Pieces. A puff of the beams is `lumps` small even balls, drawn out along its fli
 haze that fills it. All sensors see these balls. What one sensor hides agrees with the other within some 20 %, by design no closer.
 White water (`foam` > 0; 66 KB a boat). Water that lands, and water that only swells up, whitens WHITE m^2 per kg on a grid of FOAM x FOAM cells that goes
 around with the boat, drifts with the surface and fades in `foam` seconds. For a camera; it changes nothing else.
-SprayCfg.light(): the same with a quarter of the puffs, larger, of few soft pieces, without foam: for training.
+SprayCfg.light(): the same with half of the puffs, larger, of fewer and soft pieces, without foam: for training.
 
 A slam. The keel at `bow_station` comes out of the water and returns at V > 0.093 sqrt(g L) (0.72 m/s for 6.1 m; Ochi: 12 ft/s
 for a 520 ft ship, Froude-scaled). V is the closing speed of keel and water surface at the moment they meet, at most sqrt(g L),
@@ -116,6 +118,8 @@ SUBSTEPS = (0.06, 0.24, 0.70)                           # parts of a step: drops
 FILL, KINDS = 0.5, 256                                  # volume of a puff's lumps / its own (overlaps counted twice); ways to lie, drawn once
 FADE, SWING, OCTAVES = 4.0, 1.2, 5                       # surface of a lump: how it thins outwards, how torn it is, sizes of waves
 HAZE = 0.12                                             # share of a beam puff's water that lies smoothly between its pieces
+DEEP = 0.06                                             # [boat lengths] how deep a bow goes in before it counts as a plunge
+LEE = 6.0                                               # [m/s] wind that new spray feels at once, more of it only in time (`shelter`)
 PROBES, ROOM = 12, 0.02                                 # places looked at on a puff's way past the boat; [m] a puff's middle keeps off its side
 FOAM, CELL = 128, 0.16                                  # cells of white water a side, and their size [m]; around and around as the boat goes on
 WHITE = 1.0                                             # [m^2] water made white by 1 kg that lands. By eye
@@ -172,6 +176,8 @@ class SprayCfg:
     specks: int = 400                                   # most dots a camera draws for one piece; 1: soft balls only
     foam: float = 2.5                                   # [s] white water left where spray lands fades in this time; 0: none kept
     most: float = 0.009                                 # [kg / m^3 of boat length cubed] the most a slam throws: 0.5 kg for 3.8 m, 2 kg for 6.1 m. By eye
+    plunge: float = 3.0                                 # `most` grows with this power of the depth over DEEP (3 times at most), `before` with the depth itself. By eye
+    shelter: float = 0.1                                # [s] time after which spray has felt most of a wind over LEE. By eye
     plume: tuple[float, float] = (0.22, 0.38)           # where a plume leaves the side, boat lengths ahead of midship; drawn at each slam
     round: tuple[float, float] = (0.2, 0.35)            # how much its puffs differ in speed, all ways, over the speed they share: how round it grows
     gather: float = 0.05                                # how wide it is where it leaves, boat lengths
@@ -184,8 +190,8 @@ class SprayCfg:
 
     @classmethod
     def light(cls, **kw) -> "SprayCfg":
-        """For training: a quarter of the puffs, larger ones, of few soft pieces, no foam. Hides about as much at the same place."""
-        return cls(**{**dict(puffs=160, stream=600.0, lumps=6, bulk=1.5, specks=1, foam=0.0), **kw})
+        """For training: half of the puffs, larger ones, of fewer and soft pieces, no foam. Hides about as much at the same place."""
+        return cls(**{**dict(puffs=320, stream=1200.0, lumps=10, bulk=1.25, specks=1, foam=0.0), **kw})
 
     def __post_init__(self) -> None:
         for name, (lo, hi) in LIMITS.items():
@@ -202,7 +208,7 @@ class SprayCfg:
             raise ValueError(f"ragged must be within 0 to 2, got {self.ragged}")
         if self.source not in ("beams", "wedge") or (self.source == "beams" and self.lumps < 2):
             raise ValueError(f"source must be beams (with 2 lumps or more) or wedge, got {self.source}, {self.lumps} lumps")
-        for name, lo, hi in (("stream", 1, 1e5), ("bulk", 0.1, 10), ("specks", 1, 400), ("foam", 0, 60), ("stretch", 1, 10), ("most", 1e-6, 1e3), ("lean", 1.0, 1e3), ("gather", 0.005, 0.5)):
+        for name, lo, hi in (("stream", 1, 1e5), ("bulk", 0.1, 10), ("specks", 1, 400), ("foam", 0, 60), ("stretch", 1, 10), ("most", 1e-6, 1e3), ("shelter", 1e-3, 1e3), ("plunge", 0, 3), ("lean", 1.0, 1e3), ("gather", 0.005, 0.5)):
             if not lo <= getattr(self, name) <= hi:
                 raise ValueError(f"{name} must be within {lo:g} to {hi:g}, got {getattr(self, name)}")
 
@@ -384,7 +390,7 @@ class SprayCloud:
         self.sides = torch.zeros(n, 2, **kw)
         self._gap, self._rate = torch.full((n,), math.nan, **kw), torch.full((n,), math.nan, **kw)
         self._bow = torch.full((n, 3), math.nan, **kw)                                  # slant, speed across, roll at the last step
-        self._last_dt = 0.0
+        self._last_dt, self._last_balls, self._tick = 0.0, None, 0
         self.boat = torch.full((n, 3), math.nan, device=self.device, dtype=torch.float64), torch.zeros(n, 3, 3, device=self.device, dtype=torch.float64)    # place, rows to the world
         self._from = torch.zeros(n, p, 3, **kw)                                         # where each puff was at the last step, seen from the boat
         self.shape = Shape.of(hull).to(self.device, dtype)
@@ -416,6 +422,14 @@ class SprayCloud:
         return 4.5 * self.mass / (math.pi * self.hull.density * (self.drop * self.radius**2).clamp_min(1e-12))
 
     def balls(self) -> Balls:
+        """What every sensor sees now; worked out once for all of them, and again when anything of the cloud has changed."""
+        parts = (self.pos, self.vel, self.radius, self.mass, self.drop, self.kind, *self.boat)
+        now = [self._tick, *((id(v), 0 if v.is_inference() else v._version) for v in parts)]         # inference mode counts no changes: there step() and reset() do
+        if self._last_balls is None or self._last_balls[0] != now:
+            self._last_balls = now, self._balls(), parts                                # parts: kept, so that no id is used again
+        return self._last_balls[1]
+
+    def _balls(self) -> Balls:
         """The puffs as sensors see them: `lumps` balls each, the same ones from birth to landing."""
         if self.cfg.source == "wedge":
             return split(self.pos, self.radius, self.depth(), self.kind, self.cfg.lumps, self.cfg.ragged)
@@ -446,6 +460,7 @@ class SprayCloud:
                   self.thinned, self.crowded, self.aboard, self.slams, self.slam, self.closing, self.sides):
             v[ids] = 0
         self.kind[ids] = self._first[ids]
+        self._tick += 1
         self.boat[0][ids] = math.nan
         self._since[ids], self._given[ids], self.drift[ids] = math.inf, 0.0, 0.0
         if self.foam is not None:
@@ -466,6 +481,7 @@ class SprayCloud:
         if not 0 < dt < math.inf:
             raise ValueError(f"dt must be positive, got {dt!r}")
         n, p = self.mass.shape
+        self._tick += 1
         air = torch.zeros(n, 3, device=self.device, dtype=self.dtype)
         if wind is not None:
             w = torch.as_tensor(wind, device=self.device, dtype=self.dtype)
@@ -481,14 +497,19 @@ class SprayCloud:
 
         whole = torch.minimum(steps, self._sheet)
         size = self.drop.clamp_min(DROP_RANGE[0])
-        self.pos, self.vel, flown = _fly(self.pos, self.vel, air[:, None], size, steps, self.hull.density, whole)
+        air = air[:, None].expand(n, p, 3)
+        if self.cfg.source == "beams":                                                  # low by the hull and inside its plume water feels a strong wind only little by little
+            blows = air.norm(dim=-1, keepdim=True).clamp_min(1e-6)
+            late = -torch.expm1(-(self.age + steps / 2) / self.cfg.shelter)[..., None]
+            air = air * (blows.clamp(max=LEE) + (blows - LEE).clamp_min(0.0) * late) / blows
+        self.pos, self.vel, flown = _fly(self.pos, self.vel, air, size, steps, self.hull.density, whole)
         self._sheet = self._sheet - whole
-        settle = drag_rate((self.vel - air[:, None]).norm(dim=-1), size, self.hull.density)
+        settle = drag_rate((self.vel - air).norm(dim=-1), size, self.hull.density)
         follow = -torch.expm1(-settle * self.age) * (self._sheet <= 0)                  # share of the gusts the drops have taken up
         # a puff is torn apart by the gusts of its own size, which are weaker than the whole wind's (Richardson: as the third root)
         eddies = (self.radius / 4).clamp(max=1.0) ** (1 / 3) if self.cfg.source == "beams" else 1.0
         self.radius = (self.radius + (self.cfg.bulk * self.draw["widen"] if self.cfg.source == "beams" else self.draw["entrain"])[:, None] * flown
-                       + (self.draw["gust"] * air[:, :2].norm(dim=-1))[:, None] * steps * follow * eddies)
+                       + (self.draw["gust"][:, None] * air[..., :2].norm(dim=-1)) * steps * follow * eddies)
         self.age = self.age + steps
         aboard = self._stop(state) if self.cfg.solid else torch.zeros_like(self.mass, dtype=torch.bool)
 
@@ -757,7 +778,8 @@ class SprayCloud:
         jet = beams(self.shape, nose, heel, fall, move[:, 0], move[:, 1], deep, turn, self.hull.density)
         jet.water = jet.water * (deep > 0.012 * L)[:, None, None]                       # a mere touch throws nothing yet: its thin fast jets would fly alone
         new = (jet.water * self.draw["scale"][ids, None, None] - self._given[ids]).clamp_min(0.0)   # [M, S, 2]
-        most = c.most * L ** 3                                                          # small slams throw twice what `scale` says, none more than this
+        plunge = (deep / (DEEP * L)).clamp(1, 3)                                        # a bow that goes in deep throws more, and further
+        most = c.most * L ** 3 * plunge ** c.plunge                                                      # small slams throw twice what `scale` says, none more than this
         so_far = self._given[ids].sum((1, 2))
         self._given[ids] += new
         got = new.sum((1, 2))
@@ -827,7 +849,7 @@ class SprayCloud:
         pos = pos - keel.to(self.dtype)[:, None] * flown[..., None]
         vel = vel * d["reach"][..., None]
         vel = torch.cat([vel[..., :2], vel[..., 2:] * d["lift"][..., None]], -1) @ axes + water.to(self.dtype)[:, None]
-        sheet = L * d["before"] * (0.7 + 0.6 * unit()) / vel.norm(dim=-1).clamp_min(0.5)
+        sheet = L * plunge[:, None] * d["before"] * (0.7 + 0.6 * unit()) / vel.norm(dim=-1).clamp_min(0.5)
         slot = torch.where(self.mass[ids] > 0, self.depth()[ids], -1.0).topk(k, largest=False).indices
         pushed = self.mass[ids].gather(1, slot).sum(-1, dtype=torch.float64)
         self.thinned[ids] += pushed

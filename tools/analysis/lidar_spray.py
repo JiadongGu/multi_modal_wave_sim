@@ -6,7 +6,8 @@
 --motion: the boat's motion of order 004 (AddedMassCfg: water's inertia, wave making, slam force). --course: waves that many deg off
 the left bow (0: dead ahead).
 
-Rerun it when the boat's motion changes: slams are its input. The boat is the small simulator of usv_core/tests/sim6dof.py with the
+Rerun it when the boat's motion or the spray changes: slams are its input. Results from before 26 Dec 2026 were taken while spray could fly through
+the hull. The boat is the small simulator of usv_core/tests/sim6dof.py with the
 raised bow. The cloud steps with the lidar (--hz), in the wind that raised the sea. Per sea and height, averaged over time and over
 the scans within 1 s after a slam:
   false     share of the beams that return spray
