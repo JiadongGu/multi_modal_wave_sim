@@ -65,7 +65,9 @@ EACH = 64                                               # at most so many places
 LAYERS, REACH = 8, (0.3, 12.0)                          # [m] the spray is sorted into so many layers, for what hides what
 SIDES = torch.tensor([[0.0, 0.0, 1.0]] + [[x * 0.375 ** 0.5, y * 0.375 ** 0.5, 0.5] for x in (-1, 1) for y in (-1, 1)])
                                                         # five directions of the sky; their opposites end in the sea
-SPECK, SPECKS = 0.8, 200                                # [px] radius of a ball drawn as one speck; most specks of a ball
+SPECK, SPECKS = 0.8, 400                                # [px] radius of a ball drawn as one speck; most specks of a ball
+BROAD = 0.0022                                          # [m] half the breadth of the largest speck: a thick drop or a shred of a sheet
+SMOOTH = 3.0                                            # [ball radius^2] light a ball takes at most, specks and all
 THICK = 1.5                                             # deepest a speck is drawn
 GRID, CELL = (40, 40, 16), 0.25                         # cells around the camera, and their size [m], for the light from above
 GLINT = 0.5                                             # how much the light of single drops differs: each shows sky and sea upside down
@@ -73,6 +75,7 @@ G = 0.85                                                # mean cosine of the lig
 GAMMA = 2.2                                             # pictures to light and back
 CHUNK = {"cuda": 16_000_000, "cpu": 2_000_000}          # pixel-puff pairs looked at together
 FINE = 3e-4                                             # [m] smaller drops wet the glass as a haze
+MISTED = 0.25                                           # most haze a glass holds: then the fine drops have run together
 LANDING = 12                                            # drops a step may add to a lens; more land as larger ones
 TENSION, WATER, VISCOSITY = 0.073, 1025.0, 1.07e-3      # [N/m], [kg/m^3], [Pa s] sea water near 18 C
 VAPOUR, SPREAD = 0.0128, 2.5e-5                         # [kg/m^3] in saturated air at 15 C, [m^2/s]
@@ -92,9 +95,10 @@ class CameraCfg:
     pupil: float = 2e-3                                 # [m] opening of the lens; small cameras 1-3 mm
     glass: float = 0.015                                # [m] from the pupil to the outer glass of the housing; 5-40 mm
     grain: bool = True                                  # light of single drops: in the pixel, and one by one near the lens
-    sky: float = 1.6                                    # mean light of the upper sky / of the sky in the picture: 1 for an even sky,
+    sky: float = 1.8                                    # mean light of the upper sky / of the sky in the picture: 1 for an even sky,
                                                         # 2.3 under cloud (CIE overcast sky, against its horizon)
-    sea: float = 0.1                                    # light from below / from the sky; our range 0.05-0.3 (foam)
+    dim: float = 0.07                                   # how fast spray darkens below other spray
+    sea: float = 0.35                                   # light from below / from the sky; our range 0.05-0.3 (foam)
     advancing: float = 40.0                             # [deg] contact angles of water on the glass
     receding: float = 10.0
     coated: bool = False                                # water-repellent: 109 / 88 deg instead
@@ -195,7 +199,9 @@ def through_spray(rgb, depth, pos, quat, K, cloud, vel=None, cfg: CameraCfg | No
         clean = (rgb[ids].float() / 255) ** GAMMA
         light = _sky(clean, far[ids]) if sky is None else torch.as_tensor(sky, device=dev, dtype=torch.float32).expand(n, 3)[ids]
         through, back = _air(cloud, ids, pos[ids], vel[ids], far[ids], quat_to_matrix(quat[ids].float()), lens, cfg)
-        seen = clean * through[..., None] + back[..., None] * light[:, None, None]
+        shade = (back / (1 - through).clamp_min(1e-6) / cfg.sky).clamp(0, 1)[..., None]
+        cool = shade + (1 - shade) * torch.tensor([0.72, 0.9, 1.0], device=dev)                 # dim spray is lit through water
+        seen = clean * through[..., None] + back[..., None] * light[:, None, None] * cool
         lost[ids] = drawn[ids] = 1 - through
         touched = (drawn[ids] > 0) | (back > 0)
         if bool(damp[ids].any()):
@@ -263,15 +269,23 @@ def _air(cloud, ids, eye, move, far, turn, lens, cfg):
             key = (cloud.kind[ids][b, p][q] * each + l[q]) * SPECKS + j if hasattr(cloud, "kind") else p[q] * 977 + l[q] * SPECKS + j
             g = _dice(dev)[(key * 7919) % 65536]                                                # the same specks in every picture
             fine = (many[q] > 1) | (l[q] > 0) | (not lumps.haze)
-            u = g[:, :3] * 0.55 * fine[:, None]
+            u = g[:, :3] * 0.5 * torch.exp(0.5 * g[:, 4:]) * fine[:, None]
             off = u + 1.0 * (u * way[q]).sum(-1, keepdim=True) * way[q]
             c = ((to[q] + r[q, None] * off)[:, None] @ axes[b[q]])[:, 0]
             uneven = torch.exp((0.8 * g[:, 3] - 0.32) * fine)
             a, zz = area[q] / m[q - part.start] * uneven, c[:, 2].clamp_min(0.03)
             wide = 0.55 * r[q] / m[q - part.start].sqrt() * uneven.sqrt()
+            wide = torch.where(fine, torch.minimum(wide, BROAD * zz.clamp(max=1.0) + one[q] ** 0.5 / 3), wide)
             a = torch.minimum(a, THICK * 2 * math.pi * wide ** 2)                               # more hides nothing more
             v = (speed[q][:, None] @ axes[b[q]])[:, 0] * cfg.exposure + 2 * wide[:, None] * (way[q][:, None] @ axes[b[q]])[:, 0]
             _lines(store, b[q], c, zz, v, wide, a, light[q] * torch.exp(cfg.glint * g[:, 4]), far, lens, cfg)
+            # what the specks leave open, though the ball would hide it: drops too fine to be seen one by one
+            left = torch.minimum(area[part], SMOOTH * r[part] ** 2) - torch.zeros_like(r[part]).index_add_(0, q - part.start, a)
+            some = (left > 0) & (m > 1)
+            if bool(some.any()):
+                k = some.nonzero()[:, 0] + part.start
+                c = (to[k][:, None] @ axes[b[k]])[:, 0]
+                _lines(store, b[k], c, z[k], (speed[k][:, None] @ axes[b[k]])[:, 0] * cfg.exposure, 0.6 * r[k], left[some], light[k], far, lens, cfg)
     store = store.view(n, h, w, LAYERS, 2)
     each, lit = store.unbind(-1)
     before = each.cumsum(-1) - each
@@ -312,8 +326,7 @@ def _lit(cloud, ids, eye, to, b, cfg):
     flat = pair.permute(1, 0, 2, 3, 4).reshape(1, 2, m * GRID[0], GRID[1], GRID[2])
     spot = torch.stack([where[:, 2], where[:, 1], x / (m * GRID[0]) * 2 - 1], -1)
     out = F.grid_sample(flat, spot[None, None, None], align_corners=False, padding_mode="border")[0, :, 0, 0]
-    up, down = (1 / (1 + 0.75 * (1 - G) * v) for v in out)
-    return cfg.sky * 2 / (1 + cfg.sea) * (up + cfg.sea * down) / (up + down)
+    return cfg.sky * (cfg.sea + (1 - cfg.sea) / (1 + cfg.dim * out[0]))
 
 
 def _lines(store, b, c, z, v, wide, area, light, far, lens, cfg):
@@ -423,7 +436,7 @@ class LensWater:
         cover = (mist * math.pi * bead ** 2).sum(-1) / self.area
         self._bead = torch.where(cover > 0, (self._bead * self.haze + (mist * bead ** 3).sum(-1) / (mist * bead ** 2).sum(-1).clamp_min(1e-30)
                                              * cover) / (self.haze + cover).clamp_min(1e-30), self._bead)
-        self.haze = self.haze + cover
+        self.haze = (self.haze + cover).clamp(max=MISTED)
         hits = torch.where(fine, 0.0, hits)
         mean = hits.sum(-1)
         count = torch.poisson(mean.clamp(max=1e7), generator=self._gen)
@@ -535,7 +548,7 @@ class LensWater:
         share = wide[:, 3]
         seen = picture * (1 - wide[:, 3:]) + wide[:, :3]
         mist = -torch.expm1(-self.haze[ids])[:, None, None]
-        far = F.interpolate(F.adaptive_avg_pool2d(picture, (4, 6)), size=(h, w), mode="bilinear", align_corners=False)
+        far = picture.mean((2, 3), keepdim=True)
         seen = seen * (1 - mist[:, None]) + far * mist[:, None]
         return seen.permute(0, 2, 3, 1), 1 - (1 - share) * (1 - mist)
 
