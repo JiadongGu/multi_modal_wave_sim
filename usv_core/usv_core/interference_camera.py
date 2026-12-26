@@ -165,10 +165,10 @@ def through_spray(rgb, depth, pos, quat, K, cloud, vel=None, cfg: CameraCfg | No
     spray = cloud.depth().float()
     spray = torch.where((cloud.radius > 0) & (spray > 0), spray, 0.0)
     damp = glass.wet() if glass is not None else torch.zeros(n, dtype=torch.bool, device=dev)
-    frothy = cloud.foam.amax((1, 2)) > 0.02 if getattr(cloud, "foam", None) is not None and cloud.boat is not None else torch.zeros_like(damp)
+    frothy = cloud.foam.amax((1, 2)) > 0.02 if getattr(cloud, "foam", None) is not None else torch.zeros_like(damp)
     busy = (_in_view(cloud.pos - pos[:, None], cloud.radius, spray, quat, lens, h, w) | damp | frothy).nonzero()[:, 0]
     vel = torch.zeros(n, 3, device=dev) if vel is None else vel
-    foamy = getattr(cloud, "foam", None) is not None and cloud.boat is not None
+    foamy = getattr(cloud, "foam", None) is not None
     lumps = balls(cloud) if len(busy) else None
     rows = max(1, int(2.4e7 if dev.type == "cuda" else 1e7) // (h * w * (4 if lumps is not None and lumps.specks == 1 else LAYERS)))
     for ids in busy.split(rows) if len(busy) else ():
@@ -260,7 +260,10 @@ def _air(cloud, lumps, ids, eye, move, far, turn, lens, cfg):
             loose = _dice(dev)[(key * 31 + 5) % 65536]                                          # most have left their piece: they fill the puff
             far_ = cloud.radius[ids].float()[b, p][q, None] * 0.35 * (loose[:, :3] + 1.5 * (loose[:, :3] * way[q]).sum(-1, keepdim=True) * way[q])
             off = torch.where((fine & (loose[:, 3] > LOOSE))[:, None], far_, off)
-            c = ((to[q] + off)[:, None] @ axes[b[q]])[:, 0]
+            at = to[q] + off
+            if hasattr(cloud, "keep_out"):                                                      # nor do they show inside the boat
+                at = (cloud.keep_out(ids[b[q]], p[q], at + eye[b[q]].float(), torch.zeros_like(r[q])) - eye[b[q]]).float()
+            c = (at[:, None] @ axes[b[q]])[:, 0]
             uneven = torch.exp((0.8 * g[:, 3] - 0.32) * fine)
             a, zz = area[q] / m[q - part.start] * uneven, c[:, 2].clamp_min(0.03)
             wide = 0.55 * r[q] / m[q - part.start].sqrt() * uneven.sqrt()

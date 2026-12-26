@@ -107,6 +107,7 @@ SUBSTEPS = (0.06, 0.24, 0.70)                           # parts of a step: drops
 FILL, KINDS = 0.5, 256                                  # volume of a puff's lumps / its own (overlaps counted twice); ways to lie, drawn once
 FADE, SWING, OCTAVES = 4.0, 1.2, 5                       # surface of a lump: how it thins outwards, how torn it is, sizes of waves
 HAZE = 0.03                                             # share of a beam puff's water that lies smoothly between its pieces
+PROBES, ROOM = 12, 0.15                                 # places looked at on a puff's way past the boat; [m] a puff keeps off its side, at most
 FOAM, CELL = 128, 0.16                                  # cells of white water a side, and their size [m]; around and around as the boat goes on
 WHITE = 1.0                                             # [m^2] water made white by 1 kg that lands. By eye
 PIECE = 0.16                                            # radius of a piece of the beams' puffs / the puff's, for 16 pieces
@@ -160,6 +161,7 @@ class SprayCfg:
     bulk: float = 1.0                                   # radius of the puffs of the beams, times this: fewer puffs have to be larger
     specks: int = 400                                   # most dots a camera draws for one piece; 1: soft balls only
     foam: float = 2.5                                   # [s] white water left where spray lands fades in this time; 0: none kept
+    solid: bool = True                                  # spray cannot pass through the boat
     stretch: float = 2.5                                # pieces of a puff lie along its flight, so many times longer than wide
     lumps: int = 16                                     # balls a sensor sees in each puff; 1: one ball
     ragged: float = 1.0                                 # how thin and torn they are towards the edge; 0: even balls with a sharp edge
@@ -324,6 +326,21 @@ def _fly(pos, vel, wind, diameter, dt, density, sheet=None):
     return pos, vel, flown
 
 
+def outline(hull: HullCfg, x, z):
+    """The solid boat, in its own frame (x ahead of midship, z over the still water line): half its breadth there and the height of its deck, with
+    sheer. Beyond its ends the half breadth is negative. An open boat counts as full up to its rim."""
+    half = hull.breadth(x) / 2
+    if hull.shape == "planing":
+        keel = hull.keel_rise(x) - hull.draft
+        half = torch.minimum((z - keel).clamp_min(0.0) / max(math.tan(math.radians(hull.deadrise)), 1e-3), hull.chine(x) / 2)
+    elif hull.shape == "wigley":
+        keel, half = torch.full_like(x, -hull.draft), half * (1 - (-z / hull.draft).clamp(0, 1) ** 2)
+    else:
+        keel = torch.full_like(x, -hull.draft)
+    off = (x.abs() - hull.length / 2).clamp_min(0.0) + (keel - z).clamp_min(0.0)                 # past the ends, or under the keel
+    return torch.where(off > 0, -off, half.to(x)), hull.freeboard + hull.bow_rise(x)
+
+
 class SprayCloud:
     """Puffs [N, P]: pos, vel [N, P, 3]; radius, mass, drop, age, kind (which lumps) [N, P]. Ledger [N]: thrown, landed, thinned, crowded [kg].
     Last step [N]: slam (bool), closing [m/s], sides [N, 2] the same for the left and right side, 0 without a slam; slams counts them."""
@@ -340,19 +357,20 @@ class SprayCloud:
         self._first = (torch.arange(n, device=self.device)[:, None] * 59 + torch.arange(p, device=self.device)) % KINDS
         self.kind = self._first.clone()                                                 # no random numbers: the cloud's own stay as they are
         # double precision: small parcels are added to large totals
-        self.thrown, self.landed, self.thinned, self.crowded = (
-            torch.zeros(n, device=self.device, dtype=torch.float64) for _ in range(4))
+        self.thrown, self.landed, self.thinned, self.crowded, self.aboard = (
+            torch.zeros(n, device=self.device, dtype=torch.float64) for _ in range(5))
         self.slams = torch.zeros(n, device=self.device, dtype=torch.long)
         self.slam, self.closing = torch.zeros(n, device=self.device, dtype=torch.bool), torch.zeros(n, **kw)
         self.sides = torch.zeros(n, 2, **kw)
         self._gap, self._rate = torch.full((n,), math.nan, **kw), torch.full((n,), math.nan, **kw)
         self._bow = torch.full((n, 3), math.nan, **kw)                                  # slant, speed across, roll at the last step
         self._last_dt = 0.0
+        self.boat = torch.full((n, 3), math.nan, device=self.device, dtype=torch.float64), torch.zeros(n, 3, 3, device=self.device, dtype=torch.float64)    # place, rows to the world
+        self._from = torch.zeros(n, p, 3, **kw)                                         # where each puff was at the last step, seen from the boat
         self.shape = Shape.of(hull).to(self.device, dtype)
         self.foam = torch.zeros(n, FOAM, FOAM, **kw) if self.cfg.foam > 0 else None     # white water: covered area of each cell / its own
         self.drift = torch.zeros(n, 2, **kw)                                            # [m] how far the surface has carried it
         self.level = torch.zeros(n, 4, **kw)                                            # height of the water 4 m ahead, behind, left, right in x and y
-        self.boat = None                                                                # where the boat is: place, rows to the world
         self._given = torch.zeros(n, len(self.shape.x), 2, **kw)                        # [kg] thrown in this slam so far, by place and side
         self._since = torch.full((n,), math.inf, **kw)                                  # [s] since the bow touched; inf: not going down
         self._hit = torch.zeros(n, **kw)                                                # [m/s] how fast the bow touched
@@ -384,15 +402,29 @@ class SprayCloud:
         place = place + (self.cfg.stretch - 1) * (place @ way[..., None]) * way[:, :, None]
         depth = self.depth()[..., None] * share
         depth[..., 0] = depth[..., 0].clamp(max=0.35)
-        return Balls(self.pos[:, :, None] + self.radius[..., None, None] * place, self.radius[..., None] * size, depth, phase, 0.0, self.cfg.specks, True)
+        return Balls(self._outside(self.pos[:, :, None] + self.radius[..., None, None] * place, self.radius[..., None] * size), self.radius[..., None] * size, depth, phase, 0.0,
+                     self.cfg.specks, True)
+
+    def _outside(self, points, size):
+        """points [N, P, K, 3] of the puffs, turned back where they reach into the boat."""
+        reach = 3 * self.cfg.stretch * self.radius[..., None].clamp(max=1.0)
+        near = (self.mass > 0) & ((self.pos.to(torch.float64) - self.boat[0][:, None]).abs().amax(-1, keepdim=True) < self.hull.length / 2 + 1 + reach)[..., 0]
+        b, p = near.nonzero(as_tuple=True)
+        if not self.cfg.solid or len(b) == 0:
+            return points
+        k = points.shape[2]
+        points = points.clone()
+        points[b, p] = self.keep_out(b.repeat_interleave(k), p.repeat_interleave(k), points[b, p].flatten(0, 1), size[b, p].flatten()).view(-1, k, 3)
+        return points
 
     def reset(self, ids=None) -> None:
         """Clear these boats (None: all): no puffs, ledger at zero, new numbers drawn, no slam on the first step after."""
         ids = torch.arange(self.num_boats, device=self.device) if ids is None else torch.as_tensor(ids, device=self.device)
         for v in (self.pos, self.vel, self.radius, self.mass, self.drop, self.age, self._sheet, self.thrown, self.landed,
-                  self.thinned, self.crowded, self.slams, self.slam, self.closing, self.sides):
+                  self.thinned, self.crowded, self.aboard, self.slams, self.slam, self.closing, self.sides):
             v[ids] = 0
         self.kind[ids] = self._first[ids]
+        self.boat[0][ids] = math.nan
         self._since[ids], self._given[ids], self.drift[ids] = math.inf, 0.0, 0.0
         if self.foam is not None:
             self.foam[ids] = 0.0
@@ -417,6 +449,10 @@ class SprayCloud:
             w = torch.as_tensor(wind, device=self.device, dtype=self.dtype)
             air[:, :w.shape[-1]] = w
         steps = torch.full((n, p), dt, device=self.device, dtype=self.dtype)
+        now = state.pos.to(torch.float64), quat_to_matrix(state.quat).transpose(-1, -2).to(torch.float64)
+        fresh = torch.isnan(self.boat[0][:, :1])                                        # the first step after a reset
+        was = torch.where(fresh, now[0], self.boat[0]), torch.where(fresh[..., None], now[1], self.boat[1])
+        self._from, self.boat = self._seen(self.pos, *was), now
         if self.foam is not None:
             self._float(state, sea, t, dt)
         steps = (self._burst if self.cfg.source == "wedge" else self._throw)(state, sea, t, dt, steps)
@@ -430,17 +466,98 @@ class SprayCloud:
         self.radius = (self.radius + (self.cfg.bulk * self.draw["widen"] if self.cfg.source == "beams" else self.draw["entrain"])[:, None] * flown
                        + (self.draw["gust"] * air[:, :2].norm(dim=-1))[:, None] * steps * follow)
         self.age = self.age + steps
+        aboard = self._stop(state) if self.cfg.solid else torch.zeros_like(self.mass, dtype=torch.bool)
 
-        down = ~(self.pos[..., 2] > sea.height(self.pos[..., :2], t))                   # written so that NaN lands
-        thin = ~down & ~(self.depth() >= self.cfg.thin)
-        self.landed += (self.mass * down).sum(-1, dtype=torch.float64)
+        down = ~aboard & ~(self.pos[..., 2] > sea.height(self.pos[..., :2], t))         # written so that NaN lands
+        thin = ~down & ~aboard & ~(self.depth() >= self.cfg.thin)
+        self.landed += (self.mass * (down | aboard)).sum(-1, dtype=torch.float64)
+        self.aboard += (self.mass * aboard).sum(-1, dtype=torch.float64)
         self.thinned += (self.mass * thin).sum(-1, dtype=torch.float64)
-        gone = down | thin
+        gone = down | thin | aboard
         if self.foam is not None:
             self._whiten(self.pos[..., :2] + self.radius[..., None] * self._rand((n, p, 2), normal=True), self.mass * down)
         for name in ("pos", "vel", "radius", "mass", "drop", "age", "_sheet"):
             v = getattr(self, name)
             setattr(self, name, v.masked_fill(gone[..., None] if v.dim() == 3 else gone, 0.0))
+
+    def _seen(self, points, place, rows):
+        """points [N, K, 3] as the boat sees them: x ahead of midship, y to the left, z over its still water line."""
+        return ((points.to(torch.float64) - place[:, None]) @ rows.transpose(-1, -2)).to(self.dtype) + self._com
+
+    def _stop(self, state):
+        """The boat is solid. A puff that came against its side stays outside and keeps only its motion along it; one that came down on the deck,
+        or into an open boat, is aboard. The way since the last step is looked at in PROBES places, as the moving boat sees it. -> [N, P] aboard."""
+        aboard = torch.zeros_like(self.mass, dtype=torch.bool)
+        end, L, B = self._seen(self.pos, *self.boat), self.hull.length, self.hull.beam
+        top = self.hull.freeboard + float(self.hull.bow_rise(torch.tensor(L / 2)))
+        low, high = torch.minimum(self._from, end), torch.maximum(self._from, end)
+        close = (self.mass > 0) & (low[..., 0] < L / 2 + 0.2) & (high[..., 0] > -L / 2 - 0.2) & (low[..., 1] < B / 2 + 0.2) & (high[..., 1] > -B / 2 - 0.2) \
+            & (low[..., 2] < top) & (high[..., 2] > -self.hull.draft)
+        b, p = close.nonzero(as_tuple=True)
+        if len(b) == 0:
+            return aboard
+        a, e, room = self._from[b, p], end[b, p], self.radius[b, p].clamp(max=ROOM)
+        u = torch.arange(PROBES + 1, device=self.device, dtype=self.dtype) / PROBES
+        way = a[:, None] + (e - a)[:, None] * u[:, None]                                            # [M, PROBES + 1, 3]
+        half, deck = outline(self.hull, way[..., 0], way[..., 2])
+        over = way[..., 2] >= deck
+        inside = (way[..., 1].abs() < half) & ~over                                                # in the boat itself; near its side counts at the end only
+        across = a[:, 1] / (a[:, 1] - e[:, 1])                                                      # where it passes the middle line, if it does: the bow is thin
+        cut = a + (e - a) * across.nan_to_num(0.0)[:, None]
+        wide, rim = outline(self.hull, cut[:, 0], cut[:, 2])
+        inside[:, -1] |= (across > 0) & (across < 1) & (wide > 0) & (cut[:, 2] < rim)
+        hit = inside.any(1)
+        first = inside.float().argmax(1).clamp_min(1)
+        row = torch.arange(len(b), device=self.device)
+        before = way[row, first - 1]
+        wide, _ = outline(self.hull, before[:, 0], torch.minimum(before[:, 2], deck[row, first - 1]))
+        fell = hit & over[row, first - 1] & (before[:, 1].abs() < wide)                             # from over the deck, down through it
+        half, deck = outline(self.hull, e[:, 0], e[:, 2])
+        lean = ~fell & (e[:, 1].abs() < half + room) & (e[:, 2] < deck) & (half > 0)                # beside it: a radius off
+        out = (hit & ~fell) | lean
+        side = torch.where(torch.where(hit, before[:, 1], e[:, 1]) < 0, -1.0, 1.0).to(self.dtype)
+        # along the side: no longer inward, seen from the boat
+        near = 0.05
+        ahead, above = (outline(self.hull, e[:, 0] + dx, (e[:, 2] + dz).clamp(-self.hull.draft + near, None))[0].clamp_min(0.0) for dx, dz in ((near, 0.0), (0.0, near)))
+        flat = half.clamp_min(0.0)
+        normal = torch.stack([(flat - ahead) / near, torch.ones_like(flat), (flat - above) / near], -1).clamp(-3, 3)
+        normal = normal * torch.stack([torch.ones_like(side), side, torch.ones_like(side)], -1)
+        normal = normal / normal.norm(dim=-1, keepdim=True)
+        rows = self.boat[1][b].to(self.dtype)
+        arm = (self.pos[b, p] - state.pos[b].to(self.dtype))
+        hull = state.lin_vel[b].to(self.dtype) + torch.linalg.cross(state.ang_vel[b].to(self.dtype), arm)
+        rel = ((self.vel[b, p] - hull)[:, None] @ rows.transpose(1, 2))[:, 0]
+        rel = rel - (rel * normal).sum(-1, keepdim=True).clamp(max=0.0) * normal
+        place = e.clone()
+        place[:, 1] = side * torch.maximum(side * e[:, 1], (half + room) * (half > 0))
+        o = out.nonzero()[:, 0]
+        self.pos[b[o], p[o]] = (self.boat[0][b[o]] + ((place[o] - self._com).to(torch.float64)[:, None] @ self.boat[1][b[o]])[:, 0]).to(self.dtype)
+        self.vel[b[o], p[o]] = hull[o] + (rel[o][:, None] @ rows[o])[:, 0]
+        aboard[b, p] = fell
+        return aboard
+
+    def keep_out(self, b, p, points, size):
+        """What reaches from a puff into the boat is turned back at its side: points [M, 3] of puffs p of boats b, each `size` [M] in radius. A puff
+        beside the boat shows outside it only; one that flies over the deck may show there, but not in it."""
+        if not self.cfg.solid or len(b) == 0:
+            return points
+        rows, boat = self.boat[1][b].to(points), self.boat[0][b]
+        own = lambda q: ((q.to(torch.float64) - boat).to(points)[:, None] @ rows.transpose(1, 2))[:, 0] + self._com.to(points)
+        q, c = own(points), own(self.pos[b, p])
+        half, deck = outline(self.hull, q[:, 0], torch.minimum(q[:, 2], self.hull.freeboard + self.hull.bow_rise(q[:, 0])))
+        wide, rim = outline(self.hull, c[:, 0], torch.minimum(c[:, 2], self.hull.freeboard + self.hull.bow_rise(c[:, 0])))
+        side = torch.where(c[:, 1] < 0, -1.0, 1.0)
+        beside = c[:, 1].abs() >= wide
+        free = ((c[:, 2] - rim) / (2 * ROOM)).clamp(0, 1)                                            # high over the rim it may lean over the boat
+        deep = half + size - side * q[:, 1]
+        turned = side * (half + size + deep.clamp(max=0.5))
+        low = q[:, 2] - size < deck
+        y = torch.where(low, turned, q[:, 1] + (1 - free) * (turned - q[:, 1]))
+        y = torch.where(beside & (deep > 0) & (half > 0), y, q[:, 1])
+        z = torch.where(~beside & (q[:, 1].abs() < half + size) & low & (half > 0), deck + size, q[:, 2])
+        moved = (y != q[:, 1]) | (z != q[:, 2])
+        new = (boat + ((torch.stack([q[:, 0], y, z], -1) - self._com.to(points)).to(torch.float64)[:, None] @ self.boat[1][b])[:, 0]).to(points)
+        return torch.where(moved[:, None], new, points)
 
     def _float(self, state, sea, t, dt):
         """White water fades and goes where the water goes. For a camera: where boat and water are."""
@@ -453,7 +570,6 @@ class SprayCloud:
         off = torch.remainder(torch.arange(FOAM, device=self.device) - middle + FOAM / 2, FOAM) - FOAM / 2                   # [N, 2, FOAM]
         keep = (off.abs() < FOAM / 2 - 4).to(self.dtype)
         self.foam = self.foam * keep[:, 0, :, None] * keep[:, 1, None]
-        self.boat = state.pos, quat_to_matrix(state.quat).transpose(-1, -2)
 
     def _whiten(self, at, mass, ids=None):
         """mass [M, K] kg of water land at `at` [M, K, 2]: shared among the four cells around."""
@@ -558,6 +674,8 @@ class SprayCloud:
         slot3 = slot[..., None].expand(n, k, 3)
         self.pos = self.pos.scatter(1, slot3, torch.where(on[..., None], start, self.pos.gather(1, slot3)))
         self.vel = self.vel.scatter(1, slot3, torch.where(on[..., None], vel, self.vel.gather(1, slot3)))
+        seen = self._seen(start + (state.lin_vel * left[:, None])[:, None].to(self.dtype), *self.boat)
+        self._from = self._from.scatter(1, slot3, torch.where(on[..., None], seen, self._from.gather(1, slot3)))
         return steps.scatter(1, slot, torch.where(on, left[:, None], steps.gather(1, slot)))
 
     def _throw(self, state: BodyState, sea, t, dt, steps):
@@ -639,10 +757,18 @@ class SprayCloud:
 
         flown = self._rand((m, k)) * since[ids, None].clamp(max=dt)                                 # [s] each left at its own moment
         origin = under[ids, 0].to(self.dtype)
-        pos = origin[:, None] + pos @ axes - keel.to(self.dtype)[:, None] * flown[..., None]
+        radius = c.bulk * d["neck"] * torch.exp(0.4 * self._rand((m, k), normal=True))
+        pos = origin[:, None] + pos @ axes
+        if c.solid:                                                                                 # it leaves outside the side
+            q = ((pos.to(torch.float64) - self.boat[0][ids, None]) @ R.to(torch.float64).transpose(1, 2)).to(self.dtype) + self._com
+            half, _ = outline(self.hull, q[..., 0], q[..., 2])
+            way_out = 1.0 - 2.0 * side
+            q[..., 1] = way_out * torch.maximum(way_out * q[..., 1], (half + radius.clamp(max=ROOM)).clamp_min(0.0) + 1e-3)
+            pos = (self.boat[0][ids, None] + (q - self._com).to(torch.float64) @ R.to(torch.float64)).to(self.dtype)
+        launch = pos
+        pos = pos - keel.to(self.dtype)[:, None] * flown[..., None]
         vel = vel * d["reach"][..., None]
         vel = torch.cat([vel[..., :2], vel[..., 2:] * d["lift"][..., None]], -1) @ axes + water.to(self.dtype)[:, None]
-        radius = c.bulk * d["neck"] * torch.exp(0.4 * self._rand((m, k), normal=True))
         sheet = d["sheet"] / vel.norm(dim=-1).clamp_min(0.5)
         slot = torch.where(self.mass[ids] > 0, self.depth()[ids], -1.0).topk(k, largest=False).indices
         pushed = self.mass[ids].gather(1, slot).sum(-1, dtype=torch.float64)
@@ -650,6 +776,7 @@ class SprayCloud:
         self.crowded[ids] += pushed
         self.thrown[ids] += mass.sum(-1, dtype=torch.float64)
         row = ids[:, None]
+        self._from[row, slot] = self._seen(launch, self.boat[0][ids], self.boat[1][ids])
         for name, v in (("pos", pos), ("vel", vel), ("radius", radius), ("mass", mass), ("drop", drop), ("age", torch.zeros_like(mass)), ("_sheet", sheet)):
             old = getattr(self, name).clone()
             old[row, slot] = v
