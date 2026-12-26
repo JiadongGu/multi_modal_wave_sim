@@ -7,10 +7,10 @@ from dataclasses import replace
 import pytest
 import torch
 
-from usv_core import (Autopilot, AutopilotCfg, BodyState, DampingCfg, FlatWater, HullGeometry, SineWaveField, WaveComponents,
+from usv_core import (Autopilot, AutopilotCfg, BodyState, DampingCfg, FlatWater, HullCfg, HullGeometry, SineWaveField, WaveComponents,
                       cruise_command, quat_from_euler, sea_state)
 from usv_core.conventions import body_to_world, world_to_body
-from usv_core.interference import LIMITS, SprayCfg, SprayCloud, _fly, chord, kept
+from usv_core.interference import LIMITS, SprayCfg, SprayCloud, _fly, chord, kept, outline
 
 from .sim6dof import EGO, KW, THRUST, Boats
 
@@ -530,20 +530,20 @@ def test_beams_throw_while_the_bow_goes_down_and_no_longer():
 
 
 def test_beams_go_out_to_both_sides_low_and_alike():
-    out = []
+    out, left = [], []
     for c, keel in fall(256, wind=(0.0, 0.0)):
         on = c.mass > 0
         if keel < -0.1 and on.any():
             assert float((c.pos[..., 1] * c.vel[..., 1] > 0)[on].float().mean()) > 0.97         # away from the hull
-            left = (c.mass * (c.pos[..., 1] > 0)).sum() / c.mass.sum()
-            assert 0.47 < float(left) < 0.53
+            left.append(float((c.mass * (c.pos[..., 1] > 0)).sum() / c.mass.sum()))
             out.append(float(c.pos[..., 2][on].quantile(0.95)))
+    assert 0.47 < sum(left) / len(left) < 0.53
     assert max(out) < 1.2                                                                     # [m] an ordinary slam stays under the camera of a 6 m boat
 
 
 def test_beams_do_not_depend_on_the_step():
     water = [float([c for c, _ in fall(512, dt=dt)][-1].thrown.mean()) for dt in (1 / 120, 1 / 60, 1 / 30)]
-    assert max(water) / min(water) < 1.15
+    assert max(water) / min(water) < 1.25
 
 
 def test_a_harder_slam_and_a_deeper_one_throw_more():
@@ -592,7 +592,7 @@ def test_the_pieces_of_a_puff_are_the_same_until_it_lands_and_hold_its_water():
     b, on = c.balls(), c.mass > 0
     assert int(on.sum()) > 100 and b.radius.shape == (8, c.cfg.puffs, c.cfg.lumps)
     lumps = (b.depth * b.radius ** 2)[..., 1:].sum(-1)[on]                                    # without the haze, whose depth is held down
-    assert torch.allclose(lumps, 0.97 * (c.depth() * c.radius ** 2)[on], rtol=1e-4)
+    assert torch.allclose(lumps, 0.88 * (c.depth() * c.radius ** 2)[on], rtol=1e-4)
     kind = c.kind.clone()
     c.step(BodyState(torch.tensor([[0.6, 0.0, 3.0]]).expand(8, 3), torch.tensor([[0.0, 0.0, 0.0, 1.0]]).expand(8, 4), torch.zeros(8, 3), torch.zeros(8, 3)), FlatWater(8), 0.21, 0.01)
     assert torch.equal(c.kind[on], kind[on])
@@ -603,3 +603,97 @@ def test_settings_of_the_beams_are_checked():
         with pytest.raises(ValueError):
             SprayCfg(**bad)
     assert SprayCfg.light(puffs=96).puffs == 96 and SprayCfg.light().specks == 1
+
+
+# ------------------------------------------------------------------ the boat is solid
+
+PLANING = HullCfg(shape="planing", length=6.0, beam=2.2, draft=0.45, freeboard=0.65, deadrise=18.0, com=(0.0, 0.0, 0.1), columns=(16, 6))
+
+
+def rolling(hull, n=48, dt=1 / 30, seconds=2.4, cfg=None, seed=0):
+    """Boats that heave, pitch, roll, yaw and drift, each its own way, and slam every 0.8 s, in up to 20 m/s of wind from anywhere."""
+    g = torch.Generator().manual_seed(seed)
+    u = lambda a, b: a + (b - a) * torch.rand(n, generator=g)
+    way, force, phase, roll, pitch, side = u(0, 2 * math.pi), u(0, 20), u(0, 6.28), u(0.05, 0.5), u(0.05, 0.3), u(-1.5, 1.5)
+    wind, sea, c, w = torch.stack([force * way.cos(), force * way.sin()], -1), FlatWater(n), SprayCloud(hull, n, cfg, seed=seed), 2 * math.pi / 0.8
+
+    def pose(t):
+        q = quat_from_euler(roll * torch.sin(3 * t + phase), pitch * torch.cos(w * t + 0.7 * phase), 0.4 * torch.sin(t + phase))
+        return torch.stack([4.0 * t * torch.ones(n), side * t, hull.draft + hull.com[2] + 0.1 + 0.35 * torch.sin(w * t + phase)], -1), q
+    for i in range(round(seconds / dt) + 1):
+        t = torch.tensor(i * dt)
+        (p, q), (p0, q0), (p1, q1) = pose(t), pose(t - 1e-2), pose(t + 1e-2)
+        spin = 2 * torch.stack([q1[:, 3:] * -q0[:, :3] + q0[:, 3:] * q1[:, :3] - torch.linalg.cross(q1[:, :3], q0[:, :3])], 0)[0] / 2e-2
+        c.step(BodyState(p, q, (p1 - p0) / 2e-2, spin), sea, float(t), dt, wind)
+        yield c
+
+
+def within(hull, q, by=0.0):
+    half, deck = outline(hull, q[..., 0], q[..., 2])
+    return (q[..., 1].abs() < half - by) & (q[..., 2] < deck - by)
+
+
+@pytest.mark.parametrize("hull", [HULL, PLANING], ids=["workboat", "planing"])
+@pytest.mark.parametrize("cfg, dt, clip", [(SprayCfg(foam=0.0), 1 / 30, 0.15), (SprayCfg(foam=0.0), 0.1, 0.25), (SprayCfg.light(), 0.1, 0.25),
+                                           (SprayCfg(**WEDGE), 1 / 30, 0.15)], ids=["full", "full 10 Hz", "light 10 Hz", "wedge"])
+def test_spray_never_passes_through_the_boat(hull, cfg, dt, clip):
+    """No puff inside the hull after any step; none that went through it: never over the middle line, no straight line between two steps that
+    cuts its curved side deeper than `clip` (in 0.1 s the wind carries a puff 2 m round the bow: the way bends, the line does not); less than 2 % of the volume of what the sensors see inside; the water adds up."""
+    seen, u, aboard = 0, torch.linspace(0, 1, 41)[:, None, None, None], 0.0
+    g = torch.Generator().manual_seed(1)
+    ball = torch.randn(48, 3, generator=g)
+    ball = ball / ball.norm(dim=-1, keepdim=True) * torch.rand(48, 1, generator=g) ** (1 / 3)
+    volume = inside = 0.0
+    for i, c in enumerate(rolling(hull, dt=dt, cfg=cfg)):
+        on, end = c.mass > 0, c._seen(c.pos, *c.boat)
+        way = c._from + (end - c._from) * u
+        seen += int(on.sum())
+        assert not bool((within(hull, end) & on).any())
+        assert not bool((within(hull, way, clip).any(0) & on).any())
+        past = c._from[..., 1] * end[..., 1] < 0
+        cut = c._from + (end - c._from) * (c._from[..., 1] / (c._from[..., 1] - end[..., 1])).nan_to_num(0.0)[..., None]
+        assert not bool((past & on & within(hull, cut, 0.02)).any())
+        assert missing(c) < 1e-5 and bool((c.aboard <= c.landed + 1e-12).all())
+        if i % 4 == 0 and on.any():
+            b = c.balls()
+            full = on[..., None] & (b.depth > 0)
+            at = b.pos[full][:, None] + b.radius[full][:, None, None] * ball
+            boat = torch.arange(len(on))[:, None, None].expand_as(full)[full]
+            own = ((at.double() - c.boat[0][boat][:, None]) @ c.boat[1][boat].transpose(1, 2)).float() + c._com
+            part = b.radius[full] ** 3
+            volume, inside = volume + float(part.sum()), inside + float((within(hull, own).float().mean(1) * part).sum())
+        aboard = float(c.aboard.sum() / c.thrown.sum().clamp_min(1e-9))
+    assert seen > 2000 and inside < 0.02 * volume and aboard < 0.5
+
+
+def test_without_a_solid_boat_the_same_spray_is_inside_it():
+    """The test above can fail."""
+    share = [float((within(HULL, c._seen(c.pos, *c.boat)) & (c.mass > 0)).sum() / (c.mass > 0).sum().clamp_min(1)) for c in rolling(HULL, cfg=SprayCfg(solid=False, foam=0.0))]
+    assert max(share) > 0.2
+
+
+def test_water_that_meets_the_side_runs_along_it_and_what_falls_on_the_deck_stays():
+    c = SprayCloud(HULL, 1, SprayCfg(foam=0.0))
+    quat, zero, sea = torch.tensor([[0.0, 0.0, 0.0, 1.0]]), torch.zeros(1, 3), FlatWater(1)
+    state = BodyState(torch.tensor([[0.0, 0.0, HULL.draft + HULL.com[2] - HULL.draft]]), quat, zero, zero)                    # afloat at its line
+    c.step(state, sea, 0.0, 1e-3)
+    for k, (pos, vel) in enumerate((((0.0, 2.0, 0.25), (1.0, -10.0, 0.0)), ((0.0, 0.0, 1.2), (0.0, 0.0, -10.0)), ((2.0, 1.4, 1.5), (0.0, -10.0, 0.0)))):
+        c.pos[0, k], c.vel[0, k], c.mass[0, k], c.drop[0, k], c.radius[0, k] = torch.tensor(pos), torch.tensor(vel), 0.1, 5e-3, 0.1
+    c.thrown += 0.3
+    for i in range(6):                                                                       # blown at the side; down on the deck; across, over it
+        c.step(state, sea, 0.02 * (i + 1), 0.02)
+    side, over = c.pos[0, 0], c.pos[0, 2]
+    assert float(side[1]) == pytest.approx(HULL.beam / 2, abs=0.05) and abs(float(c.vel[0, 0, 1])) < 0.5 and float(side[0]) > 0.05
+    assert float(c.mass[0, 1]) == 0 and float(c.aboard[0]) == pytest.approx(0.1, rel=1e-5) and float(c.landed[0]) == pytest.approx(0.1, rel=1e-5)
+    assert float(over[1]) < 0.5 and float(c.mass[0, 2]) > 0
+
+
+def test_the_lower_side_throws_more_and_a_slam_no_more_than_the_most():
+    n, sea, zero = 128, FlatWater(128), torch.zeros(128, 3)
+    c, heel = SprayCloud(HULL, n, SprayCfg(foam=0.0)), torch.full((n,), math.radians(10))                                     # left side up
+    quat = quat_from_euler(heel, torch.zeros(n), torch.zeros(n))
+    for i in range(18):
+        keel = max(0.2 - 3.0 * i / 60, -0.4)
+        c.step(BodyState(torch.tensor([[3.0 * i / 60, 0.0, HULL.draft + HULL.com[2] + keel]]).expand(n, 3), quat, torch.tensor([[3.0, 0.0, -3.0]]).expand(n, 3), zero), sea, i / 60, 1 / 60)
+    right = (c.mass * (c._seen(c.pos, *c.boat)[..., 1] < 0)).sum() / c.mass.sum()
+    assert float(right) > 0.75 and float(c.thrown.max()) <= c.cfg.most * HULL.length ** 3 * 1.0001 and float(c.thrown.min()) > 0

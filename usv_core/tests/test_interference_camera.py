@@ -123,11 +123,12 @@ def test_the_light_setting_hides_as_much_as_the_full_one():
 def test_the_same_cloud_gives_the_same_picture_and_it_moves_with_the_spray():
     """No dice in the camera: specks do not flicker. Moving cloud and camera together changes nothing."""
     c, state = slammed(2)
-    eye, turn = state.pos + torch.tensor([1.0, 0.0, 1.5]), quat_from_euler(*torch.tensor([[0.0], [0.3], [0.0]])).expand(2, 4)
+    eye, turn = state.pos + torch.tensor([1.0, 0.0, 1.5]), quat_from_euler(*torch.tensor([[0.0], [0.3], [1.2]])).expand(2, 4)
     rgb, far = scene(2)
     one, two = (through_spray(rgb, far, eye, turn, K, c, state.lin_vel) for _ in range(2))
     assert torch.equal(one.rgb, two.rgb) and float(one.lost.mean()) > 0.01
     c.pos += torch.tensor([4.0, -2.0, 0.5])
+    c.boat = c.boat[0] + torch.tensor([4.0, -2.0, 0.5]), c.boat[1]
     assert float((through_spray(rgb, far, eye + torch.tensor([4.0, -2.0, 0.5]), turn, K, c, state.lin_vel).lost - one.lost).abs().max()) < 0.02
 
 
@@ -143,8 +144,9 @@ def test_what_is_lost_no_longer_shows():
 def test_spray_is_white_and_darker_under_other_spray():
     ball = [2.0, 0.0, 0.0, 0.4, 4.0]
     v = look(cloud([ball]))
-    white = (v.rgb[0, H // 2, W // 2].float() / 255) ** ic.GAMMA
-    assert float(white.min()) > 1.2 * (200 / 255) ** ic.GAMMA                                 # brighter than the sky of the picture
+    white = ((v.rgb[0, H // 2 - 6:H // 2 + 6, W // 2 - 6:W // 2 + 6].float() / 255) ** ic.GAMMA).mean((0, 1)) / v.lost[0, H // 2 - 6:H // 2 + 6, W // 2 - 6:W // 2 + 6].mean()
+    sky = (200 / 255) ** ic.GAMMA
+    assert 0.7 * sky < float(white.min()) and float(white.max()) < 1.15 * sky                 # about as bright as the sky of the picture (some of the wall shines through)
     roof = cloud([ball, [2.0, 0.0, 1.2, 0.9, 500.0]])                                         # a thick puff above
     under = (look(roof).rgb[0, H // 2 + 8, W // 2 - 4:W // 2 + 4].float() / 255) ** ic.GAMMA
     alone = (v.rgb[0, H // 2 + 8, W // 2 - 4:W // 2 + 4].float() / 255) ** ic.GAMMA

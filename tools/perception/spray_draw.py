@@ -4,7 +4,8 @@
     PYTHONPATH=usv_core python3 tools/perception/spray_draw.py RUN BOAT OUT.mp4 16.1-17.4 [key=value ...]
 
 Times in seconds: a list gives a sheet, a stretch a video (needs ffmpeg). key: any field of SprayCfg or CameraCfg, "seed", "light=True" (the
-setting for training), "text=False" (no line of numbers on the stills).
+setting for training), "text=False" (no line of numbers on the stills), "white" (light on the spray, 0-1; default 0.8, since the plain grey behind
+these scenes is not the sky that lights them; None: from the picture).
 """
 
 import ast
@@ -26,7 +27,7 @@ from usv_core.waves import SineWaveField
 
 run, boat, out, when = os.path.expanduser(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]
 opt = {k: ast.literal_eval(v) for k, v in (a.split("=", 1) for a in sys.argv[5:])}
-seed, light, text = opt.pop("seed", 1), opt.pop("light", False), opt.pop("text", True)
+seed, light, text, white = opt.pop("seed", 1), opt.pop("light", False), opt.pop("text", True), opt.pop("white", 0.8)
 spray, camera = ({k: v for k, v in opt.items() if k in c.__dataclass_fields__} for c in (SprayCfg, CameraCfg))
 if len(spray) + len(camera) != len(opt):
     raise SystemExit(f"unknown setting among {sorted(opt)}")
@@ -69,7 +70,7 @@ for i in range(max(0, frames[0] - 90), frames[-1] + 1):                         
     if i not in frames:
         continue
     rgb = torch.tensor(cv2.imread(name + ".jpg")[..., ::-1].copy(), device=dev)[None]
-    view = through_spray(rgb, distance(name + ".png"), pos, r[:, 14:18], K, cloud, vel, glass=glass)
+    view = through_spray(rgb, distance(name + ".png"), pos, r[:, 14:18], K, cloud, vel, glass=glass, sky=None if white is None else torch.full((3,), white))
     picture = view.rgb[0].cpu().numpy()[..., ::-1].copy()
     if out.endswith(".mp4"):
         if video is None:

@@ -54,15 +54,15 @@ import torch.nn.functional as F
 
 from .constants import GRAVITY
 from .conventions import quat_to_matrix
-from .interference import AIR_VISCOSITY, CELL as FOAM_CELL, balls
+from .interference import AIR_VISCOSITY, CELL as FOAM_CELL, balls, outline
 
 LAYERS, REACH = 8, (0.3, 12.0)                          # [m] the spray is sorted into so many layers, for what hides what
 FAR, NET = 25.0, 2.5                                    # [m] foam is drawn up to here; size of its pattern
 SPECK, SPECKS = 0.8, 400                                # [px] radius of a ball drawn as one speck, up to 4 x in pictures under 500 wide; most specks of a ball
-BROAD = 0.0022                                          # [m] half the breadth of the largest speck: a thick drop or a shred of a sheet
+BROAD = 0.0015                                          # [m] half the breadth of the largest speck: a thick drop or a shred of a sheet
 SMOOTH = 3.0                                            # [ball radius^2] light a ball takes at most, specks and all
 LOOSE = 0.25                                            # two specks in five lie anywhere in the puff, the others in their piece
-THICK = 1.5                                             # deepest a speck is drawn
+THICK = 1.1                                             # deepest a speck is drawn
 GRID, CELL = (40, 40, 16), 0.25                         # cells around the camera, and their size [m], for the light from above
 GAMMA = 2.2                                             # pictures to light and back
 CHUNK = {"cuda": 16_000_000, "cpu": 2_000_000}          # pixel-puff pairs looked at together
@@ -82,13 +82,13 @@ _tables: dict = {}
 
 @dataclass
 class CameraCfg:
-    glint: float = 0.3                                  # how much the light of single specks differs
+    glint: float = 0.2                                  # how much the light of single specks differs
     exposure: float = 3e-3                              # [s] daylight: 1/4000 in the sun to 1/250 under cloud
     pupil: float = 1e-3                                 # [m] opening of the lens; small cameras 1-3 mm
     glass: float = 0.04                                 # [m] from the pupil to the outer glass of the housing; 5-40 mm
-    sky: float = 1.8                                    # light of white spray / of the sky in the picture: by eye (mean upper sky:
+    sky: float = 1.0                                    # light of white spray / of the sky in the picture: by eye (mean upper sky:
                                                         # 1 for an even sky, 2.3 under cloud, CIE overcast against its horizon)
-    dim: float = 0.07                                   # how fast spray darkens below other spray
+    dim: float = 0.04                                   # how fast spray darkens below other spray
     sea: float = 0.35                                   # least light left deep under other spray, by eye
     advancing: float = 40.0                             # [deg] contact angles of water on the glass
     receding: float = 10.0
@@ -179,7 +179,7 @@ def through_spray(rgb, depth, pos, quat, K, cloud, vel=None, cfg: CameraCfg | No
             clean = clean + white[..., None] * (cfg.sky * 0.85 * light[:, None, None] - clean)
         through, back = _air(cloud, lumps, ids, pos[ids], vel[ids], far[ids], quat_to_matrix(quat[ids].float()), lens, cfg)
         shade = (back / (1 - through).clamp_min(1e-6) / cfg.sky).clamp(0, 1)[..., None]
-        cool = shade + (1 - shade) * torch.tensor([0.72, 0.9, 1.0], device=dev)                 # dim spray is lit through water
+        cool = shade + (1 - shade) * torch.tensor([0.9, 0.97, 1.0], device=dev)                 # dim spray is lit through water
         seen = clean * through[..., None] + back[..., None] * light[:, None, None] * cool
         lost[ids] = 1 - through
         touched = (lost[ids] > 0) | (back > 0)
@@ -207,13 +207,16 @@ def _in_view(to, radius, spray, quat, lens, h, w):
 
 
 def _sky(clean, far):
-    """[N, 3] light of the sky in each picture: the mean where nothing is hit, or the brightest of 8 x 8 blocks."""
+    """[N, 3] light of the sky in each picture: as bright as its open sky on average, in the colour of the brightest part of it, where the sun is or
+    shines through; without sky, the brightest of 8 x 8 blocks."""
     open_ = (far >= 1e3).float()[..., None]
     count = open_.sum((1, 2))
     blocks = F.adaptive_avg_pool2d(clean.permute(0, 3, 1, 2), 8).flatten(2)
     bright = blocks.gather(2, blocks.mean(1, keepdim=True).argmax(2, keepdim=True).expand(-1, 3, 1))[..., 0]
-    return torch.where(count >= 0.005 * far[0].numel(), (clean * open_).sum((1, 2)) / count.clamp_min(1.0), bright)
-
+    gray = clean.mean(-1, keepdim=True)
+    near = open_ * (gray / (gray * open_).amax((1, 2), keepdim=True).clamp_min(1e-3)).clamp(max=1.0) ** 12
+    tint = ((clean * near).sum((1, 2)) / (gray * near).sum((1, 2)).clamp_min(1e-9)) ** 0.5      # half way to white, as in two clips
+    return torch.where(count >= 0.005 * far[0].numel(), (gray * open_).sum((1, 2)) / count.clamp_min(1.0) * tint, bright)
 
 def _air(cloud, lumps, ids, eye, move, far, turn, lens, cfg):
     """-> [N, H, W] share of the light that gets through the spray, and the light the spray gives back in units of the sky. Every ball of the
@@ -242,7 +245,7 @@ def _air(cloud, lumps, ids, eye, move, far, turn, lens, cfg):
         light = light * torch.exp(cfg.glint * (_dice(dev)[(kind * 31 + l) % 65536, 4] + _dice(dev)[kind * 17 % 65536, 3]) / 3)
         if lumps.specks == 1:                                                                   # for training: every ball one soft spot
             v = (speed[:, None] @ axes[b])[:, 0] * cfg.exposure
-            _lines(store, b, (to[:, None] @ axes[b])[:, 0], z, v, 0.7 * r, torch.minimum(area, 1.15 * SMOOTH * r ** 2), light, far, lens, cfg, 2.2)
+            _lines(store, b, (to[:, None] @ axes[b])[:, 0], z, v, 0.7 * r, torch.minimum(area, 1.35 * SMOOTH * r ** 2), light, far, lens, cfg, 2.2)
             b = b[:0]
         many = (r * f / z / (SPECK * min(max(500 / w, 1.0), 4.0))).square().clamp(1, lumps.specks).round().long()
         if lumps.haze:
@@ -314,8 +317,8 @@ def _foam(cloud, ids, eye, far, turn, lens):
     high, (a, b, c, d) = off[..., :2] / 8, cloud.level[ids].float().unbind(-1)
     level = (a + b + c + d)[:, None] / 4 + (a - b)[:, None] * high[..., 0] + (c - d)[:, None] * high[..., 1]
     hull, own = cloud.hull, off @ rows.transpose(1, 2) + off.new_tensor(cloud.hull.com)          # hull frame: z from the still water line
-    aboard = (own[..., 0].abs() < hull.length / 2 + 0.02) & (own[..., 1].abs() < hull.breadth(own[..., 0]) / 2 + 0.02) \
-        & (own[..., 2] < hull.freeboard + hull.bow_rise(own[..., 0]) + 0.02) & (own[..., 2] > -hull.draft)
+    half, deck = outline(hull, own[..., 0], own[..., 2] - 0.02)
+    aboard = (own[..., 1].abs() < half + 0.02) & (own[..., 2] < deck + 0.02)
     ok = near.view(n, -1) & ~aboard & (off[..., :2].abs().amax(-1) < (cloud.foam.shape[1] / 2 - 5) * FOAM_CELL) & ((at[..., 2] - level).abs() < 0.8)
     side, cell = cloud.foam.shape[1], FOAM_CELL
     spot = at[..., :2] - cloud.drift[ids].float()[:, None]

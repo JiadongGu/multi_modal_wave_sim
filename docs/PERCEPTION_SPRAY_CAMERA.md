@@ -149,35 +149,44 @@ The aim changed: a picture from the boat's camera that looks like spray, not a m
 drawing (thousands of specks a few pixels wide, in fixed places, streaks along their way, fine spray between them), white water where spray lands, smaller and sharper
 drops on the lens. All of it was set by eye beside the two clips above, in rounds on one recording (spray_record.py, 8 boats, 30 s, sea state 4, 3 m/s into the waves).
 
-**Size, by eye.** At the full speed of splash.py the wings stand over the horizon and hide a third of the picture in most slams, unlike the clips. So its speed is taken
-x 0.4-0.55, the upward part x 0.6-0.8 more, its water x 0.006-0.02. No source for these numbers. All 61 slams of the recording, share of the picture hidden at the peak
-(360 x 210, 90 degrees wide), 10 / 50 / 90 %:
+**A side by side with the inflatable's clip.** Its scene was drawn again: an inflatable in chop, through the clip's lens; the boat's height, the three moments and speeds its bow
+meets the water and the way the water leans were placed by hand, not predicted. On that evidence, always at the default settings:
+
+- The boat is solid for spray. Before, 45 % of all puff positions on 64 boats in sea state 4 lay inside the hull. Now none of 1.8 million, and under 0.05 % of the volume of what
+  the sensors see. 2.6 % of the water comes down on the deck at 30 steps a second, 4-5 % at 10. A straight line between two steps cuts the curved side by over 0.15 m in 19 of
+  513,000 ways at 10 steps a second, none at 30; the way itself bends round the hull.
+- The water gathers into rounded plumes some way aft of the stem; the lower side throws more.
+- Spray is as bright as the sky and half way to white from the colour of its brightest part. Over the dinghy's clip: ours 196 / 198 / 207 where thick, the clip's own brightest tenth
+  213 / 213 / 211. Not checked there: place, size, shape.
+
+**Size, by eye.** In that scene at most 5 % of the picture is hidden. On our own 6.1 m boat, all 61 slams of the recording (360 x 210, 90 degrees wide), 10 / 50 / 90 %:
 
 | Closing speed | slams | hidden | of the sky alone |
 |---|---|---|---|
-| under 1.5 m/s | 21 | 6 / 12 / 28 % | 0 / 1 / 10 % |
-| 1.5-2.5 m/s | 19 | 1 / 12 / 24 % | 0 / 1 / 5 % |
-| 2.5-3.5 m/s | 10 | 4 / 14 / 20 % | 0 / 1 / 7 % |
-| over 3.5 m/s | 11 | 18 / 27 / 42 % | 2 / 10 / 16 % |
+| under 1.5 m/s | 21 | 1 / 2 / 6 % | 0 / 0 / 2 % |
+| 1.5-2.5 m/s | 19 | 0 / 2 / 6 % | 0 / 1 / 1 % |
+| 2.5-3.5 m/s | 10 | 2 / 5 / 8 % | 0 / 1 / 2 % |
+| over 3.5 m/s | 11 | 5 / 11 / 15 % | 1 / 1 / 4 % |
 
-**What does not fit, first:** 20 of the 50 slams under 3.5 m/s hide more than 15 %, up to 44 %, mostly when the bow dives and the wind carries the spray to the camera. A bow that goes
-under without a slam makes no spray. No clear sheet at the hull before it breaks up. A thin gap shows between a deck under water and the white water beside it.
-Only 3 of the 61 slams wet the lens. The sky is flat and the sea turquoise: that is the scene.
+**What does not fit, first:** the weaker side is thinner than in the clip, and in the third splash loose tufts fly off to starboard; our plumes are whiter, softer and lower than the
+real ones, and the first real splash is grainier. On our own boat, in 17 m/s of wind, the plumes are torn apart at once and many slams barely show. A bow that goes under without a slam
+makes no spray. No clear sheet at the hull before it breaks up. Where the picture's sky is not what lights the scene (the plain grey behind our Isaac scenes) spray comes out dull:
+give `through_spray(sky=)`.
 
-**Camera and lidar**, light hidden on the same rays, 128 x 96: 1.05 overall at 47 degrees (69 of 69 pictures within 20 %), 0.94 at 90 (94 of 94). A picture here is the
-mean of 16 throws of the dice for one boat at one moment.
+**Camera and lidar**, light hidden on the same rays, 128 x 96: 1.00 overall at 47 degrees (11 of 11 pictures within 20 %), 0.86 at 90 (48 of 49). A picture here is the
+mean of 16 throws of the dice for one boat at one moment; the narrow lens ahead hardly sees the wings.
 
-**The light setting** (`SprayCfg.light()`, a quarter of the puffs as soft spots, no white water) against the full one, same slams, same seas. Misses first: 37 of the 163 pictures
-hide over 20 % more or less, up to 1.5 times as much for a tenth of those at 47 degrees. Overall 1.07 at 47 degrees (47 of 69 within 20 %) and 0.95 at 90 (79 of 94); on an
-8 x 6 grid they hide at the same places (r = 0.95 and 0.97). Close up it is soft blobs, not spray: whether a detector trained on it carries over to the full look was not tested.
+**The light setting** (`SprayCfg.light()`, a quarter of the puffs as soft spots, no white water) against the full one, misses first: at 47 degrees it hides 1.53 times as much, 3 of 11
+pictures within 20 %; at 90 degrees 0.99 overall, but only 28 of 43 pictures. Same places (r = 0.81 and 0.96 on an 8 x 6 grid). Close up it is soft blobs: whether a detector trained on
+it carries over to the full look was not tested.
 
-**Cost** on an RTX 4090, 2,048 boats, 128 x 96, 47 degrees, sea state 4, each boat at its own moment (17 % in spray, 7 % of the lenses wet; 2 % in the full setting), mean and slowest of
+**Cost** on an RTX 4090, 2,048 boats, 128 x 96, 47 degrees, sea state 4, each boat at its own moment (17 % in spray, 2 % of the lenses wet; 0.2 % in the full setting), mean and slowest of
 235 pictures:
 
 | | light | full |
 |---|---|---|
-| camera, spray and lens | 29 ms (46) | 167 ms (236) |
-| the same, lenses dry | 21 ms (34) | 156 ms (219) |
-| cloud step | 12 ms (16) | 19 ms (21) |
-| lens step | 2.5 ms (4) | 2.3 ms (3) |
-| lidar, 1 x 40 beams, all of the spray's part | 1.3 ms (2) | 13 ms (15) |
+| camera, spray and lens | 17 ms (24) | 151 ms (191) |
+| the same, lenses dry | 14 ms (17) | 148 ms (189) |
+| cloud step | 17 ms (21) | 27 ms (29) |
+| lens step | 1.9 ms (3) | 1.8 ms (3) |
+| lidar, 1 x 40 beams, all of the spray's part | 3.1 ms (3) | 16 ms (18) |
