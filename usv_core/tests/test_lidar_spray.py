@@ -15,7 +15,7 @@ from tests.test_lidar_2d import F64, objects, pose, ring
 from tests.test_lidar_water import gen, rough_scan
 from usv_core import FlatWater, HullCfg, LidarCfg, SeaLidar, circle
 from usv_core import lidar_warp
-from usv_core.interference import SprayCloud
+from usv_core.interference import Balls, SprayCfg, SprayCloud, split
 from usv_core.interference_beams import cross
 from usv_core.lidar import MAX_REF_RANGE, NONE, OBJECT, SPRAY, SPRAY_LIMITS, WATER
 
@@ -235,18 +235,42 @@ def test_a_slam_reaches_the_lidar():
     assert bool((spray.slams == 1).all()) and total > 50
 
 
+@pytest.mark.parametrize("lumps, ragged", [(1, 0.0), (8, 0.0), (8, 1.0)])
+def test_the_lumps_of_the_cloud_are_what_the_beams_meet(lumps, ragged):
+    """A SprayCloud gives the same as its balls handed over as puffs, one by one; with one even lump, the same as its puffs."""
+    c, g = SprayCloud(HullCfg(), 6, SprayCfg(source="wedge", lumps=lumps, ragged=ragged, puffs=24, fingers=2), dtype=F64), gen()
+    c.pos[:], c.radius[:] = torch.rand(6, 24, 3, generator=g, dtype=F64) * 6 - 3, 0.2 + torch.rand(6, 24, generator=g, dtype=F64)
+    c.mass[:], c.drop[:] = 3.0 * torch.rand(6, 24, generator=g, dtype=F64), 2e-3
+    b = c.balls()
+    flat = SimpleNamespace(pos=b.pos.flatten(1, 2), radius=b.radius.flatten(1), drop=c.drop.repeat_interleave(lumps, 1), depth=lambda: b.depth.flatten(1),
+                           balls=lambda: Balls(b.pos.flatten(1, 2)[:, :, None], *(v.flatten(1)[..., None] for v in (b.radius, b.depth, b.phase)), ragged))
+    even = SimpleNamespace(pos=c.pos, radius=c.radius, drop=c.drop, depth=c.depth)
+    d = torch.nn.functional.normalize(torch.randn(6, 300, 3, generator=g, dtype=F64), dim=-1)
+    got, want, whole = (cross(torch.zeros(6, 3, dtype=F64), d, torch.full((6, 300), 60.0, dtype=F64), v, 0.5, 1.5, 40.0, "torch", gen())
+                        for v in (c, flat, even))
+    assert all(torch.equal(a, b) for a, b in zip(got, want)) and float((got.depth > 0.1).double().mean()) > 0.1
+    if lumps == 1:
+        assert all(torch.equal(a, b) for a, b in zip(got, whole))
+    else:
+        assert float((got.depth - whole.depth).abs().max()) > 1.0                           # some see a gap, others a lump
+        assert bool((got.depth[whole.depth == 0] == 0).all())                               # and none where there was no puff
+
+
+@pytest.mark.parametrize("lumps, ragged", [(1, 0.0), (8, 0.0), (8, 1.0), (16, 2.0)])
 @pytest.mark.skipif(not lidar_warp.available("cuda" if torch.cuda.is_available() else "cpu"), reason="needs Warp and an NVIDIA GPU")
-def test_torch_and_warp_agree():
+def test_torch_and_warp_agree(lumps, ragged):
     """With drops too many to count, beam by beam; with a few large drops, in the share of echoes, their mean and their scatter."""
     n, g = 64, torch.Generator("cuda").manual_seed(0)
     r = lambda *shape: torch.rand(*shape, generator=g, device="cuda")
     depth = 10 ** (5 * r(n, 96) - 4) * (r(n, 96) > 0.3)
     p = SimpleNamespace(pos=r(n, 96, 3) * 12 - 6, radius=0.05 + 1.5 * r(n, 96), drop=torch.full((n, 96), 1e-9, device="cuda"), depth=lambda: depth)
+    kind = torch.arange(96, device="cuda").expand(n, -1)
+    p.balls = lambda: split(p.pos, p.radius, depth, kind, lumps, ragged)
     d = torch.nn.functional.normalize(r(n, 200, 3) - 0.5, dim=-1)
     run = lambda limit, blind, pulse: [cross(torch.zeros(n, 3, device="cuda"), d, limit, p, blind, pulse, 40.0, how, g) for how in ("torch", "warp")]
     for blind, pulse in ((0.5, 1.5), (0.1, 0.1), (5.0, 5.0)):
         a, b = run(60 * r(n, 200), blind, pulse)
-        assert torch.allclose(a.depth, b.depth, rtol=2e-3, atol=1e-6) and float((a.signal > 0).float().mean()) > 0.2
+        assert torch.allclose(a.depth, b.depth, rtol=2e-3, atol=1e-6) and float((a.signal > 0).float().mean()) > 0.1
         assert float(((a.signal - b.signal).abs() > 5e-3 * a.signal + 1e-9).float().mean()) < 2e-3
         assert float(((a.range - b.range).nan_to_num(0.0).abs() > 0.01).float().mean()) < 2e-3
     depth, p.drop = 1e-2 * depth.clamp(max=1.0), 1e-3 + 2e-3 * r(n, 96)

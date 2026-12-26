@@ -5,6 +5,8 @@ on a wet airstrip seen by a roof lidar 20-30 m behind. Cars are not bows: this t
     PYTHONPATH=usv_core python tools/perception/road_spray.py fit OUT [SEED] choose the settings on the fitting half
     PYTHONPATH=usv_core python tools/perception/road_spray.py test OUT "{'puff': ..}" [first] [middle]     the held-out half, with those settings
         first: the search for the water starts at 0.001 per m, as in the first reading (too high for drives with little spray)
+        'lumps': 8, 'ragged': 1 among the settings: every puff of the road cloud as so many ragged lumps (interference.split); without them
+        even puffs, as fitted
         middle: the window and the 200 returns of the first plan (the middle of the car's rear face) for every measure
 
 Beams looked at: aimed at the rear face of the car ahead, so each has a known target. Measures, per drive: see `measures`. The water of
@@ -185,12 +187,12 @@ NOTHING_FITTED = dict(puff=0.30, fill=1.0, drop=1e-3, ref_range=90.0, drop_ratio
 SCANS = 64
 
 
-def ours(d, share, clear, puff, fill, drop, ref_range, drop_ratio, pulse=1.5, seed=0, window="all", first=False):
+def ours(d, share, clear, puff, fill, drop, ref_range, drop_ratio, pulse=1.5, lumps=1, ragged=0.0, seed=0, window="all", first=False):
     """The same beams through our rule: SeaLidar with the drive's rings, car and distance, SCANS separate scans. share: spray returns
     per beam to reach by choosing the water; clear: share of the beams at this car that it returns in clear air."""
     import torch
     from usv_core import BodyState, FlatWater, LidarCfg, SeaLidar, WorldObjects, box
-    from usv_core import lidar
+    from usv_core import interference, lidar
     from usv_core.lidar import OBJECT, SPRAY
     dev, n, a, gap = "cuda" if torch.cuda.is_available() else "cpu", SCANS, d["all"], d["gap"]
     kw = {"device": dev, "dtype": torch.float32}
@@ -211,9 +213,12 @@ def ours(d, share, clear, puff, fill, drop, ref_range, drop_ratio, pulse=1.5, se
     place = torch.rand(n, puffs, 3, generator=gen, **kw) * torch.tensor([gap, *PLUME], **kw) - torch.tensor([0.0, PLUME[0] / 2, 0.0], **kw)
     radius = puff * torch.exp(0.8 * torch.randn(n, puffs, generator=gen, **kw))
 
+    kind = (torch.arange(n, device=dev)[:, None] * 59 + torch.arange(puffs, device=dev)) % interference.KINDS
+
     def run(thick):
-        cloud = SimpleNamespace(pos=place, radius=radius, drop=torch.full_like(radius, drop),
-                                depth=lambda: 2 * radius * thick / fill)                    # thick: mean extinction [1/m]
+        depth = 2 * radius * thick / fill                                                   # thick: mean extinction [1/m]
+        cloud = SimpleNamespace(pos=place, radius=radius, drop=torch.full_like(radius, drop), depth=lambda: depth,
+                                balls=lambda: interference.split(place, radius, depth, kind, lumps, ragged))
         return lid.scan(state, FlatWater(n, **kw), 0.0, objects=car, spray=cloud, generator=torch.Generator(dev).manual_seed(seed + 1))
 
     ring, step = np.divmod(np.arange(lid.num_rays), len(az))
