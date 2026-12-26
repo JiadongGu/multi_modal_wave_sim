@@ -429,6 +429,11 @@ class SprayCloud:
         here = state.pos[:, None, :2]
         self.drift = self.drift + sea.velocity(torch.cat([here, torch.zeros_like(here[..., :1])], -1), t)[:, 0, :2].to(self.dtype) * dt
         self.level = sea.height(here + here.new_tensor([[4, 0], [-4, 0], [0, 4], [0, -4]]), t).to(self.dtype)
+        # the cells go around: what the boat has left behind must not come back ahead of it
+        middle = ((state.pos[:, :2] - self.drift) / CELL).floor()[..., None]
+        off = torch.remainder(torch.arange(FOAM, device=self.device) - middle + FOAM / 2, FOAM) - FOAM / 2                   # [N, 2, FOAM]
+        keep = (off.abs() < FOAM / 2 - 4).to(self.dtype)
+        self.foam = self.foam * keep[:, 0, :, None] * keep[:, 1, None]
         self.boat = state.pos, quat_to_matrix(state.quat).transpose(-1, -2)
 
     def _whiten(self, at, mass, ids=None):

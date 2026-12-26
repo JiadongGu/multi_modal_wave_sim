@@ -69,7 +69,7 @@ FAR, NET, ROOM = 25.0, 2.5, FOAM_CELL                      # [m] foam is drawn u
 SPECK, SPECKS = 0.8, 400                                # [px] radius of a ball drawn as one speck, up to 4 x in pictures under 500 wide; most specks of a ball
 BROAD = 0.0022                                          # [m] half the breadth of the largest speck: a thick drop or a shred of a sheet
 SMOOTH = 3.0                                            # [ball radius^2] light a ball takes at most, specks and all
-LOOSE = 0.0                                             # half of the specks lie anywhere in the puff, the others in their piece
+LOOSE = 0.25                                            # two specks in five lie anywhere in the puff, the others in their piece
 THICK = 1.5                                             # deepest a speck is drawn
 GRID, CELL = (40, 40, 16), 0.25                         # cells around the camera, and their size [m], for the light from above
 GLINT = 0.5                                             # how much the light of single drops differs: each shows sky and sea upside down
@@ -342,7 +342,7 @@ def _foam(cloud, ids, eye, far, turn, lens):
     hull, own = cloud.hull, off @ rows.transpose(1, 2) + off.new_tensor(cloud.hull.com)          # hull frame: z from the still water line
     aboard = (own[..., 0].abs() < hull.length / 2 + 0.02) & (own[..., 1].abs() < hull.breadth(own[..., 0]) / 2 + 0.02) \
         & (own[..., 2] < hull.freeboard + hull.bow_rise(own[..., 0]) + 0.02) & (own[..., 2] > -hull.draft)
-    ok = near.view(n, -1) & ~aboard & ((at[..., 2] - level).abs() < 0.8)
+    ok = near.view(n, -1) & ~aboard & (off[..., :2].abs().amax(-1) < (cloud.foam.shape[1] / 2 - 5) * ROOM) & ((at[..., 2] - level).abs() < 0.8)
     side, cell = cloud.foam.shape[1], ROOM
     spot = at[..., :2] - cloud.drift[ids].float()[:, None]
     q = spot / cell - 0.5
