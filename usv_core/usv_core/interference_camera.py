@@ -58,16 +58,18 @@ import torch.nn.functional as F
 
 from .constants import GRAVITY
 from .conventions import quat_to_matrix
-from .interference import AIR_VISCOSITY, balls, chord, kept
+from .interference import AIR_VISCOSITY, CELL as FOAM_CELL, balls
 
 NEAR = (0.05, 0.1, 0.2, 0.4, 0.8, 1.6)                  # [m] along the axis: ranges in which drops are drawn one by one
 EACH = 64                                               # at most so many places looked at in each of them
 LAYERS, REACH = 8, (0.3, 12.0)                          # [m] the spray is sorted into so many layers, for what hides what
 SIDES = torch.tensor([[0.0, 0.0, 1.0]] + [[x * 0.375 ** 0.5, y * 0.375 ** 0.5, 0.5] for x in (-1, 1) for y in (-1, 1)])
                                                         # five directions of the sky; their opposites end in the sea
+FAR, NET, ROOM = 25.0, 2.5, FOAM_CELL                      # [m] foam is drawn up to here; size of its pattern; its cells
 SPECK, SPECKS = 0.8, 400                                # [px] radius of a ball drawn as one speck, up to 4 x in pictures under 500 wide; most specks of a ball
 BROAD = 0.0022                                          # [m] half the breadth of the largest speck: a thick drop or a shred of a sheet
 SMOOTH = 3.0                                            # [ball radius^2] light a ball takes at most, specks and all
+LOOSE = 0.0                                             # half of the specks lie anywhere in the puff, the others in their piece
 THICK = 1.5                                             # deepest a speck is drawn
 GRID, CELL = (40, 40, 16), 0.25                         # cells around the camera, and their size [m], for the light from above
 GLINT = 0.5                                             # how much the light of single drops differs: each shows sky and sea upside down
@@ -92,8 +94,8 @@ _tables: dict = {}
 class CameraCfg:
     glint: float = 0.3                                  # how much the light of single specks differs
     exposure: float = 3e-3                              # [s] daylight: 1/4000 in the sun to 1/250 under cloud
-    pupil: float = 2e-3                                 # [m] opening of the lens; small cameras 1-3 mm
-    glass: float = 0.015                                # [m] from the pupil to the outer glass of the housing; 5-40 mm
+    pupil: float = 1e-3                                 # [m] opening of the lens; small cameras 1-3 mm
+    glass: float = 0.04                                 # [m] from the pupil to the outer glass of the housing; 5-40 mm
     grain: bool = True                                  # light of single drops: in the pixel, and one by one near the lens
     sky: float = 1.8                                    # mean light of the upper sky / of the sky in the picture: 1 for an even sky,
                                                         # 2.3 under cloud (CIE overcast sky, against its horizon)
@@ -166,13 +168,13 @@ def _parts(count, most):
     return [slice(a, b) for a, b in zip(edges, edges[1:])]
 
 
-def _layer(store, at, distance, depth, light):
-    """Add spray to its two nearest layers. store [pixels x LAYERS, 2]: depth, and the light it would give back if thin; at: pixel."""
+def _layer(store, at, distance, depth, light, layers):
+    """Add spray to its two nearest layers. store [pixels x layers, 2]: depth, and the light it would give back if thin; at: pixel."""
     a, b = math.log(REACH[0]), math.log(REACH[1])
-    q = ((distance.clamp_min(1e-3).log() - a) / (b - a) * (LAYERS - 1)).clamp(0, LAYERS - 1)
-    low = q.floor().clamp(max=LAYERS - 2)
+    q = ((distance.clamp_min(1e-3).log() - a) / (b - a) * (layers - 1)).clamp(0, layers - 1)
+    low = q.floor().clamp(max=layers - 2)
     for k, w in ((low, 1 - (q - low)), (low + 1, q - low)):
-        store.index_add_(0, at * LAYERS + k.long(), torch.stack([depth * w, light * w], -1))
+        store.index_add_(0, at * layers + k.long(), torch.stack([depth * w, light * w], -1))
 
 
 @torch.no_grad()
@@ -192,18 +194,26 @@ def through_spray(rgb, depth, pos, quat, K, cloud, vel=None, cfg: CameraCfg | No
     spray = cloud.depth().float()
     spray = torch.where((cloud.radius > 0) & (spray > 0), spray, 0.0)
     damp = glass.wet() if glass is not None else torch.zeros(n, dtype=torch.bool, device=dev)
-    busy = (_in_view(cloud.pos - pos[:, None], cloud.radius, spray, quat, lens, h, w) | damp).nonzero()[:, 0]
+    frothy = cloud.foam.amax((1, 2)) > 0.02 if getattr(cloud, "foam", None) is not None and cloud.boat is not None else torch.zeros_like(damp)
+    busy = (_in_view(cloud.pos - pos[:, None], cloud.radius, spray, quat, lens, h, w) | damp | frothy).nonzero()[:, 0]
     vel = torch.zeros(n, 3, device=dev) if vel is None else vel
-    rows = max(1, int(2.4e7 if dev.type == "cuda" else 1e7) // (h * w * LAYERS))
+    foamy = getattr(cloud, "foam", None) is not None and cloud.boat is not None
+    lumps = balls(cloud) if len(busy) else None
+    rows = max(1, int(2.4e7 if dev.type == "cuda" else 1e7) // (h * w * (4 if lumps is not None and lumps.specks == 1 else LAYERS)))
     for ids in busy.split(rows) if len(busy) else ():
         clean = (rgb[ids].float() / 255) ** GAMMA
         light = _sky(clean, far[ids]) if sky is None else torch.as_tensor(sky, device=dev, dtype=torch.float32).expand(n, 3)[ids]
-        through, back = _air(cloud, ids, pos[ids], vel[ids], far[ids], quat_to_matrix(quat[ids].float()), lens, cfg)
+        white = _foam(cloud, ids, pos[ids], far[ids], quat_to_matrix(quat[ids].float()), lens) if foamy else None
+        if foamy:
+            clean = clean + white[..., None] * (cfg.sky * 0.85 * light[:, None, None] - clean)
+        through, back = _air(cloud, lumps, ids, pos[ids], vel[ids], far[ids], quat_to_matrix(quat[ids].float()), lens, cfg)
         shade = (back / (1 - through).clamp_min(1e-6) / cfg.sky).clamp(0, 1)[..., None]
         cool = shade + (1 - shade) * torch.tensor([0.72, 0.9, 1.0], device=dev)                 # dim spray is lit through water
         seen = clean * through[..., None] + back[..., None] * light[:, None, None] * cool
         lost[ids] = drawn[ids] = 1 - through
         touched = (drawn[ids] > 0) | (back > 0)
+        if foamy:
+            touched = touched | (white > 0)
         if bool(damp[ids].any()):
             seen, share = glass._show(seen, ids)
             wet[ids] = share
@@ -234,13 +244,12 @@ def _sky(clean, far):
     return torch.where(count >= 0.005 * far[0].numel(), (clean * open_).sum((1, 2)) / count.clamp_min(1.0), bright)
 
 
-def _air(cloud, ids, eye, move, far, turn, lens, cfg):
+def _air(cloud, lumps, ids, eye, move, far, turn, lens, cfg):
     """-> [N, H, W] share of the light that gets through the spray, and the light the spray gives back in units of the sky. Every ball of the
     cloud is drawn as a few specks, more of them the larger it looks, each a short line along its way."""
     (n, h, w), (fx, fy, cx, cy), dev = far.shape, lens, far.device
     f = (fx * fy) ** 0.5
     axes = torch.stack([-turn[..., 1], -turn[..., 2], turn[..., 0]], -1)                        # [N, 3, 3] world from camera: right, down, ahead
-    lumps = balls(cloud)
     to, size, deep = (lumps.pos[ids] - eye[:, None, None]).float(), lumps.radius[ids].float(), lumps.depth[ids].float()
     here, each = to @ axes[:, None], size.shape[2]
     z = here[..., 2]
@@ -248,7 +257,8 @@ def _air(cloud, ids, eye, move, far, turn, lens, cfg):
     on = (deep > 0) & (z > 0.03) & (here[..., 0] > (-cx / fx) * z - edge) & (here[..., 0] < (w - cx) / fx * z + edge) \
         & (here[..., 1] > (-cy / fy) * z - edge) & (here[..., 1] < (h - cy) / fy * z + edge)
     b, p, l = on.nonzero(as_tuple=True)
-    store = torch.zeros(n * h * w * LAYERS, 2, device=dev)
+    layers = LAYERS if lumps.specks > 1 else 4
+    store = torch.zeros(n * h * w * layers, 2, device=dev)
     if len(b):
         r, to, z = size[b, p, l], to[b, p, l], z[b, p, l]
         speed = (cloud.vel[ids] - move[:, None]).float()[b, p]
@@ -259,19 +269,27 @@ def _air(cloud, ids, eye, move, far, turn, lens, cfg):
         light = _lit(cloud, ids, eye, to, b, cfg)
         kind = cloud.kind[ids][b, p] if hasattr(cloud, "kind") else p
         light = light * torch.exp(cfg.glint * (_dice(dev)[(kind * 31 + l) % 65536, 4] + _dice(dev)[kind * 17 % 65536, 3]) / 3)
-        many = (r * f / z / (SPECK * min(max(500 / w, 1.0), 4.0))).square().clamp(1, SPECKS).round().long()
+        if lumps.specks == 1:                                                                   # for training: every ball one soft spot
+            v = (speed[:, None] @ axes[b])[:, 0] * cfg.exposure
+            _lines(store, b, (to[:, None] @ axes[b])[:, 0], z, v, 0.7 * r, torch.minimum(area, 1.15 * SMOOTH * r ** 2), light, far, lens, cfg, 2.2)
+            b = b[:0]
+        many = (r * f / z / (SPECK * min(max(500 / w, 1.0), 4.0))).square().clamp(1, lumps.specks).round().long()
         if lumps.haze:
             many = torch.where(l == 0, 1, many)                                                 # smooth
-        for part in _parts(many, CHUNK.get(dev.type, CHUNK["cpu"]) // 16):
+        for part in _parts(many if len(b) else many[:0], CHUNK.get(dev.type, CHUNK["cpu"]) // 16):
             m = many[part]
             q = torch.repeat_interleave(torch.arange(part.start, part.stop, device=dev), m)
             j = torch.arange(len(q), device=dev) - (m.cumsum(0) - m)[q - part.start]
             key = (cloud.kind[ids][b, p][q] * each + l[q]) * SPECKS + j if hasattr(cloud, "kind") else p[q] * 977 + l[q] * SPECKS + j
             g = _dice(dev)[(key * 7919) % 65536]                                                # the same specks in every picture
             fine = (many[q] > 1) | (l[q] > 0) | (not lumps.haze)
-            u = g[:, :3] * 0.5 * torch.exp(0.5 * g[:, 4:]) * fine[:, None]
-            off = u + 1.0 * (u * way[q]).sum(-1, keepdim=True) * way[q]
-            c = ((to[q] + r[q, None] * off)[:, None] @ axes[b[q]])[:, 0]
+            thread = _dice(dev)[((key // SPECKS) * 104729 + 11) % 65536, :3]                    # a piece is a shred: long one way, thin the others
+            u = (0.35 * g[:, :3] + 0.75 * g[:, 4:] * thread / thread.norm(dim=-1, keepdim=True).clamp_min(1e-3)) * fine[:, None]
+            off = r[q, None] * (u + (u * way[q]).sum(-1, keepdim=True) * way[q])
+            loose = _dice(dev)[(key * 31 + 5) % 65536]                                          # most have left their piece: they fill the puff
+            far_ = cloud.radius[ids].float()[b, p][q, None] * 0.35 * (loose[:, :3] + 1.5 * (loose[:, :3] * way[q]).sum(-1, keepdim=True) * way[q])
+            off = torch.where((fine & (loose[:, 3] > LOOSE))[:, None], far_, off)
+            c = ((to[q] + off)[:, None] @ axes[b[q]])[:, 0]
             uneven = torch.exp((0.8 * g[:, 3] - 0.32) * fine)
             a, zz = area[q] / m[q - part.start] * uneven, c[:, 2].clamp_min(0.03)
             wide = 0.55 * r[q] / m[q - part.start].sqrt() * uneven.sqrt()
@@ -281,16 +299,76 @@ def _air(cloud, ids, eye, move, far, turn, lens, cfg):
             _lines(store, b[q], c, zz, v, wide, a, light[q] * torch.exp(cfg.glint * g[:, 4]), far, lens, cfg)
             # what the specks leave open, though the ball would hide it: drops too fine to be seen one by one
             left = torch.minimum(area[part], SMOOTH * r[part] ** 2) - torch.zeros_like(r[part]).index_add_(0, q - part.start, a)
-            some = (left > 0) & (m > 1)
+            some = (left > 1e-3 * r[part] ** 2) & ((l[part] > 0) | (not lumps.haze))
             if bool(some.any()):
                 k = some.nonzero()[:, 0] + part.start
                 c = (to[k][:, None] @ axes[b[k]])[:, 0]
-                _lines(store, b[k], c, z[k], (speed[k][:, None] @ axes[b[k]])[:, 0] * cfg.exposure, 0.6 * r[k], left[some], light[k], far, lens, cfg)
-    store = store.view(n, h, w, LAYERS, 2)
-    each, lit = store.unbind(-1)
-    before = each.cumsum(-1) - each
-    back = (torch.exp(-before) * lit * torch.where(each > 1e-6, -torch.expm1(-each) / each.clamp_min(1e-6), 1.0)).sum(-1)
-    return torch.exp(-each.sum(-1)), back
+                _lines(store, b[k], c, z[k], (speed[k][:, None] @ axes[b[k]])[:, 0] * cfg.exposure, 0.9 * r[k], left[some], light[k], far, lens, cfg)
+    store = store.view(n, h, w, layers, 2)
+    clear, back = torch.ones(n, h, w, device=dev), torch.zeros(n, h, w, device=dev)             # a loop: cumsum is slow on the GPU
+    for k in range(layers):
+        thick, lit = store[:, :, :, k].unbind(-1)
+        back = back + clear * lit * torch.where(thick > 1e-6, -torch.expm1(-thick) / thick.clamp_min(1e-6), 1.0)
+        clear = clear * torch.exp(-thick)
+    return clear, back
+
+
+def _lace(dev):
+    """[1024, 1024] of a pattern that repeats: each value 0-1 equally often, low along the threads of a net, as old foam lies."""
+    key = f"lace{dev}"
+    if key not in _tables:
+        g, size, f = torch.Generator().manual_seed(4), 1024, torch.fft.fftfreq(1024) * 1024
+        k, out = torch.hypot(*torch.meshgrid(f, f, indexing="ij")), 0.0
+        for waves, high in ((5, 1.0), (12, 0.8), (28, 0.5), (70, 0.25)):
+            n = torch.fft.ifft2(torch.fft.fft2(torch.randn(size, size, generator=g)) * torch.exp(-((k / waves).clamp_min(1e-3).log() / 0.4) ** 2)).real
+            out = out + high * (n / n.std()).abs()
+        rank = torch.empty(size * size)
+        rank[out.flatten().argsort()] = torch.arange(size * size) / size ** 2
+        _tables[key] = rank.view(size, size).to(dev)
+    return _tables[key]
+
+
+def _foam(cloud, ids, eye, far, turn, lens):
+    """[N, H, W] share of each pixel that shows white water: SprayCloud.foam on the surface, never on the boat."""
+    (n, h, w), (fx, fy, cx, cy), dev = far.shape, lens, far.device
+    y, x = torch.meshgrid((torch.arange(h, device=dev) + 0.5 - cy) / fy, (torch.arange(w, device=dev) + 0.5 - cx) / fx, indexing="ij")
+    ray = torch.stack([torch.ones_like(x), -x, -y], -1).view(-1, 3)
+    near = far < FAR
+    at = (ray[None] @ turn.transpose(1, 2)) * torch.where(near, far, 1.0).view(n, -1, 1) + eye.float()[:, None]                # [N, pixels, 3]
+    boat, rows = cloud.boat[0][ids], cloud.boat[1][ids].float()
+    off = at - boat.float()[:, None]
+    high, (a, b, c, d) = off[..., :2] / 8, cloud.level[ids].float().unbind(-1)
+    level = (a + b + c + d)[:, None] / 4 + (a - b)[:, None] * high[..., 0] + (c - d)[:, None] * high[..., 1]
+    hull, own = cloud.hull, off @ rows.transpose(1, 2) + off.new_tensor(cloud.hull.com)          # hull frame: z from the still water line
+    aboard = (own[..., 0].abs() < hull.length / 2 + 0.02) & (own[..., 1].abs() < hull.breadth(own[..., 0]) / 2 + 0.02) \
+        & (own[..., 2] < hull.freeboard + hull.bow_rise(own[..., 0]) + 0.02) & (own[..., 2] > -hull.draft)
+    ok = near.view(n, -1) & ~aboard & ((at[..., 2] - level).abs() < 0.8)
+    side, cell = cloud.foam.shape[1], ROOM
+    spot = at[..., :2] - cloud.drift[ids].float()[:, None]
+    q = spot / cell - 0.5
+    low, row, cover = q.floor(), ids[:, None], 0.0
+    for i in ((0, 0), (1, 0), (0, 1), (1, 1)):
+        c = low + q.new_tensor(i)
+        j = torch.remainder(c, side).long().clamp(0, side - 1)
+        cover = cover + cloud.foam[row, j[..., 0], j[..., 1]] * (1 - (q - c).abs()).prod(-1)
+    lace = _threads(_lace(dev), spot / NET)
+    froth = _threads(_lace(dev), spot / (0.31 * NET))                                           # the same net, finer: bubbles
+    blur = (0.35 + 20 * far.view(n, -1).clamp(max=FAR) / (fx * NET)).clamp(max=1.5)              # far off its threads run together
+    share = -torch.expm1(-cover)
+    alpha = ((share * (1 + blur / 2) - 0.75 * lace - 0.25 * froth) / blur + 0.3).clamp(0, 1) * (share / 0.1).clamp(max=1.0) * ok
+    return (alpha * (0.95 - 0.35 * froth)).view(n, h, w)
+
+
+def _threads(net, at):
+    """The pattern at `at` [.., 2], one repeat long 1; smooth between its points."""
+    size = net.shape[0]
+    q = at * size - 0.5
+    low, out = q.floor(), 0.0
+    for i in ((0, 0), (1, 0), (0, 1), (1, 1)):
+        c = low + q.new_tensor(i)
+        j = torch.remainder(c, size).long().clamp(0, size - 1)
+        out = out + net[j[..., 0], j[..., 1]] * (1 - (q - c).abs()).prod(-1)
+    return out
 
 
 def _dice(dev):
@@ -329,7 +407,7 @@ def _lit(cloud, ids, eye, to, b, cfg):
     return cfg.sky * (cfg.sea + (1 - cfg.sea) / (1 + cfg.dim * out[0]))
 
 
-def _lines(store, b, c, z, v, wide, area, light, far, lens, cfg):
+def _lines(store, b, c, z, v, wide, area, light, far, lens, cfg, out=3.0):
     """Draw specks: at c [M, 3], as wide as `wide` [m], moving v [m] while the shutter is open, taking `area` [m^2] of light each."""
     fx, fy, cx, cy = lens
     (h, w), dev, f = far.shape[1:], far.device, (fx * fy) ** 0.5
@@ -339,7 +417,7 @@ def _lines(store, b, c, z, v, wide, area, light, far, lens, cfg):
     e = dx / long_.clamp_min(1e-6)[:, None]
     long_ = long_.clamp(1e-3, 0.25 * w)
     s = (0.35 ** 2 + (f / z * wide) ** 2 + (f / z * cfg.pupil / 4) ** 2).sqrt()                  # [px] pixel, speck and focus together
-    reach = (e.abs() * long_[:, None] / 2 + 3 * s[:, None]).ceil()
+    reach = (e.abs() * long_[:, None] / 2 + out * s[:, None]).ceil()
     mid, full = torch.stack([x, y], -1), torch.tensor([w, h], device=dev)
     lo = torch.minimum((mid - reach).floor().clamp_min(0), full).long()
     hi = torch.minimum((mid + reach + 1).ceil().clamp_min(0), full).long()
@@ -353,7 +431,7 @@ def _lines(store, b, c, z, v, wide, area, light, far, lens, cfg):
         a, across, l, t = rx * e[k, 0] + ry * e[k, 1], ry * e[k, 0] - rx * e[k, 1], long_[k], s[k] * 2 ** 0.5
         line = (torch.erf((a + l / 2) / t) - torch.erf((a - l / 2) / t)) / (2 * l)
         depth = area[k] * (f / z[k]) ** 2 * line * torch.exp(-(across / t) ** 2) / (t * math.sqrt(math.pi))
-        _layer(store, (b[k] * h + py) * w + px, z[k], depth, depth * light[k])
+        _layer(store, (b[k] * h + py) * w + px, z[k], depth, depth * light[k], store.shape[0] // far.numel())
 
 
 class LensWater:
@@ -518,7 +596,7 @@ class LensWater:
             lo, hi = (((at + k * reach[:, None]) / c.glass * focal + middle) / step for k in (-1, 1))
             full = torch.tensor([gw, gh], device=dev)
             lo, hi = torch.minimum(lo.ceil().clamp_min(0), full).long(), torch.minimum((hi.floor() + 1).clamp_min(0), full).long()
-            count = 24
+            count = 24 if w >= 400 else 8
             k = torch.arange(count, device=dev) + 0.5
             disc = torch.stack([(k / count).sqrt() * torch.cos(2.39996 * k), (k / count).sqrt() * torch.sin(2.39996 * k)], -1) * c.pupil / 2
             soft = c.pupil / math.sqrt(count)

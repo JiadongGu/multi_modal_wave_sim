@@ -55,7 +55,7 @@ def cross(origin, dirs, limit, cloud, blind: float, pulse: float, ratio: float, 
     n, r = limit.shape
     if cloud.pos.shape[0] != n:
         raise ValueError(f"the spray cloud has {cloud.pos.shape[0]} boats, the scan {n}")
-    pos, radius, depth, phase, ragged, _ = balls(cloud)                                               # [N, P, lumps]
+    pos, radius, depth, phase, ragged = balls(cloud)[:5]                                              # [N, P, lumps]
     lumps = radius.shape[2]
     reach = ((pos - cloud.pos[:, :, None]).norm(dim=-1) + radius).amax(-1)                   # of a puff's balls from its middle
     thick = torch.where(radius > 0, depth / (2 * radius.clamp_min(1e-6)), 0.0)              # extinction [1/m]
