@@ -16,7 +16,8 @@ Pieces. Every ball of the cloud (SprayCloud.balls, what the lidar sees too) is d
 most as broad as a thick drop (BROAD), each a line along its way while the shutter is open (`exposure`). Some lie in their piece, drawn out
 like a shred, some anywhere in the puff (LOOSE). What a ball hides beyond its specks is a smooth spot: drops too fine to be seen one by one.
 The places are fixed numbers of each puff, so a speck flies on from picture to picture and the same cloud always gives the same picture.
-`lost` is what this picture loses. It agrees with the lidar's loss on the same rays within about 20 % of the whole picture, not ray by ray.
+`lost` is what this picture loses. It agrees with the lidar's loss on the same rays within about 20 % of the whole picture, not ray by ray
+(source "beams"; with "wedge" the camera loses 1.23-1.40 times as much).
 Balls are cut by a surface at their middle, not through it. With `specks` = 1 in the cloud (SprayCfg.light) each ball is one smooth spot.
 Light. Spray is white: `sky` times the sky of the picture, less the more spray lies above it (`dim`, never under `sea`), and bluer there.
 White water. Where the cloud keeps it (SprayCloud.foam) it is painted on the water: only on points of the picture that lie near the surface and

@@ -29,7 +29,8 @@ along it; one that comes down on the deck, or into an open boat (full up to its 
 under the bottom, as landed only. What of a puff's balls would reach into the boat is turned back outside. The hull is `outline`: the one of
 HullCfg, or a method outline(x, z) of its own. Drops may fly over the deck, not through it.
 Pieces. A puff of the beams is `lumps` small even balls, drawn out along its flight (`stretch`), a few outside its radius; the first one is thin
-haze that fills it. All sensors see these balls. What one sensor hides agrees with the other within some 20 %, by design no closer.
+haze that fills it. All sensors see these balls. What one sensor hides agrees with the other within some 20 %, by design no closer
+(for the beams; a wedge's spray hides 1.23-1.40 times as much from the camera as from the lidar).
 White water (`foam` > 0; 66 KB a boat). Water that lands, and water that only swells up, whitens WHITE m^2 per kg on a grid of FOAM x FOAM cells that goes
 around with the boat, drifts with the surface and fades in `foam` seconds. For a camera; it changes nothing else.
 SprayCfg.light(): the same with half of the puffs, larger, of fewer and soft pieces, without foam: for training.
@@ -354,16 +355,16 @@ def outline(hull: HullCfg, x, z):
     (tubes, say) is asked instead."""
     if hasattr(hull, "outline"):
         return hull.outline(x, z)
-    half = hull.breadth(x) / 2
+    half = torch.zeros_like(x) + hull.breadth(x) / 2                                            # a plain number for a hull as wide all along
     if hull.shape == "planing":
         keel = hull.keel_rise(x) - hull.draft
         half = torch.minimum((z - keel).clamp_min(0.0) / max(math.tan(math.radians(hull.deadrise)), 1e-3), hull.chine(x) / 2)
-    elif hull.shape == "wigley":
-        keel, half = torch.full_like(x, -hull.draft), half * (1 - (-z / hull.draft).clamp(0, 1) ** 2)
+    elif hull.shape in ("wigley", "wedge"):
+        keel, half = torch.full_like(x, -hull.draft), half * (1 - (-z / hull.draft).clamp(0, 1) ** (2 if hull.shape == "wigley" else 1))
     else:
         keel = torch.full_like(x, -hull.draft)
     off = (x.abs() - hull.length / 2).clamp_min(0.0) + (keel - z).clamp_min(0.0)                 # past the ends, or under the keel
-    return torch.where(off > 0, -off, half.to(x)), hull.freeboard + hull.bow_rise(x)
+    return torch.where(off > 0, -off, half), hull.freeboard + hull.bow_rise(x)
 
 
 class SprayCloud:

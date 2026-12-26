@@ -3,6 +3,7 @@
 import itertools
 import math
 from dataclasses import replace
+from typing import get_args, get_type_hints
 
 import pytest
 import torch
@@ -735,3 +736,27 @@ def test_the_sensors_never_see_an_old_cloud(inference):
     if not inference:
         c.pos += 1.0                                                                          # by hand
         assert not torch.equal(c.balls().pos[0], seen.pos[0])
+
+
+SHAPES = get_args(get_type_hints(HullCfg)["shape"])                                       # all there are, so a new one is covered too
+
+
+@pytest.mark.parametrize("source", ["beams", "wedge"])
+@pytest.mark.parametrize("shape", SHAPES)
+def test_every_hull_shape_goes_through_a_slam(shape, source):
+    hull = replace(HULL, shape=shape)
+    c = SprayCloud(hull, 4, SprayCfg(source=source), seed=1)
+    for c, _ in fall(4, cloud=c):
+        own = c._seen(c.pos, *c.boat)
+        half, deck = outline(hull, own[..., 0], own[..., 2])
+        assert not ((own[..., 1].abs() < half) & (own[..., 2] < deck) & (c.mass > 0)).any() and missing(c) < 1e-6
+    assert c.slams.tolist() == [1] * 4 and (c.thrown > 0).all() and torch.isfinite(c.balls().pos).all()
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_the_solid_boat_has_the_volume_that_floats_it(shape):
+    hull = replace(HULL, shape=shape)
+    at = lambda n: (torch.arange(n, dtype=torch.float64) + 0.5) / n
+    x, z = torch.meshgrid((at(800) - 0.5) * hull.length, -at(400) * hull.draft, indexing="ij")
+    held = 2 * outline(hull, x, z)[0].clamp_min(0.0).mean() * hull.length * hull.draft
+    assert float(held) == pytest.approx(HullGeometry(hull).volume, rel=0.01)

@@ -175,7 +175,7 @@ meets the water and the way the water leans were placed by hand, not predicted. 
 
 **How large it is on our own boat, and what does not fit.** A slam's size is the largest share of the light that spray takes from one picture of the boat's camera, 90 degrees
 wide; `lost` averaged over the picture. One recording: 8 boats, 30 s, sea state 4, 3 m/s into the waves, 61 slams, full setting. Wanted, by eye: 5 to 12 % for an ordinary slam (closing
-speed under 3.5 m/s) in 17 m/s of wind. **23 of the 50 ordinary slams are inside, 23 hide less, 4 hide more** (14 to 17 %). Four of the 50 hide under half a per cent. So the
+speed under 3.5 m/s) in 17 m/s of wind. **23 of the 50 ordinary slams are inside, 23 hide less, 4 hide more** (14 to 17 %). That is one draw of the spray's random numbers; two others put 24 and 18 of the 50 inside. Four of the 50 hide under half a per cent. So the
 middle slam fits, half of the slams do not.
 
 | closing speed [m/s] | slams | under 5 % | 5-12 % | over 12 % | hidden at the most, 10 / 50 / 90 % of the slams | of the sky |
@@ -200,17 +200,18 @@ Pictures in which the full setting hides over 2 %; "off" means by more than 20 %
 | 90 degrees wide | 76 | 6 | 0.97 | 0.88 / 0.96 / 1.05 |
 
 It looks softer close up. Camera against lidar, by the light lost over a picture: full 28 of 29 (47 degrees) and 77 of 80 (90 degrees) within 20 %, light 35 of 36 and 76 of 82; over all
-pictures the camera loses 1.03 and 0.91 times what the lidar loses, light 1.00 and 0.89.
+pictures the camera loses 1.03 and 0.91 times what the lidar loses, light 1.00 and 0.89. **This holds for the splash source only: with the older one, `source="wedge"`, the camera loses 1.23 to 1.40 times what the lidar loses.**
 
-**Cost** at 2,048 boats on one RTX 4090, 17 % of them in spray, under 1 % of the lenses wet, 128 x 96 pixels, mean and worst step in ms. The light setting was alone on the card; during
-a part of the full one's run another program computed there too, so its numbers are upper ones.
+**Cost** at 2,048 boats on one RTX 4090, alone on the card, 17 % of the boats in spray, under 1 % of the lenses wet, 128 x 96 pixels: mean and worst step in ms. The wider the lens, the more spray is in the picture.
 
-| setting | cloud | camera | water on the lens | lidar, 1 x 40 beams |
-|---|---|---|---|---|
-| light | 20 (22) | 17 (26) | 2 (3) | 2 (3) |
-| full | 29 (70) | 161 (371) | 2 (8) | 7 (9) |
+| setting | camera's lens | cloud | camera | water on the lens | lidar, 1 x 40 beams |
+|---|---|---|---|---|---|
+| light | 47 degrees wide | 20 (23) | 17 (24) | 2 (3) | 2 (2) |
+| light | 90 degrees wide | 24 (61) | 28 (65) | 2 (9) | 2 (4) |
+| full | 47 degrees wide | 28 (69) | 144 (189) | 2 (6) | 7 (9) |
 
-So the camera stays under 30 ms with the light setting, **but cloud and camera together take 36 ms**, and the full setting is for pictures, not for training.
+**Cloud and camera together take 37 ms with the light setting at 47 degrees and 52 at 90**; at 90 the camera alone is at the 30 ms that were aimed for, and its worst step twice that. A second,
+independent measurement of the light camera gave 19 and 30 ms. The full setting is for pictures, not for training; at 90 degrees it was not timed.
 
 **Not checked:** the clip measures of the plan and the road scans on this source; the table of the lidar's false and missed returns; other seas, speeds and headings; whether a detector or a mapper fails the same
 way on it as on real pictures; cost beside a running Isaac environment. No task creates a cloud yet.
