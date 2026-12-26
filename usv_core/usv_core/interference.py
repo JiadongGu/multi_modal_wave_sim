@@ -779,7 +779,7 @@ class SprayCloud:
         jet.water = jet.water * (deep > 0.012 * L)[:, None, None]                       # a mere touch throws nothing yet: its thin fast jets would fly alone
         new = (jet.water * self.draw["scale"][ids, None, None] - self._given[ids]).clamp_min(0.0)   # [M, S, 2]
         plunge = (deep / (DEEP * L)).clamp(1, 3)                                        # a bow that goes in deep throws more, and further
-        most = c.most * L ** 3 * plunge ** c.plunge                                                      # small slams throw twice what `scale` says, none more than this
+        most = c.most * L ** 3 * plunge ** c.plunge                                 # small slams throw twice what `scale` says, none more than this
         so_far = self._given[ids].sum((1, 2))
         self._given[ids] += new
         got = new.sum((1, 2))

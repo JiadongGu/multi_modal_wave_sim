@@ -164,11 +164,53 @@ drops on the lens. All of it was set by eye beside the two clips above, in round
 **A side by side with the inflatable's clip.** Its scene was drawn again: an inflatable in chop, through the clip's lens; the boat's height, the three moments and speeds its bow
 meets the water and the way the water leans were placed by hand, not predicted. On that evidence, always at the default settings:
 
-- The boat is solid for spray. Before, 45 % of all puff positions on 64 boats in sea state 4 lay inside the hull. Now none of 1.8 million, and under 0.05 % of the volume of what
-  the sensors see. 2.6 % of the water comes down on the deck at 30 steps a second, 4-5 % at 10. A straight line between two steps cuts the curved side by over 0.15 m in 19 of
-  513,000 ways at 10 steps a second, none at 30; the way itself bends round the hull.
+- What does not fit, by eye, in the three moments: at the first splash the lower right is almost empty, where the clip has a low speckled splash; the second is whiter and lower than the
+  real one, without its pointed top; at the third, loose tufts fly off to starboard, detached from the plume, and the real plume stands higher.
+- The boat is solid for spray. Without that rule 35-41 % of the puffs' positions lie inside the hull (64 boats, sea state 4, half of them in wind from any side). With it none of 3.2 million, and under
+  0.03 % of the volume of what the sensors see. 2.4 % of the water comes down on the deck at 30 steps a second, 3 % at 10. A straight line between two steps still cuts the curved side by over
+  0.15 m in 32 of 861,000 ways at 10 steps a second, in none at 30; the way itself bends round the hull.
 - The water gathers into rounded plumes some way aft of the stem; the lower side throws more.
 - Spray is as bright as the sky and half way to white from the colour of its brightest part. Over the dinghy's clip: ours 196 / 198 / 207 where thick, the clip's own brightest tenth
   213 / 213 / 211. Not checked there: place, size, shape.
 
-SIZETABLE
+**How large it is on our own boat, and what does not fit.** A slam's size is the largest share of the light that spray takes from one picture of the boat's camera, 90 degrees
+wide; `lost` averaged over the picture. One recording: 8 boats, 30 s, sea state 4, 3 m/s into the waves, 61 slams, full setting. Wanted, by eye: 5 to 12 % for an ordinary slam (closing
+speed under 3.5 m/s) in 17 m/s of wind. **23 of the 50 ordinary slams are inside, 23 hide less, 4 hide more** (14 to 17 %). Four of the 50 hide under half a per cent. So the
+middle slam fits, half of the slams do not.
+
+| closing speed [m/s] | slams | under 5 % | 5-12 % | over 12 % | hidden at the most, 10 / 50 / 90 % of the slams | of the sky |
+|---|---|---|---|---|---|---|
+| under 1.5 | 21 | 11 | 10 | 0 | 1 / 5 / 9 | 0 / 1 / 4 |
+| 1.5-2.5 | 19 | 10 | 7 | 2 | 0 / 5 / 12 | 0 / 2 / 6 |
+| 2.5-3.5 | 10 | 2 | 6 | 2 | 5 / 9 / 15 | 0 / 3 / 8 |
+| over 3.5 | 11 | 0 | 5 | 6 | 9 / 16 / 28 | 4 / 9 / 11 |
+
+The same slams in 8 m/s of wind: 34 of the 50 under 5 %, 13 inside, 3 over (middle slams 3 / 3 / 7 / 12 % for the four rows). In the wind the recording was made for, 14 to 24 m/s
+from boat to boat: 22 under, 22 inside, 6 over (5 / 6 / 9 / 18 %). Before a strong wind took new spray along little by little (`shelter`) and a plunge
+threw more (`plunge`), the middle slams hid 2 / 2 / 5 / 11 % in that wind. The clip above has 6 m/s of wind and shallow slams, so neither rule acts in it: its three
+stills are the same to the eye as before the change (at most 0.06 % of the picture differs by more than 20 of 255 levels), **and it cannot say whether the two rules look right.** On our boat,
+three slams before and after look alike in kind, with more spray that is seen a little longer; 0.6 s after the slam it is gone all the same. One sea, one speed, one heading, one recording.
+
+**The setting for training, `SprayCfg.light()`** (320 puffs of 10 soft pieces, no foam) against the full one: same slams, 128 x 96 pixels, each picture averaged over 16 throws of the dice.
+Pictures in which the full setting hides over 2 %; "off" means by more than 20 %.
+
+| camera | pictures | off | light / full, all pictures together | 10 / 50 / 90 % of the pictures |
+|---|---|---|---|---|
+| 47 degrees wide | 29 | **10** | 1.11 | 0.79 / 1.03 / 1.33 |
+| 90 degrees wide | 76 | 6 | 0.97 | 0.88 / 0.96 / 1.05 |
+
+It looks softer close up. Camera against lidar, by the light lost over a picture: full 28 of 29 (47 degrees) and 77 of 80 (90 degrees) within 20 %, light 35 of 36 and 76 of 82; over all
+pictures the camera loses 1.03 and 0.91 times what the lidar loses, light 1.00 and 0.89.
+
+**Cost** at 2,048 boats on one RTX 4090, 17 % of them in spray, under 1 % of the lenses wet, 128 x 96 pixels, mean and worst step in ms. The light setting was alone on the card; during
+a part of the full one's run another program computed there too, so its numbers are upper ones.
+
+| setting | cloud | camera | water on the lens | lidar, 1 x 40 beams |
+|---|---|---|---|---|
+| light | 20 (22) | 17 (26) | 2 (3) | 2 (3) |
+| full | 29 (70) | 161 (371) | 2 (8) | 7 (9) |
+
+So the camera stays under 30 ms with the light setting, **but cloud and camera together take 36 ms**, and the full setting is for pictures, not for training.
+
+**Not checked:** the clip measures of the plan and the road scans on this source; the table of the lidar's false and missed returns; other seas, speeds and headings; whether a detector or a mapper fails the same
+way on it as on real pictures; cost beside a running Isaac environment. No task creates a cloud yet.
