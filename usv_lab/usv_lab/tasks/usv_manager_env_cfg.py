@@ -21,6 +21,7 @@ from isaaclab_physx.physics import PhysxCfg
 from usv_core import ActuatorCfg, AddedMassCfg, AutopilotCfg, DampingCfg, HullCfg, LidarCfg, RomCfg, SeaCfg, ThrusterCfg
 
 from usv_lab import mdp
+from usv_lab.asv import SENSORS, in_body
 from .usv_env_cfg import DECK_Z, HULL, TANKER, TRAFFIC, UsvSceneCfg
 
 
@@ -125,7 +126,7 @@ class UsvFloatManagerEnvCfg(ManagerBasedRLEnvCfg):
     thruster: ThrusterCfg = ThrusterCfg(max_thrust=1000.0)
     actuators: ActuatorCfg = ActuatorCfg()
     # one lidar per boat, 1 m above the deck centre; None switches it off
-    lidar: LidarCfg | None = LidarCfg(mount=(0.0, 0.0, DECK_Z + 1.0))
+    lidar: LidarCfg | None = LidarCfg(mount=in_body(SENSORS["lidar"][0]))
     sea_seed: int = 0
     # a trained reduced-order model (usv_core/rom.py), or None. mode: add | replace | cost_only
     rom: RomCfg | None = None

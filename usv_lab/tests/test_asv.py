@@ -3,6 +3,7 @@
     PYTHONPATH=usv_core python3 -m pytest usv_lab/tests/test_asv.py
 """
 
+import copy
 import importlib
 import math
 import re
@@ -139,39 +140,73 @@ def test_the_physics_cannot_tell_the_two_hulls_apart():
 
 
 class _Settings:
-    """Stands for any Isaac Lab settings class: keeps what it was given."""
+    """Stands for any Isaac Lab class: takes the settings its class names and those it is given, as Isaac Lab's configclass does."""
 
     def __init__(self, *args, **kw):
+        for c in reversed(type(self).__mro__):
+            for k, v in vars(c).items():
+                if not k.startswith("__") and not isinstance(v, (types.FunctionType, type, property, classmethod, staticmethod)):
+                    setattr(self, k, copy.deepcopy(v))
         self.__dict__.update(kw)
+        self.__post_init__()
+
+    def __post_init__(self):
+        pass
 
 
 class _Module(types.ModuleType):
+    __path__ = []
+
     def __getattr__(self, name):
         if name.startswith("__"):
             raise AttributeError(name)
-        return type(name, (_Settings,), {"OffsetCfg": _Settings, "InitialStateCfg": _Settings})
+        made = type(name, (_Settings,), {"OffsetCfg": _Settings, "InitialStateCfg": _Settings})
+        setattr(self, name, made)
+        return made
+
+
+def _configclass(c):
+    if not issubclass(c, _Settings):
+        c.__init__ = _Settings.__init__
+        c.__post_init__ = c.__dict__.get("__post_init__", _Settings.__post_init__)
+    return c
 
 
 @pytest.fixture
-def settings(monkeypatch):
-    """usv_env_cfg.py as a function of the environment's switches."""
-    names = ["isaaclab", "isaaclab.sim", "isaaclab.assets", "isaaclab.scene", "isaaclab.sensors", "isaaclab.utils", "isaaclab_physx",
-             "isaaclab_physx.sim", "isaaclab_physx.sim.schemas"]
-    for name in names:
+def isaac(monkeypatch):
+    """Stand-ins for Isaac Lab and gymnasium; the tasks package imported fresh. -> {task id: its settings class}, filled by its import."""
+    for name in ("isaaclab", "isaaclab.sim", "isaaclab.assets", "isaaclab.envs", "isaaclab.managers", "isaaclab.scene",
+                 "isaaclab.sensors", "isaaclab.utils", "isaaclab.utils.math", "isaaclab.visualizers", "isaaclab_physx",
+                 "isaaclab_physx.physics", "isaaclab_physx.sim", "isaaclab_physx.sim.schemas"):
         monkeypatch.setitem(sys.modules, name, _Module(name))
     monkeypatch.setattr(sys.modules["isaaclab"], "sim", sys.modules["isaaclab.sim"], raising=False)
-    monkeypatch.setattr(sys.modules["isaaclab.utils"], "configclass", lambda c: c, raising=False)
+    monkeypatch.setattr(sys.modules["isaaclab.utils"], "configclass", _configclass, raising=False)
     monkeypatch.setattr(asv, "asv_usd", lambda full=False: f"asv {full}")
+    registered = {}
+    gym = types.ModuleType("gymnasium")
+    gym.register = lambda id, kwargs, **_: registered.setdefault(id, kwargs["env_cfg_entry_point"])
+    monkeypatch.setitem(sys.modules, "gymnasium", gym)
+    for k in ("USV_HULL_VISUAL", "USV_BOW"):
+        monkeypatch.delenv(k, raising=False)
+    ours = lambda: [m for m in sys.modules if m.startswith(("usv_lab.tasks", "usv_lab.mdp"))]
+    for name in ours():
+        monkeypatch.delitem(sys.modules, name)
+    yield registered
+    for name in ours():
+        del sys.modules[name]
+
+
+@pytest.fixture
+def settings(isaac, monkeypatch):
+    """usv_env_cfg.py as a function of the environment's switches."""
 
     def load(**switches):
-        for k in ("USV_HULL_VISUAL", "USV_BOW"):
-            monkeypatch.delenv(k, raising=False)
         for k, v in switches.items():
             monkeypatch.setenv(k, v)
-        path = Path(asv.__file__).parent / "tasks" / "usv_env_cfg.py"
-        spec = importlib.util.spec_from_file_location("usv_env_cfg_under_test", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        sys.modules.pop("usv_lab.tasks.usv_env_cfg", None)
+        module = importlib.import_module("usv_lab.tasks.usv_env_cfg")
+        for k in switches:
+            monkeypatch.delenv(k)
         return module
 
     return load
@@ -183,25 +218,44 @@ def turned(q, v):
     return np.array(v) + 2 * np.cross(u, np.cross(u, v) + w * np.array(v))
 
 
-def test_sensors_are_drawn_where_the_tasks_mount_them(settings, parts):
+def test_sensors_are_drawn_where_the_table_says(settings, parts):
+    """The lens and the lidar's window at SENSORS, looking the way the mounted camera looks."""
     cfg, com = settings(), np.array(asv.COM)
     glasses = [v for n, v, _ in parts if n == "camera_glass"]
-    for mount, name in ((cfg.UsvSceneCfg.top_cam, "camera"), (cfg.boat_camera("aft_camera", video=True), "aft_camera")):
-        at, ahead = np.array(mount.offset.pos) + com, turned(mount.offset.rot, (1.0, 0.0, 0.0))
+    for name in ("camera", "aft_camera"):
+        mount = cfg.boat_camera(name, video=name == "aft_camera").offset
+        at, ahead = np.array(mount.pos) + com, turned(mount.rot, (1.0, 0.0, 0.0))
+        np.testing.assert_allclose(at, asv.SENSORS[name][0], atol=1e-9)
         glass = min(glasses, key=lambda v: np.linalg.norm(v.mean(0) - at))
-        behind = at - glass.mean(0)
-        assert np.linalg.norm(behind) < 0.02 and ((glass - at) @ ahead).max() < 0                      # nothing of it in its own picture
+        assert np.linalg.norm(at - glass.mean(0)) < 0.02 and ((glass - at) @ ahead).max() < 0          # nothing of it in its own picture
         flat = np.linalg.svd(glass - glass.mean(0))[2][2]                                              # square to the glass
         assert abs(flat @ ahead) > math.cos(math.radians(1.0)), name
     window = next(v for n, v, _ in parts if n == "lidar_window")
-    middle = (window.min(0) + window.max(0)) / 2
-    tasks = Path(asv.__file__).parent / "tasks"
-    assert "mount=(0.0, 0.0, DECK_Z + 1.0)" in (tasks / "usv_manager_env_cfg.py").read_text()          # every task but the corridor
-    np.testing.assert_allclose(np.array([0.0, 0.0, cfg.DECK_Z + 1.0]) + com, middle, atol=0.005)
-    corridor = (tasks / "corridor_cfg.py").read_text()                                                 # its height study: 0.6, 1.0, 1.4 m
-    assert re.search(r"mount=\(0\.0, 0\.0, height \+ COM_BELOW_WATER\)", corridor) and "_lidar_at(1.4)" in corridor
-    assert float(re.search(r"COM_BELOW_WATER = ([\d.]+)", corridor)[1]) == -asv.COM[2] and middle[2] == pytest.approx(1.4, abs=0.005)
-    np.testing.assert_allclose(np.array(cfg.UsvSceneCfg.imu.offset.pos) + com, asv.SENSORS["imu"][0], atol=1e-9)
+    np.testing.assert_allclose((window.min(0) + window.max(0)) / 2, asv.SENSORS["lidar"][0], atol=0.005)
+
+
+def test_every_task_has_its_sensors_where_they_are_drawn(isaac):
+    """Every registered task, its settings made as Isaac makes them: lidar, cameras and IMU at SENSORS or absent. Only the lidars
+    on the list of old heights may stand elsewhere, exactly where the list says, and the list names no task that has moved on."""
+    importlib.import_module("usv_lab.tasks")
+    assert len(isaac) >= 29 and set(asv.OLD_LIDAR_HEIGHTS) <= set(isaac)
+    drawn, with_lidar, wrong = asv.SENSORS["lidar"][0], 0, []
+    assert asv.in_body(drawn) == (0.0, 0.0, 1.5)                    # the decided place: 1.4 m above the water, as the tasks always had it
+    for task, entry in isaac.items():
+        module, name = entry.split(":")
+        cfg = getattr(importlib.import_module(module), name)()
+        if cfg.lidar is not None:
+            with_lidar += 1
+            want = (*drawn[:2], asv.OLD_LIDAR_HEIGHTS.get(task, drawn[2]))
+            if not np.allclose(np.array(cfg.lidar.mount) + asv.COM, want, atol=1e-9):
+                wrong.append((task, "lidar", cfg.lidar.mount))
+        for sensor, place in (("top_cam", "camera"), ("aft_cam", "aft_camera"), ("imu", "imu")):
+            mount = getattr(cfg.scene, sensor)
+            if mount is not None and not np.allclose(np.array(mount.offset.pos) + asv.COM, asv.SENSORS[place][0], atol=1e-9):
+                wrong.append((task, sensor, mount.offset.pos))
+        if task in asv.OLD_LIDAR_HEIGHTS and (cfg.lidar is None or asv.OLD_LIDAR_HEIGHTS[task] == drawn[2]):
+            wrong.append((task, "is on the list of old lidar heights for nothing"))
+    assert wrong == [] and with_lidar >= 17
 
 
 def test_switches(settings):

@@ -11,7 +11,9 @@ the old low one otherwise (tasks/usv_env_cfg.py). Above the line looks are free:
   solid        `AsvHull.outline` is what stops spray (usv_core.interference): hull, after deck and deck as drawn, within 3 cm
                (tests/test_asv.py). House, arch and drive covers stand on the deck and do not stop spray; the picture's depth
                hides what is behind or inside them
-SENSORS is the one place for where the sensors are: the tasks mount them from it and the mesh draws them there.
+SENSORS is the one place for where the sensors are: the mesh draws them there, and the tasks mount camera, IMU and lidar there.
+The exceptions are the 13 tasks in OLD_LIDAR_HEIGHTS: they simulate the lidar lower than it is drawn, inside the drawn house. The
+simulated lidar does not see its own boat, so they run as they always did.
 
 Frame here: x forward from midship, y port, z up from the still waterline [m]. The body frame of the tasks is about the centre of
 mass, 0.1 m under the waterline: `in_body`.
@@ -36,6 +38,15 @@ SENSORS = {                                                         # place [m],
     "lidar": ((0.0, 0.0, 1.40), 0.0, 0.0),
     "imu": ((0.0, 0.0, 0.40), 0.0, 0.0),                            # deck line, under the house
     "aft_camera": ((-1.56, 0.0, 1.80), 14.0, 180.0),                # an option: in no task by default
+}
+
+# [m] above the still water: tasks whose policies were trained, and are still tested, with a lower lidar, from before its place was
+# decided (1.4 m). 0.6 m was the corridor's first height, 1.0 m half of the study that compared heights. Do not add new ones.
+OLD_LIDAR_HEIGHTS = {
+    "Usv-Corridor-v0": 0.6, "Usv-Corridor-Waves-v0": 0.6, "Usv-Corridor-SS3-v0": 0.6, "Usv-Corridor-SS4-v0": 0.6,
+    "Usv-Corridor-VOP-Rew-v0": 0.6, "Usv-Corridor-VOP-In-v0": 0.6, "Usv-Corridor-VOP-Both-v0": 0.6,
+    "Usv-Corridor-Waves-VOP-Both-v0": 0.6, "Usv-Corridor-Waves-VOP-Wave-v0": 0.6,
+    "Usv-Corridor-L10-v0": 1.0, "Usv-Corridor-Waves-L10-v0": 1.0, "Usv-Corridor-SS3-L10-v0": 1.0, "Usv-Corridor-SS4-L10-v0": 1.0,
 }
 
 
