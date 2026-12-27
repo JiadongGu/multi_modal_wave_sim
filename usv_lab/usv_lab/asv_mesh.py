@@ -3,7 +3,7 @@
     text = usda(full=True)              # the boat as USD text, about its centre of mass
 
 One set of parts, two versions: `full` for videos, light for thousands of boats (fewer sides to everything round, the smallest
-parts left out). A part is a triangle mesh with a material's name; in USD all parts of one material are one mesh. The boat is
+parts left out, all in one mesh). A part is a triangle mesh with a material's name. The boat is
 drawn only: no part of it collides or weighs anything.
 """
 
@@ -696,7 +696,7 @@ def _mesh(name, parts, coloured=False):
 
 def usda(full: bool) -> str:
     """The boat as USD text. Full: a mesh and a material for each colour. Light: one mesh with one half-matt material and
-    each point's own colour, since every mesh costs a camera picture time (tools: usv_lab/scripts/bench.py)."""
+    each point's own colour, so that a scene of thousands of boats has few parts."""
     parts = build(full).list
     if full:
         looks = [_look(name, *look) for name, look in MATERIALS.items()]

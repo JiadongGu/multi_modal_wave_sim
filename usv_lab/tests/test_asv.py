@@ -1,6 +1,6 @@
 """Our standard boat: what is drawn, what the physics floats on, what stops spray and where the sensors are all agree. No Isaac.
 
-    PYTHONPATH=usv_core:usv_lab python3 -m pytest usv_lab/tests/test_asv.py
+    PYTHONPATH=usv_core python3 -m pytest usv_lab/tests/test_asv.py
 """
 
 import importlib
@@ -17,7 +17,9 @@ import torch
 
 from usv_core import BodyState, HullCfg, HullGeometry
 from usv_core.interference import SprayCfg, SprayCloud, outline
-from usv_lab import asv, asv_mesh
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))         # this copy of usv_lab, not the folder of that name or an installed one
+from usv_lab import asv, asv_mesh  # noqa: E402
 
 TOLERANCE = 0.03                                                    # [m] the most that drawn and simulated shape may differ
 SHELL = {"bottom", "side", "side_upper", "stem_low", "stem", "moulding", "strake", "bow_fender", "deck"}
