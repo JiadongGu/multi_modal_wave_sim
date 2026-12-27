@@ -47,6 +47,7 @@ sys.argv = [sys.argv[0], *rest]
 for k, v in vars(mine).items():
     setattr(args, k, v)
 
+os.environ.setdefault("USV_HULL_VISUAL", "asv_full")             # the detailed boat: few are drawn here
 import gymnasium as gym  # noqa: E402
 import torch  # noqa: E402
 
