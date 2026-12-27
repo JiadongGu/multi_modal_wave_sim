@@ -40,6 +40,8 @@ usv_lab/               pip package `usv_lab` (dep: usv_core); entry point `isaac
   usv_lab/tasks/       env class, base cfgs, one *_cfg.py per task, agents/*.yaml, drawn water, timing, live feed
   usv_lab/mdp/         term library (actions, observations, rewards, terminations, events, alongside, transit)
   usv_lab/assets.py    Wigley visual hull USD, generated from the hull formula (with the raised bow, if set); V-bottomed `planing` hulls too
+  usv_lab/asv.py       our standard boat: SENSORS (the one table of sensor places), `AsvHull` (HullCfg + the outline spray meets), `asv_usd(full)`
+  usv_lab/asv_mesh.py  its drawn shape, made from numbers: parts, materials, USD text (light and full); by hand: tools/make_asv.py
   scripts/             eval, viewer, residual training, checks (check_*), diagnostics (diag_*), benchmarks
   tests/               Mac tests with stand-in envs (no Isaac)
 exts/mmws.wave_sim/    LEGACY Isaac Sim extension (spectra, FFT/flat/wake fields, pressure buoyancy, damping,
@@ -161,7 +163,18 @@ Some cross-check against `exts/` when it imports (test_hull, test_damping, test_
   workboats, 4 slots, 2-4 used, kinds, t_meet, cpa, speeds, `levels` for curriculum).
 - Scene `UsvSceneCfg` (tasks/usv_env_cfg.py): ego hull `HULL` (Wigley 6.10 x 2.72 m, draft 0.60, freeboard 0.40,
   columns 8x4), `TANKER`, `TRAFFIC` hulls; IMU at the deck; `top_cam` 128x96 rgb + depth; dome + sun; backdrop.
-  Hull bodies have no collision shape; `USV_HULL_VISUAL=box|wigley` (default wigley) changes only the picture.
+  Hull bodies have no collision shape. The ego is drawn as our standard ASV (asv.py). `USV_HULL_VISUAL=asv|asv_full|wigley|box`
+  (default asv, the light mesh; asv_full in the video scripts and watch_policy) changes the picture and what stops spray, never the
+  motion. `USV_BOW=low|raised` is physics: low (default) is the 0.40 m deck every policy so far was trained and tested on; raised is the bow as
+  drawn, 0.97 m (changes tests of old policies: change log, 27 Dec). New trainings should say which they use.
+  Drawn and simulated shape: within 3 cm up to the deck line. Above it the drawn after deck is wider than the pointed Wigley stern
+  (it carries the pods, 0.40 m above the water) and **pushes no water**; nor do the pods. The bow is drawn raised with either
+  setting. Spray is stopped by hull, after deck and deck as drawn (`AsvHull.outline`), not by house, arch and drive covers: what
+  gets into those is hidden by the picture's depth.
+  Cameras: `boat_camera(name, video)` for `top_cam` (1 m ahead of midship, 1.55 m above the water, 10 deg down; 1.40 m until 27 Dec) and the optional
+  `aft_cam`; video=True: 1280x720, 90 deg wide. Level lidar beams at 1.4 m pass under the camera and beside the arch: 0 of 40 meet
+  the boat; tilted, up to 3 of 40 would (35 poses to
+  15 deg of roll and 10 of pitch, mean 1.6). The simulated lidar does not see its own boat, as if a driver had masked those.
   Obstacle slots: tasks/obstacles_cfg.py `SLOTS` (4 pillars, 2 pontoons, kinematic, parked at z = -100 when unused).
 
 ### 4.2 Registered task ids (tasks/__init__.py)
@@ -238,7 +251,7 @@ Rule: nothing in mdp/ may import `isaaclab.envs` (settings files import mdp befo
 Other usv_lab modules: tasks/water_visual.py (one water mesh per env, from usv_core's sea, written into Fabric via
 usdrt), tasks/water_kernel.py (Warp kernel for that on the GPU), tasks/water_look.py (`water_look(waves)`: roughness and
 foam threshold from the wind a sea implies; not connected to the renderer yet), tasks/live_feed.py (feed for scripts/live_view.py),
-tasks/timing.py, assets.py (`wigley_usd`).
+tasks/timing.py, assets.py (`wigley_usd`), asv.py / asv_mesh.py (the standard boat).
 
 ### 4.4 Scripts (usv_lab/scripts/, run with `./isaaclab.sh -p <repo>/usv_lab/scripts/<x>.py`)
 
@@ -258,7 +271,8 @@ tasks/timing.py, assets.py (`wigley_usd`).
 
 Tests (usv_lab/tests, no Isaac): test_alongside, test_rewards, test_transit (scripted episodes on stand-in envs:
 good > lazy > wait > crash), test_assets, test_water_kernel (Warp on CPU), test_water_look (foam
-sampled from SineWaveField vs the whitecap fit).
+sampled from SineWaveField vs the whitecap fit), test_asv (drawn shape = physics = what stops spray, within 3 cm; drawn sensors = mounted
+sensors in every registered task, whose settings are made with stand-ins for Isaac).
 
 ## 5. Tooling
 
@@ -379,6 +393,9 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-27: asv.py, asv_mesh.py, tools/make_asv.py: our standard boat, an unmanned vehicle with one hull, drawn on the physics' Wigley hull (within 3 cm up to the deck line). It is the default picture of the ego (`USV_HULL_VISUAL=asv`; `asv_full` in the video scripts; "wigley" and "box" stay). Motion: 29 of 29 result numbers of a 512-boat corridor test the same with either picture (SS4 and SS5 wind seas). Sensors stand in one table, `asv.SENSORS`, and every task mounts them from it, except the lidars of 13 corridor tasks at 0.6 and 1.0 m, kept for their old policies (`asv.OLD_LIDAR_HEIGHTS`); the boat's camera went from 1.40 to 1.55 m above the water. `boat_camera(video=True)`, optional `aft_cam`. SprayCloud given this hull stops spray at the drawn shape: over three rides in SS4 none of 14 million balls lay in the drawn hull, 0.15-0.59 % did with the plain Wigley.
+- 2026-12-27: `USV_BOW=raised` floats the ego on the raised bow (0.97 m); default low as before, because old policies' tests move: corridor SS4-L14, 2 seeds x 512 boats, success 37.6 -> 39.5 % in SS4 wind seas (136 boats lost, 155 won: 1.1 standard errors) and 25.7 -> 22.7 % in SS5 (130 lost, 99 won: 2.0). Nothing was trained on it yet.
+- 2026-12-27: cost of the drawn ASV at 2,048 boats (RTX 4090, bench.py, water not drawn, nothing else on the card): 37.1 against 37.5 ms a step without cameras; with the 128x96 cameras 217 against 158 ms (+38 %), the full mesh 226. The camera now sees the boat, and that is what costs: with the boat out of the picture the same light boat takes 161 ms, and the old yellow shape takes 224 once the camera looks down on it (31 % of the picture; the ASV's bow is 15 %; at 67 %, 281). Ruled out: triangles (10,000: 216), parts and materials per boat (17 meshes: 223, beside another program), no material 213, one colour for all 204, fully matt 219, hull alone 199.
 - 2026-12-27: SprayCloud works for `box` and `wedge` hulls again (their breadth is one number, `outline()` expected a tensor); a wedge's solid side is its V. Tests step every shape HullCfg knows through a slam, with both sources, and compare the solid boat's volume with HullGeometry's.
 - 2026-12-26: SprayCloud: a deep plunge throws more and further (`plunge`), a strong wind takes new spray along little by little (`shelter`); `balls()` is worked out once for all sensors. On the boat's camera 23 of 50 ordinary slams hide the 5-12 % of the picture that was aimed for (17 m/s of wind), 23 less, 4 more (two other seeds: 24 and 18 inside). `SprayCfg.light()` hides 1.11 (47 degrees wide) and 0.97 times (90) what the full setting does, 10 of 29 and 6 of 76 pictures over 20 % off; cloud 20-24, camera 17 (47 degrees) and 28 ms (90) at 2,048 boats (docs/PERCEPTION_SPRAY_CAMERA.md).
 - 2026-12-26: Spray results of 19-25 Dec (lidar false returns and misses, clip measures, agreement of the sensors) were measured while spray could fly through the boat (38-45 % of the puffs' positions inside the hull): measure again before use.

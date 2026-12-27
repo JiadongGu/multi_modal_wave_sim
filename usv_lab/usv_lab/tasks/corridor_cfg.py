@@ -25,6 +25,7 @@ from isaaclab.utils import configclass
 from usv_core import CorridorCfg, CorridorTrafficCfg, LidarCfg, sea_state
 
 from usv_lab import mdp
+from usv_lab.asv import SENSORS, in_body
 
 from .transit_cfg import RewardsCfg, TerminationsCfg, TransitCfg
 from .usv_env_cfg import DECK_Z, UsvSceneCfg, traffic_body
@@ -241,10 +242,12 @@ class CorridorWavesVopWaveEnvCfg(CorridorWavesEnvCfg):
     observations: VopObservationsCfg = VopObservationsCfg()
 
 
-def _lidar_at(height: float) -> LidarCfg:
-    """The corridor lidar with its centre `height` m above the calm waterline (everything else as CorridorEnvCfg)."""
+def _lidar_at(height: float | None = None) -> LidarCfg:
+    """The corridor lidar where our boat has it (usv_lab.asv.SENSORS), or with its centre `height` m above the calm
+    waterline: heights of old policies, listed in usv_lab.asv.OLD_LIDAR_HEIGHTS. Everything else as CorridorEnvCfg."""
+    x, y, z = SENSORS["lidar"][0]
     return LidarCfg(channels=1, vertical_fov=(0.0, 0.0), horizontal_res=9.0, max_range=60.0,
-                    mount=(0.0, 0.0, height + COM_BELOW_WATER), level=True, update_period=0.1, noise_std=0.05, dropout=0.01)
+                    mount=in_body((x, y, z if height is None else height)), level=True, update_period=0.1, noise_std=0.05, dropout=0.01)
 
 
 # Lidar height study (11 Dec): every training sea at 1.0 m (-L10) and 1.4 m (-L14); 0.6 m is the plain task.
@@ -270,19 +273,19 @@ class CorridorWavesL10EnvCfg(CorridorWavesEnvCfg):
 
 @configclass
 class CorridorL14EnvCfg(CorridorEnvCfg):
-    lidar: LidarCfg = _lidar_at(1.4)
+    lidar: LidarCfg = _lidar_at()
 
 
 @configclass
 class CorridorSS3L14EnvCfg(CorridorSS3EnvCfg):
-    lidar: LidarCfg = _lidar_at(1.4)
+    lidar: LidarCfg = _lidar_at()
 
 
 @configclass
 class CorridorSS4L14EnvCfg(CorridorSS4EnvCfg):
-    lidar: LidarCfg = _lidar_at(1.4)
+    lidar: LidarCfg = _lidar_at()
 
 
 @configclass
 class CorridorWavesL14EnvCfg(CorridorWavesEnvCfg):
-    lidar: LidarCfg = _lidar_at(1.4)
+    lidar: LidarCfg = _lidar_at()
