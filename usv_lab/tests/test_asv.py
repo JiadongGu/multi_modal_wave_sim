@@ -210,6 +210,7 @@ def test_switches(settings):
     assert settings(USV_HULL_VISUAL="asv_full").UsvSceneCfg.boat.spawn.usd_path == "asv True"
     for visual in ("wigley", "box"):
         assert type(settings(USV_HULL_VISUAL=visual).HULL) is HullCfg
+    assert cfg.HULL.bow_freeboard is None                                                              # as the trained policies know it
     assert settings(USV_BOW="low").HULL.bow_freeboard is None and settings(USV_BOW="raised").HULL.bow_freeboard == asv.BOW
 
 
@@ -231,7 +232,8 @@ def test_usd_text(tmp_path, monkeypatch):
     monkeypatch.setattr(assets, "CACHE", tmp_path)
     path = Path(asv.asv_usd())
     text = path.read_text()
-    assert 'defaultPrim = "Asv"' in text and text.count("def Mesh") == text.count("def Material") == len(asv_mesh.MATERIALS)
+    assert 'defaultPrim = "Asv"' in text and text.count("def Mesh") == text.count("def Material") == 1
+    assert text.count("def Mesh") * len(asv_mesh.MATERIALS) == asv_mesh.usda(True).count("def Mesh")
     assert "nan" not in text and path.stat().st_size < 3e6
     stamp = path.stat().st_mtime_ns
     assert asv.asv_usd() == str(path) and path.stat().st_mtime_ns == stamp

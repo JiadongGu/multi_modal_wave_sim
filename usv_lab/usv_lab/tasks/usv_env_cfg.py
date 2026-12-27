@@ -9,7 +9,8 @@ The boat is drawn as our standard ASV (usv_lab.asv), which follows the hull of t
 the deck. Two switches, read when this file is imported:
     USV_HULL_VISUAL  "asv" (default; light, for thousands of boats) | "asv_full" (videos) | "wigley" | "box":
                      the picture, and which shape stops spray; never the motion
-    USV_BOW          "raised" (0.97 m at the stem, as drawn) | "low" (0.40 m all along): this one is physics
+    USV_BOW          "low" (default; 0.40 m all along, as every policy up to Dec 2026 was trained and tested) | "raised"
+                     (0.97 m at the stem, as drawn): this one is physics
 
 Sensors stand where usv_lab.asv.SENSORS says, and are drawn there (Isaac Lab 3.0; mount offsets are relative to the boat's body frame,
 x forward, y port, z up, origin at the CoM; quaternions (x, y, z, w)):
@@ -40,7 +41,7 @@ from usv_lab.asv import BOW, SENSORS, AsvHull, asv_usd, in_body
 
 DRAFT, FREEBOARD = 0.60, 0.40
 HULL_VISUAL = os.environ.get("USV_HULL_VISUAL", "asv")          # "asv" | "asv_full" | "wigley" | "box"
-RAISED_BOW = {"raised": True, "low": False}[os.environ.get("USV_BOW", "raised")]
+RAISED_BOW = {"raised": True, "low": False}[os.environ.get("USV_BOW", "low")]
 HULL = (AsvHull if HULL_VISUAL.startswith("asv") else HullCfg)(
     shape="wigley", length=6.10, beam=2.72, draft=DRAFT, freeboard=FREEBOARD, bow_freeboard=BOW if RAISED_BOW else None,
     columns=(8, 4), com=(0.0, 0.0, (FREEBOARD - DRAFT) / 2),

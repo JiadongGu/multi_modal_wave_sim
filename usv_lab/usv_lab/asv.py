@@ -3,8 +3,9 @@
     from usv_lab.asv import SENSORS, AsvHull, asv_usd
     path = asv_usd(full=False)          # writes ~/.cache/usv_lab/asv_<light|full>_<hash>.usda once, returns its path
 
-What the physics knows is the 6.10 x 2.72 x 0.60 m Wigley hull the tasks have always used, with the raised bow drawn (0.97 m at
-the stem). The drawn hull (asv_mesh.py) follows it within 3 cm up to that deck line. Above the line looks are free:
+What the physics knows is the 6.10 x 2.72 x 0.60 m Wigley hull the tasks have always used. The drawn hull (asv_mesh.py) follows
+it within 3 cm up to the deck line with the raised bow, 0.97 m at the stem; the tasks float on that bow with USV_BOW=raised, on
+the old low one otherwise (tasks/usv_env_cfg.py). Above the line looks are free:
   after deck   the Wigley stern is pointed; aft of midship the drawn deck keeps its breadth, to carry the two pods that hang where
                ThrusterCfg pushes. **This overhang, 0.40 m above the water, pushes no water in the physics**; nor do the pods
   solid        `AsvHull.outline` is what stops spray (usv_core.interference): hull, after deck and deck as drawn, within 3 cm

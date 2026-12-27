@@ -634,30 +634,49 @@ def build(full: bool = True) -> Parts:
     return b
 
 
-def usda(full: bool) -> str:
-    """The boat as USD text, about its centre of mass: one mesh and one preview material for each colour."""
-    rows = lambda a, form: ", ".join(form % tuple(q) for q in a.tolist())
-    parts, looks, meshes = build(full).list, [], []
-    for name, ((red, green, blue), rough, metal, coat) in MATERIALS.items():
-        own = [p for p in parts if p[1] == name]
-        start = np.cumsum([0] + [len(p[2]) for p in own])
-        v, n = np.concatenate([p[2] for p in own]) - COM, np.concatenate([p[4] for p in own])
-        f = np.concatenate([p[3] + k for p, k in zip(own, start)])
-        looks.append(f'''
+def _look(name, colour, rough, metal, coat):
+    """A preview material as USD text; colour None: each point's own (displayColor)."""
+    paint = f"color3f inputs:diffuseColor = {colour}"
+    reader = ""
+    if colour is None:
+        paint = f"color3f inputs:diffuseColor.connect = </Asv/Looks/{name}/colour.outputs:result>"
+        reader = """
+            def Shader "colour"
+            {
+                uniform token info:id = "UsdPrimvarReader_float3"
+                string inputs:varname = "displayColor"
+                float3 outputs:result
+            }"""
+    return f'''
         def Material "{name}"
         {{
             token outputs:surface.connect = </Asv/Looks/{name}/surface.outputs:surface>
             def Shader "surface"
             {{
                 uniform token info:id = "UsdPreviewSurface"
-                color3f inputs:diffuseColor = ({red}, {green}, {blue})
+                {paint}
                 float inputs:roughness = {rough}
                 float inputs:metallic = {metal}
                 float inputs:clearcoat = {coat}
                 token outputs:surface
-            }}
-        }}''')
-        meshes.append(f'''
+            }}{reader}
+        }}'''
+
+
+def _mesh(name, parts, coloured=False):
+    """These parts as one mesh of USD text, about the centre of mass."""
+    rows = lambda a, form: ", ".join(form % tuple(q) for q in a.tolist())
+    start = np.cumsum([0] + [len(p[2]) for p in parts])
+    v, n = np.concatenate([p[2] for p in parts]) - COM, np.concatenate([p[4] for p in parts])
+    f = np.concatenate([p[3] + k for p, k in zip(parts, start)])
+    paint = ""
+    if coloured:
+        c = np.concatenate([np.tile(MATERIALS[p[1]][0], (len(p[2]), 1)) for p in parts])
+        paint = f'''
+        color3f[] primvars:displayColor = [{rows(c, "(%.3g, %.3g, %.3g)")}] (
+            interpolation = "vertex"
+        )'''
+    return f'''
     def Mesh "{name}" (
         prepend apiSchemas = ["MaterialBindingAPI"]
     )
@@ -665,15 +684,26 @@ def usda(full: bool) -> str:
         uniform bool doubleSided = 1
         uniform token subdivisionScheme = "none"
         rel material:binding = </Asv/Looks/{name}>
-        float3[] extent = [({", ".join("%.4f" % q for q in v.min(0))}), ({", ".join("%.4f" % q for q in v.max(0))})]
+        float3[] extent = [{rows(np.stack([v.min(0), v.max(0)]), "(%.4f, %.4f, %.4f)")}]
         int[] faceVertexCounts = [{", ".join(["3"] * len(f))}]
         int[] faceVertexIndices = [{", ".join(map(str, f.ravel().tolist()))}]
         point3f[] points = [{rows(v, "(%.4f, %.4f, %.4f)")}]
         normal3f[] normals = [{rows(n, "(%.3f, %.3f, %.3f)")}] (
             interpolation = "vertex"
-        )
-    }}''')
-    return f"""#usda 1.0
+        ){paint}
+    }}'''
+
+
+def usda(full: bool) -> str:
+    """The boat as USD text. Full: a mesh and a material for each colour. Light: one mesh with one half-matt material and
+    each point's own colour, since every mesh costs a camera picture time (tools: usv_lab/scripts/bench.py)."""
+    parts = build(full).list
+    if full:
+        looks = [_look(name, *look) for name, look in MATERIALS.items()]
+        meshes = [_mesh(name, [p for p in parts if p[1] == name]) for name in MATERIALS]
+    else:
+        looks, meshes = [_look("paint", None, 0.5, 0.0, 0.0)], [_mesh("paint", parts, coloured=True)]
+    return f'''#usda 1.0
 (
     defaultPrim = "Asv"
     metersPerUnit = 1
@@ -689,4 +719,4 @@ def Xform "Asv" (
     }}
 {"".join(meshes)}
 }}
-"""
+'''
