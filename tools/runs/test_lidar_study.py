@@ -31,8 +31,11 @@ def test_every_study_task_is_registered_with_its_own_log_folder():
                 continue                                  # 0.6 m: the plain tasks
             suffix = ls.HEIGHTS[h]
             cls = {"calm": "", "ss3": "SS3", "ss4": "SS4", "waves": "Waves"}[sea] + suffix
-            assert f"class Corridor{cls}EnvCfg(" in cfg, cls
-            assert f"_lidar_at({h})" in cfg
+            head = f"class Corridor{cls}EnvCfg("
+            assert head in cfg, cls
+            body = cfg.split(head, 1)[1].split("@configclass", 1)[0]
+            # 1.4 m may be left to the boat's own sensor table (_lidar_at() without a number)
+            assert f"_lidar_at({h})" in body or (h == 1.4 and "_lidar_at()" in body), cls
             y = TASKS / "agents" / f"skrl_corridor_{'' if sea == 'calm' else sea + '_'}{suffix.lower()}_ppo.yaml"
             assert y.exists(), y
             assert f'directory: "{ls.experiment(sea, h)}"' in y.read_text()
