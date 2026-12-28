@@ -43,6 +43,7 @@ RIPPLE_N, RIPPLE_M = 512, 23.7                              # the tile of ripple
 RIPPLE_WAVES = (0.12, 2.4)                                  # [m] their lengths
 LACE_N, LACE_M = 512, 9.3                                   # pattern of foam
 CLOUD_N = 512
+FLOOR = (0.025, 0.030, 0.036)                               # Isaac shows it about as bright as the painted sea is on average
 
 
 @dataclass
@@ -388,14 +389,16 @@ def paint(
     r = tile[e]
     u = (x * r[0] + y * r[1]) / RIPPLE_M + r[2]
     v = (y * r[0] - x * r[1]) / RIPPLE_M + r[3]
-    m = seen(ripples, RIPPLE_N, 10, u, v, 2.4 * wp.sqrt(wide * wp.min(long, 40.0 * wide)) * float(RIPPLE_N) / RIPPLE_M)
+    flatter = wide * size / wp.max(-view[2] + run * (sx * ax + sy * ay), 0.12 * all_slopes)                  # the patch on this wave's own slope
+    blur = 1.6 * wide * wp.pow(wp.min(flatter / wide, 40.0), 0.8)                                            # nearer its length than its width: crests stay whole
+    m = seen(ripples, RIPPLE_N, 10, u, v, blur * float(RIPPLE_N) / RIPPLE_M)
     amp = rough[e][0]
     sx += amp * (m[0] * r[0] - m[1] * r[1])
     sy += amp * (m[0] * r[1] + m[1] * r[0])
     lost += amp * amp * wp.max(m[2] - m[0] * m[0] - m[1] * m[1], 0.0) + rough[e][1]
     fine = 0.6 * amp                                # the same tile again, 5 times smaller and turned the other way
     if wide < 0.06:
-        m = seen(ripples, RIPPLE_N, 10, 5.0 * u + 2.0 * v, 5.0 * v - 2.0 * u, 12.9 * wp.sqrt(wide * wp.min(long, 40.0 * wide)) * float(RIPPLE_N) / RIPPLE_M)
+        m = seen(ripples, RIPPLE_N, 10, 5.0 * u + 2.0 * v, 5.0 * v - 2.0 * u, 5.4 * blur * float(RIPPLE_N) / RIPPLE_M)
         sx += fine * (m[0] * r[0] - m[1] * r[1])
         sy += fine * (m[0] * r[1] + m[1] * r[0])
         lost += fine * fine * wp.max(m[2] - m[0] * m[0] - m[1] * m[1], 0.0)
@@ -456,6 +459,12 @@ def paint(
 
 # ---------------------------------------------------------------- for the caller
 
+def dark_floor(scene) -> None:
+    """Make the blue floor under the sea dark and grey, in a scene's settings, before the env is made. Isaac mixes the floor into the
+    outline of every object; blue, it leaves a bright rim round the hull that no real camera shows."""
+    scene.backdrop.spawn.visual_material.diffuse_color = FLOOR
+
+
 def _arr(x: torch.Tensor, dtype=wp.float32):
     return wp.from_torch(x.float().contiguous(), dtype=dtype)
 
@@ -464,6 +473,8 @@ class FastWater:
     def __init__(self, num_envs: int, cfg: FastWaterCfg | None = None, device="cpu", seed: int = 0):
         wp.init()
         self.cfg, self.num_envs, self.device = cfg or FastWaterCfg(), num_envs, torch.device(device)
+        if self.device.type == "cuda" and self.device.index is None:
+            self.device = torch.device("cuda", torch.cuda.current_device())           # Warp wants the number
         self._gen = torch.Generator().manual_seed(seed)
         self._ripples = _Ripples(self.device)
         self._lace, self._clouds = _lace_map()[:, 0].to(self.device), _cloud_map()[:, 0].to(self.device)

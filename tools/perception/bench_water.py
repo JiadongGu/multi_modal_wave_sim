@@ -87,11 +87,13 @@ def in_isaac() -> None:
     import usv_lab.tasks  # noqa: F401
     from isaaclab_tasks.utils import resolve_task_config
     from usv_core import SeaCfg
-    from usv_lab.tasks.water_fast import FastWater
+    from usv_lab.tasks.water_fast import FastWater, dark_floor
 
     cfg, _ = resolve_task_config("Usv-Float-v0", "")
     cfg.scene.num_envs, cfg.sea, cfg.lidar, cfg.scene.imu = args.boats, SeaCfg(**SEA), None, None
     cfg.draw_water_envs = args.boats if args.mesh else 0
+    if not args.mesh:
+        dark_floor(cfg.scene)
     if args.fov:
         cfg.scene.top_cam.spawn = sim_utils.PinholeCameraCfg(clipping_range=(0.1, 200.0), horizontal_aperture=20.955,
                                                              focal_length=20.955 / 2 / math.tan(math.radians(args.fov / 2)))
