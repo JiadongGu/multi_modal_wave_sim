@@ -484,6 +484,24 @@ def test_noise_covers_as_much_as_tracked_drops(name):
     assert got["noise", 49] > 0.01
 
 
+@pytest.mark.parametrize("wind", [14.0, 25.0])
+def test_a_cross_wind_blows_noise_drops_off_the_glass_as_it_does_tracked_ones(wind):
+    """Six seconds of rain from ahead, then the boat turns and the wind goes across the glass: it takes the larger drops and they wipe small ones."""
+    n, got, wide = 32, {}, torch.tensor([[160.0, 0.0, 160.0], [0.0, 160.0, 90.0], [0.0, 0.0, 1.0]])
+    none, quat = cloud([[0.0, 0.0, 0.0, 1.0, 0.0]], n), quat_from_euler(torch.zeros(n), torch.full((n,), math.radians(10)), torch.zeros(n))
+    picture, far = torch.full((n, 180, 320, 3), 90, dtype=torch.uint8), torch.full((n, 180, 320), 30.0)
+    for drops in ("tracked", "noise"):
+        glass, got[drops] = LensWater(n, wide, (320, 180), CameraCfg.weather(drops), seed=1), []
+        for i in range(540):
+            blow = (-10.0, 0.0) if i < 180 else (0.0, -wind)
+            glass.step(none, torch.zeros(n, 3), quat, AHEAD.expand(n, 3), 1 / 30, blow, 10.0 if i < 180 else None)
+            if i + 1 in (180, 360, 540):
+                got[drops].append(float(through_spray(picture, far, torch.zeros(n, 3), quat, wide, none, glass=glass).wet.mean()))
+        got[drops].append(1e3 * float(glass.left.mean()))
+    assert all(a == pytest.approx(b, rel=0.2) for a, b in zip(got["noise"][:3], got["tracked"][:3])), got
+    assert got["noise"][2] < 0.95 * got["noise"][0] and got["noise"][3] > 0, got
+
+
 def test_noise_stays_put_bends_the_picture_and_differs_from_boat_to_boat():
     g, n = torch.Generator().manual_seed(5), 12
     rgb = (torch.rand(1, 3, W // 8, H // 8, generator=g) * 255).repeat_interleave(8, 2).repeat_interleave(8, 3).permute(0, 3, 2, 1).to(torch.uint8).expand(n, -1, -1, -1)
