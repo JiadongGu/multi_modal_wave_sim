@@ -34,6 +34,9 @@ from usv_core import (Actuators, AddedMass, Autopilot, BodyState, ColumnBuoyancy
                       HullGeometry, HydroDamping, SeaLidar, SineWaveField, TorchModel, Traffic, TwinThruster, VesselBoxes,
                       VesselGroup, WorldObjects, cruise_command, encounter, footprint_outline, quat_from_euler,
                       without_heave_pitch, yaw_of)
+from usv_core.interference import SprayCfg, SprayCloud
+from usv_core.weather import Weather
+from usv_core.windage import Windage
 
 from usv_lab.mdp import create_water
 
@@ -116,8 +119,12 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         inertia = torch.diag(torch.tensor(self.geo.inertia(), device=dev)).reshape(1, 1, 9).repeat(self.num_envs, 1, 1)
         self.boat.set_masses_index(masses=torch.full((self.num_envs, 1), self.geo.mass, device=dev))
         self.boat.set_inertias_index(inertias=inertia)
-        self.sea = (SineWaveField(cfg.sea, self.num_envs, device=dev, seed=cfg.sea_seed) if cfg.sea is not None
-                    else FlatWater(self.num_envs, device=dev))
+        self.weather = Weather(cfg.scenario, self.num_envs, device=dev, seed=cfg.sea_seed) if cfg.scenario is not None else None
+        if self.weather is not None:
+            self.sea = self.weather.sea
+        else:
+            self.sea = (SineWaveField(cfg.sea, self.num_envs, device=dev, seed=cfg.sea_seed) if cfg.sea is not None
+                        else FlatWater(self.num_envs, device=dev))
         added_mass = None if cfg.rom is not None and cfg.rom.mode == "replace" else cfg.added_mass   # that ROM is all of it
         models = {
             "buoyancy": ColumnBuoyancy(self.geo, slanted=added_mass is not None),
@@ -130,6 +137,9 @@ class UsvManagerEnv(ManagerBasedRLEnv):
                 del models["buoyancy"], models["damping"]
             rom.wrench = self.timer.wrap(rom.wrench, "rom")
             models["rom"] = rom
+        self.windage = None
+        if self.weather is not None and self.weather.wind is not None:
+            self.windage = models["wind"] = Windage(self.geo, self.weather.wind)
         self.model = Composite(models)
         if added_mass is not None:
             self.model = AddedMass(self.geo, self.model, added_mass)
@@ -140,6 +150,10 @@ class UsvManagerEnv(ManagerBasedRLEnv):
             self.lidar_ranges = torch.full((self.num_envs, self.lidar.num_rays), float("inf"), device=dev)
             self.lidar_hits = torch.full((self.num_envs, self.lidar.num_rays, 3), float("inf"), device=dev)
             self._next_lidar_time = 0.0
+        self.spray = None
+        if self.weather is not None and cfg.scenario.spray.detail != "off":
+            detail = SprayCfg() if cfg.scenario.spray.detail == "video" else SprayCfg.light()
+            self.spray = SprayCloud(cfg.hull, self.num_envs, detail, device=dev, seed=cfg.sea_seed)
         self.sim_time = 0.0
         self._down = torch.tensor([0.0, 0.0, -1.0], device=dev).expand(self.num_envs, 3)
         h = cfg.hull
@@ -254,7 +268,13 @@ class UsvManagerEnv(ManagerBasedRLEnv):
 
     def resample_sea(self, env_ids: torch.Tensor) -> None:
         """New seas for env_ids. With a sea-state curriculum (mdp.sea_state_levels sets env.sea_level [N] and
-        env.sea_level_cfgs {level: SeaCfg}), each world's new sea is drawn from its own level."""
+        env.sea_level_cfgs {level: SeaCfg}), each world's new sea is drawn from its own level. With a scenario: new weather,
+        and the spray of these worlds is gone."""
+        if self.weather is not None:
+            self.weather.resample(env_ids)
+            if self.spray is not None:
+                self.spray.reset(env_ids)
+            return
         level = getattr(self, "sea_level", None)
         if level is None or not hasattr(self.sea, "cfg"):
             self.sea.resample(env_ids)
@@ -396,11 +416,13 @@ class UsvManagerEnv(ManagerBasedRLEnv):
             now = self.sea.sea_state()
             foam = foam_cover(now["hs"], now["tp"])
         if self.tanker is None and self.traffic is None:
-            scan = self.lidar.scan(self.boat_state(), self.sea, self.sim_time, objects=self.objects, foam=foam)
+            scan = self.lidar.scan(self.boat_state(), self.sea, self.sim_time, objects=self.objects, foam=foam,
+                                   spray=self.spray)
         else:
             boxes, own = self.vessel_boxes()
             scan = self.lidar.scan(self.boat_state(), self.sea, self.sim_time, objects=self.objects, vessels=boxes,
-                                   rows=torch.arange(self.num_envs, device=self.device), self_slot=own, foam=foam)
+                                   rows=torch.arange(self.num_envs, device=self.device), self_slot=own, foam=foam,
+                                   spray=self.spray)
         self.lidar_ranges, self.lidar_hits = scan.ranges, scan.hits
         self.lidar_source = scan.source
         if getattr(self, "lidar_stack", None) is not None:   # keep the last scans as sector ranges (oldest first)
@@ -475,6 +497,10 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         return out
 
     def step(self, action):
+        if self.spray is not None:                                   # up to now, so the scan of this step sees it
+            wind = None if self.weather.wind is None else self.weather.wind.at
+            with self.timer("spray"), torch.inference_mode():
+                self.spray.step(self.boat_state(), self.sea, self.sim_time, self.step_dt, wind)
         obs, rew, terminated, truncated, extras = super().step(action)
         # one world whose physics blew up must not poison the whole PPO batch with NaN (guard.py; 7-8 Dec)
         from .guard import sanitize_step
