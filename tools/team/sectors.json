@@ -18,7 +18,7 @@
     },
     "visuals": {
       "does": "drawn water, foam, sky, light, materials, the viewer and videos (nothing here may change the physics)",
-      "owns": ["usv_lab/usv_lab/tasks/{water_visual,water_kernel,water_look,sky,live_feed}.py",
+      "owns": ["usv_lab/usv_lab/tasks/{water_visual,water_kernel,water_look,water_fast,sky,live_feed}.py", "docs/WATER.md",
                "usv_lab/usv_lab/asv*.py", "usv_lab/tests/test_asv*.py", "tools/make_asv.py",
                "usv_lab/tests/{test_water*,test_sky*}.py",
                "usv_lab/scripts/{watch_policy,video_*,view,live_view,snapshot,check_water}.py", "tools/analysis/water_*.py"],

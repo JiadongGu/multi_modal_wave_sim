@@ -431,7 +431,8 @@ def paint(
         graze = 1.0 + wp.dot(half, view)
         f = 0.02 + 0.98 * graze * graze * graze * graze * graze
         h2 = half[2] * half[2]
-        sea = sea + light * (f * wp.exp(-(ex * ex + ey * ey) / spread) / (3.1416 * spread * 4.0 * h2 * h2 * wp.max(run * sigma * area, 0.02)))
+        glint = 0.7 * f * wp.exp(-(ex * ex + ey * ey) / spread) / (3.1416 * spread * 4.0 * h2 * h2 * wp.max(run * sigma * area, 0.02))
+        sea = sea + light * (glint / (1.0 + 3.0 * glint))                                                    # a camera's white has an end
 
     # ---- 4. foam
     limit = rough[e][2]
@@ -494,8 +495,8 @@ class FastWater:
         sunlight = 9.0 * torch.exp(-air[:, None] * rgb(0.10, 0.17, 0.32)) * (1 - 0.97 * L[:, 2:3] ** 3)
         grey = L[:, 2:3] ** 2 * 0.8
         day_ = 0.55 + 0.45 * torch.sin(height)[:, None]
-        zenith = day_ * (rgb(0.11, 0.23, 0.50) * (1 - grey) + rgb(0.42, 0.46, 0.52) * grey)
-        horizon = day_ * (rgb(0.62, 0.72, 0.84) * (1 - grey) + rgb(0.60, 0.64, 0.68) * grey)
+        zenith = day_ * (rgb(0.09, 0.21, 0.52) * (1 - grey) + rgb(0.42, 0.46, 0.52) * grey)
+        horizon = day_ * (rgb(0.52, 0.66, 0.86) * (1 - grey) + rgb(0.60, 0.64, 0.68) * grey)
         water = (rgb(0.008, 0.030, 0.050) * (1 - L[:, 5:6]) + rgb(0.022, 0.060, 0.052) * L[:, 5:6]) * L[:, 6:7]
         expose = L[:, 3:4] * (1 + L[:, 4:5] * rgb(1.0, 0.0, -1.0))
         d = Day()
