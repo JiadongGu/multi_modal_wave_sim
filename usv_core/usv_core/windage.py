@@ -25,7 +25,6 @@ from dataclasses import dataclass
 
 import torch
 
-from .autopilot import yaw_of
 from .conventions import BodyState, Wrench
 from .hull import HullGeometry
 from .model import HullModel, ModelContext
@@ -48,32 +47,35 @@ class WindageCfg:
 
 
 class Windage(HullModel):
+    """Horizontal vectors are complex numbers here (ahead + i left, or x + i y): turning one is a single product. This runs four times a step,
+    and on a graphics card the number of operations is the cost."""
+
     def __init__(self, geometry: HullGeometry, wind, cfg: WindageCfg | None = None) -> None:
         """wind: weather.Wind, or anything with `at(points, t, height)`."""
         self.cfg, self.wind, self.com = cfg or WindageCfg(), wind, geometry.cfg.com
 
+    def _felt(self, state, t, height):
+        """(air moving past the boat, ahead + i left; heading, cos + i sin), [N] each."""
+        air = self.wind.at(state.pos[:, None], t, height)[:, 0, :2].to(state.pos) - state.lin_vel[:, :2]
+        square = torch.view_as_complex(state.quat.unflatten(-1, (2, 2)).contiguous()) ** 2          # (x + iy)^2, (z + iw)^2
+        heading = torch.sgn(square[:, 0] - square[:, 1].conj())                                    # where the bow points, from above
+        return torch.view_as_complex(air.contiguous()) * heading.conj(), heading
+
     def felt(self, state: BodyState, t, height: float) -> torch.Tensor:
         """[N, 2] how the air moves past the boat at this height over the water: (towards its bow, towards its left) [m/s]."""
-        return self._felt(state, t, height)[0]
-
-    def _felt(self, state, t, height):
-        """`felt`, and the cosine and sine of the heading."""
-        air = self.wind.at(state.pos[:, None], t, height)[:, 0, :2].to(state.pos) - state.lin_vel[:, :2]
-        yaw = yaw_of(state.quat)
-        c, s = torch.cos(yaw), torch.sin(yaw)
-        return torch.stack([c * air[:, 0] + s * air[:, 1], -s * air[:, 0] + c * air[:, 1]], -1), c, s
+        return torch.view_as_real(self._felt(state, t, height)[0].resolve_conj())
 
     def wrench(self, state: BodyState, ctx: ModelContext) -> Wrench:
         c = self.cfg
-        air, cos, sin = self._felt(state, ctx.t, c.side_height)
-        ax, ay = air.unbind(-1)
-        speed = torch.sqrt(ax * ax + ay * ay).clamp_min(1e-6)
-        along = torch.where(ax < 0, c.ahead, c.behind) * c.front_area                                    # [m^2]
-        twice = 2 * ax * ay / speed**2                                                                   # sin(2 g), up to its sign
-        push = 0.5 * c.air_density * speed / (1 - c.delta / 2 * (1 - along / (c.side * c.side_area)) * twice**2)
-        fx, fy = push * along * ax, push * c.side * c.side_area * ay
-        lever = c.side_ahead - self.com[0] + 0.18 * c.length * (math.pi / 2 - torch.atan2(ay.abs(), -ax))
-        roll = -fy * (c.kappa * c.side_height - self.com[2])                                             # about the centre of mass
-        pitch = fx * (c.front_height - self.com[2])
-        turn = lambda x, y, z: torch.stack([cos * x - sin * y, sin * x + cos * y, z], -1)
-        return Wrench(turn(fx, fy, torch.zeros_like(fx)), turn(roll, pitch, lever * fy))
+        air, heading = self._felt(state, ctx.t, c.side_height)
+        speed, across = air.abs().clamp_min(1e-6), c.side * c.side_area                                  # [m/s], [m^2]
+        along = torch.where(air.real < 0, c.ahead * c.front_area, c.behind * c.front_area)               # [m^2]
+        way = air / speed
+        twice = way.real * way.imag                                                                      # sin(2 g) / 2, up to its sign
+        push = 0.5 * c.air_density * speed / (1 + (along * (2 * c.delta / across) - 2 * c.delta) * twice**2)
+        fx, fy = push * along * air.real, push * across * air.imag
+        lever = c.side_ahead - self.com[0] + 0.18 * c.length * (math.pi / 2 - torch.atan2(air.imag.abs(), -air.real))
+        force = torch.view_as_real(torch.complex(fx, fy) * heading)
+        # about the centre of mass: heel to the lee side, bow up or down
+        tilt = torch.view_as_real(torch.complex(fy * (self.com[2] - c.kappa * c.side_height), fx * (c.front_height - self.com[2])) * heading)
+        return Wrench(torch.nn.functional.pad(force, (0, 1)), torch.cat([tilt, (lever * fy)[:, None]], -1))

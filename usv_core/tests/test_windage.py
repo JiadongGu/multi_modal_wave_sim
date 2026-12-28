@@ -9,7 +9,7 @@ import pytest
 import torch
 
 from .sim6dof import EGO, Boats
-from usv_core import BodyState, HullGeometry, ModelContext
+from usv_core import BodyState, HullGeometry, ModelContext, yaw_of
 from usv_core.scenario import parse
 from usv_core.weather import Weather, Wind, profile
 from usv_core.windage import Windage
@@ -57,6 +57,14 @@ def test_it_turns_with_the_boat():
     R = torch.tensor([[c, -s, 0], [s, c, 0], [0, 0, 1]], dtype=D)
     torch.testing.assert_close(f1, R @ f0)
     torch.testing.assert_close(m1, R @ m0)
+
+
+def test_a_heeling_boat_feels_the_wind_by_where_its_bow_points():
+    q = torch.nn.functional.normalize(torch.randn(50, 4, dtype=D, generator=torch.Generator().manual_seed(1)), dim=-1)
+    s = BodyState(torch.zeros(50, 3, dtype=D), q, torch.zeros(50, 3, dtype=D), torch.zeros(50, 3, dtype=D))
+    w = Windage(HullGeometry(EGO), Wind(parse("wind: {speed_ms: 10, from_deg: 30, gust_share: 0}"), 50, dtype=D))
+    yaw, going = yaw_of(q), math.radians(150)
+    torch.testing.assert_close(w.felt(s, 0.0, 10.0), 10 * torch.stack([torch.cos(going - yaw), torch.sin(going - yaw)], -1))
 
 
 def test_a_boat_that_drifts_with_the_wind_feels_none():
