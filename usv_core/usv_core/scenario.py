@@ -14,6 +14,7 @@ from __future__ import annotations
 import difflib
 import math
 from dataclasses import dataclass, field, make_dataclass
+from decimal import Decimal
 from pathlib import Path
 
 import torch
@@ -123,6 +124,8 @@ Wind, Sea, Water, Air, Sky, Boat, Spray, Run = (_group(g) for g in ("wind", "sea
 
 @dataclass(frozen=True)
 class Scenario:
+    """Checked however it is made, from a file or in Python: a wrong, contradictory or PLANNED setting raises ScenarioError."""
+
     about: str = ""
     wind: Wind = field(default_factory=Wind)
     sea: Sea = field(default_factory=Sea)
@@ -132,6 +135,25 @@ class Scenario:
     boat: Boat = field(default_factory=Boat)
     spray: Spray = field(default_factory=Spray)
     run: Run = field(default_factory=Run)
+
+    def __post_init__(self) -> None:
+        bad, put = [], lambda k, v: object.__setattr__(self, k, v)
+        put("about", " ".join(str(self.about).split()))
+        for g in GROUPS:
+            kind, given, values = globals()[g.capitalize()], getattr(self, g), {}
+            if not isinstance(given, kind):
+                raise ScenarioError([f"{g}: give a {kind.__name__}(...), not {given!r}."])
+            for r in TABLE.values():
+                if r.group == g:
+                    values[r.key], wrong = _value(r, getattr(given, r.key))
+                    if wrong:
+                        bad.append(f"{r.name}: {wrong}")
+            put(g, kind(**values))
+        bad += contradictions(self) + [
+            f"{r.name}: {show_value(self.get(r.name))} is PLANNED, not simulated yet: nothing would happen. Leave it at {show_value(r.default)}."
+            for r in TABLE.values() if r.state == PLANNED and self.get(r.name) != r.default]
+        if bad:
+            raise ScenarioError(bad)
 
     def get(self, name: str):
         group, key = name.split(".")
@@ -154,7 +176,8 @@ def _nearest(word: str, words) -> str:
 
 
 def _num(v) -> str:
-    return repr(int(v)) if float(v).is_integer() else repr(float(v))
+    """Digits that read back as exactly this number. No exponent: YAML takes 1e-05 for a word."""
+    return repr(int(v)) if float(v).is_integer() else format(Decimal(repr(float(v))), "f")
 
 
 def allowed(r: Row) -> str:
@@ -207,7 +230,7 @@ def from_dict(data, where: str = "scenario") -> Scenario:
         raise ScenarioError([f"this is not a list of settings. It has groups ({', '.join(GROUPS)}) with settings under them."], where)
     for group, inside in data.items():
         if group == "about":
-            about = " ".join(str(inside).split())
+            about = "" if inside is None else inside
         elif group not in GROUPS:
             bad.append(f"{group}: no such group.{_nearest(group, ['about', *GROUPS])}")
         elif inside is not None and not isinstance(inside, dict):
@@ -218,14 +241,11 @@ def from_dict(data, where: str = "scenario") -> Scenario:
                 if r is None:
                     bad.append(f"{group}.{key}: no such setting.{_nearest(key, [x.key for x in TABLE.values() if x.group == group])}")
                     continue
-                value, wrong = _value(r, v)
-                if wrong:
-                    bad.append(f"{r.name}: {wrong}")
-                values.setdefault(group, {})[key] = value
-    s = Scenario(about, **{g: globals()[g.capitalize()](**v) for g, v in values.items()})
-    bad += contradictions(s) + [
-        f"{r.name}: {show_value(s.get(r.name))} is PLANNED, not simulated yet: nothing would happen. Leave it at {show_value(r.default)}."
-        for r in TABLE.values() if r.state == PLANNED and s.get(r.name) != r.default]
+                values.setdefault(group, {})[key] = v
+    try:
+        s = Scenario(about, **{g: globals()[g.capitalize()](**v) for g, v in values.items()})
+    except ScenarioError as e:
+        bad += e.problems
     if bad:
         raise ScenarioError(bad, where)
     return s
@@ -337,7 +357,7 @@ def contradictions(s: Scenario) -> list[str]:
                     bad.append(f"sea: {_num(wind)} m/s over {_num(fetch)} km raises {height:.1f} m of waves. Nothing over "
                                f"{_num(TABLE['sea.height_m'].high)} m was ever tested here: less wind or less fetch.")
                     break
-            if height and seconds and height / _length(seconds) > STEEPEST:
+            if height and seconds and height > STEEPEST * _length(seconds):
                 bad.append(f"sea: waves of {height:.2g} m only {seconds:.2g} s apart are so steep that they break, and ours cannot. "
                            + (f"At this height at least {math.sqrt(2 * math.pi * height / (9.81 * STEEPEST)) + 0.05:.1f} s." if by_hand else "Give more fetch_km."))
                 break
@@ -404,14 +424,14 @@ def to_yaml(s: Scenario) -> str:
         lines += ["", f"{g + ':':<26}# {title}"]
         for r in TABLE.values():
             if r.group == g:
-                lines.append(f"{f'  {r.key}: {show_value(s.get(r.name))}':<26}# {comment(r)}")
+                lines.append(f"{f'  {r.key}: {show_value(s.get(r.name))}':<25} # {comment(r)}")
     return "\n".join(lines) + "\n"
 
 
 def _quoted(text: str) -> str:
-    import json
+    import yaml
 
-    return json.dumps(text, ensure_ascii=False)
+    return yaml.safe_dump(text, default_style='"', allow_unicode=True, width=math.inf).strip()
 
 
 def schema() -> dict:

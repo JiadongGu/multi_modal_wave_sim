@@ -7,6 +7,7 @@ guide and schema say what the table says.
 import dataclasses
 import importlib.util
 import json
+import random
 import re
 from pathlib import Path
 
@@ -32,6 +33,50 @@ def test_yaml_in_and_out_gives_the_same_object():
     for s in [sc.Scenario(), *(sc.load(n) for n in sc.names()),
               sc.parse('about: \'a "quoted": word, yes\'\nwind: {speed_ms: [3.25, 7], from_deg: -90}\nboat: {camera: off, lidar: no}\nrun: {seed: 7}')]:
         assert sc.parse(sc.to_yaml(s)) == s
+
+
+def random_number(r, rng):
+    """Anywhere in the range, unrounded; or tiny, or a whole number."""
+    low, high = r.low, r.high
+    kind = rng.random()
+    if kind < 0.2 and low <= 0:
+        return 10.0 ** rng.uniform(-300 if rng.random() < 0.1 else -9, -3)
+    return float(rng.randint(int(low), int(high))) if kind < 0.3 else rng.uniform(low, high)
+
+
+def random_scenario(rng):
+    """Any mix of the settings that work, or None if it cannot be true."""
+    groups = {g: {} for g in sc.GROUPS}
+    for r in sc.TABLE.values():
+        if r.state == sc.WORKS and rng.random() < 0.6 and r.name != "sea.swell":
+            if r.switch:
+                v = rng.random() < 0.5
+            elif r.low is None or (r.words and rng.random() < 0.3):
+                v = rng.choice(r.words)
+            elif isinstance(r.default, int):
+                v = rng.randint(r.low, r.high)
+            else:
+                v = random_number(r, rng)
+                v = tuple(sorted((v, random_number(r, rng)))) if r.span and rng.random() < 0.4 else v
+            groups[r.group][r.key] = v
+    if rng.random() < 0.5:
+        groups["sea"].update(swell=True, height_m=random_number(sc.TABLE["sea.height_m"], rng), period_s=rng.uniform(8, 20))
+    try:
+        return sc.Scenario(rng.choice(["", "a # b: 'c' \"d\"", "yes", "- 12", "\u00e5 \U0001f6a4 \x7f \\n"]),
+                           **{g: getattr(sc, g.capitalize())(**v) for g, v in groups.items()})
+    except sc.ScenarioError:
+        return None
+
+
+def test_any_scenario_comes_back_from_its_file_exactly():
+    """Unrounded and tiny numbers too: a long one once touched its comment, and YAML takes 1e-05 for a word."""
+    rng = random.Random(0)
+    made = [s for s in (random_scenario(rng) for _ in range(3000)) if s is not None]
+    assert len(made) > 600
+    for s in made:
+        assert sc.parse(sc.to_yaml(s)) == s, sc.to_yaml(s)
+    knots = sc.Scenario(wind=sc.Wind(speed_ms=23 / 1.944, from_deg=(-1e-5, 1 / 3)))
+    assert sc.parse(sc.to_yaml(knots)) == knots
 
 
 def test_a_scenario_cannot_be_changed_after_loading():
@@ -93,6 +138,25 @@ def test_settings_that_work_are_read_by_some_code_and_planned_ones_by_none():
 
 
 # ---- what is refused
+
+@pytest.mark.parametrize("make, says", [
+    (lambda: sc.Scenario(air=sc.Air(rain_mm_h=30)), "air.rain_mm_h: 30 is PLANNED, not simulated yet"),
+    (lambda: sc.Scenario(run=sc.Run(weather_changes=True)), "run.weather_changes: yes is PLANNED"),
+    (lambda: dataclasses.replace(sc.load("coastal_breeze"), sky=sc.Sky(clouds_share=1)), "sky.clouds_share: 1 is PLANNED"),
+    (lambda: sc.Scenario(wind=sc.Wind(speed_ms=99)), "wind.speed_ms: 99 is outside"),
+    (lambda: sc.Scenario(wind=sc.Wind(speed_ms=(9, 3))), "the low end comes first"),
+    (lambda: sc.Scenario(wind=sc.Wind(speed_ms=5), sea=sc.Sea(height_m=3)), "3 m does not fit 5 m/s"),
+    (lambda: sc.Scenario(wind={"speed_ms": 5}), "wind: give a Wind(...)"),
+])
+def test_a_scenario_made_in_python_is_checked_like_a_file(make, says):
+    """So neither Weather nor with_scenario can ever hold one that promises rain."""
+    with pytest.raises(sc.ScenarioError, match=re.escape(says)):
+        make()
+
+
+def test_python_and_file_give_the_same_object():
+    assert sc.Scenario(wind=sc.Wind(speed_ms=[3, 9], gust_share=(0, 0))) == sc.parse("wind: {speed_ms: [3, 9], gust_share: 0}")
+
 
 PLANNED = {"air.rain_mm_h": "5", "air.visibility_km": "3", "sky.clouds_share": "0.8", "sky.sun_height_deg": "60", "sky.sun_from_deg": "90",
            "run.weather_changes": "yes"}
