@@ -38,7 +38,7 @@ from .water_look import water_look
 
 wp.set_module_options({"enable_backward": False, "fast_math": True})
 
-MARCH, STEPS = 14, 20                                       # waves used on the way, and steps at most
+MARCH, STEPS = 14, 24                                       # waves used on the way, and steps at most
 RIPPLE_N, RIPPLE_M = 512, 23.7                              # the tile of ripples: cells, size [m]
 RIPPLE_WAVES = (0.12, 2.4)                                  # [m] their lengths
 LACE_N, LACE_M = 512, 9.3                                   # pattern of foam
@@ -350,7 +350,7 @@ def paint(
     ay = vy / run
     all_slopes = wp.sqrt(0.5 * (steep * steep / 2.0 + rough[e][0] * rough[e][0] + rough[e][1]))
     wide = 0.42 * pixel * s                         # standard deviation of the patch across ...
-    long = wide * size / wp.max(-view[2], 0.6 * all_slopes)                                                  # ... and along
+    long = wide * size / wp.max(-view[2], 0.35 * all_slopes)                                                  # ... and along
     eta = float(0.0)
     sx = float(0.0)
     sy = float(0.0)
@@ -388,14 +388,14 @@ def paint(
     r = tile[e]
     u = (x * r[0] + y * r[1]) / RIPPLE_M + r[2]
     v = (y * r[0] - x * r[1]) / RIPPLE_M + r[3]
-    m = seen(ripples, RIPPLE_N, 10, u, v, 2.4 * wp.sqrt(wide * wp.min(long, 9.0 * wide)) * float(RIPPLE_N) / RIPPLE_M)
+    m = seen(ripples, RIPPLE_N, 10, u, v, 2.4 * wp.sqrt(wide * wp.min(long, 40.0 * wide)) * float(RIPPLE_N) / RIPPLE_M)
     amp = rough[e][0]
     sx += amp * (m[0] * r[0] - m[1] * r[1])
     sy += amp * (m[0] * r[1] + m[1] * r[0])
     lost += amp * amp * wp.max(m[2] - m[0] * m[0] - m[1] * m[1], 0.0) + rough[e][1]
     fine = 0.6 * amp                                # the same tile again, 5 times smaller and turned the other way
     if wide < 0.06:
-        m = seen(ripples, RIPPLE_N, 10, 5.0 * u + 2.0 * v, 5.0 * v - 2.0 * u, 12.9 * wp.sqrt(wide * wp.min(long, 9.0 * wide)) * float(RIPPLE_N) / RIPPLE_M)
+        m = seen(ripples, RIPPLE_N, 10, 5.0 * u + 2.0 * v, 5.0 * v - 2.0 * u, 12.9 * wp.sqrt(wide * wp.min(long, 40.0 * wide)) * float(RIPPLE_N) / RIPPLE_M)
         sx += fine * (m[0] * r[0] - m[1] * r[1])
         sy += fine * (m[0] * r[1] + m[1] * r[0])
         lost += fine * fine * wp.max(m[2] - m[0] * m[0] - m[1] * m[1], 0.0)
