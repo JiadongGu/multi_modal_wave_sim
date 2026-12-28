@@ -532,7 +532,7 @@ def test_the_boats_turning_moves_the_camera():
     assert torch.allclose(vel, torch.tensor([[1.65, 0.0, -1.0]])) and torch.allclose(quat, tilt)       # up 1.65 m: ahead; ahead 1 m: down
     turned = quat_from_euler(*torch.tensor([[0.0], [1e-3], [0.0]]))
     assert torch.allclose((tool.camera(BodyState(zero, turned, zero, zero), mount, tilt)[0] - pos) / 1e-3, vel, atol=2e-3)
-    still, swung = (flux(showers(vel=tuple(v), turn=(0, 10, 0))) for v in ((0.0, 0.0, 0.0), vel[0].tolist()))
+    still, swung = (flux(showers(2000, vel=tuple(v), turn=(0, 10, 0))) for v in ((0.0, 0.0, 0.0), vel[0].tolist()))
     size, fall, many = ic.rain_drops(torch.tensor([10.0]))
     water, into = many[0] * size ** 3, 1.65 * math.cos(math.radians(10)) + (1.0 - fall) * math.sin(math.radians(10))
     assert still == 0 and swung == pytest.approx(float((water * into.clamp_min(0)).sum() / (water * fall).sum()), rel=0.05) and swung > 0.1
