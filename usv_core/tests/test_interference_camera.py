@@ -354,7 +354,8 @@ def test_every_setting_at_its_limits_together(dev):
     for ends in itertools.product((0, 1), repeat=len(names)):
         kw = {k: top(k, e) for k, e in zip(names, ends)}
         angle = dict(zip(("advancing", "receding"), ((5.0, 1.0), (150.0, 150.0), (150.0, 1.0))[sum(ends) % 3]))
-        cfg = CameraCfg(wiper=float(ends[0]), **kw, **angle)
+        more = dict(zip(("drag", "veil", "uneven"), (ic.LIMITS[k][e] for k, e in zip(("drag", "veil", "uneven"), ends[1:4]))))
+        cfg = CameraCfg(wiper=float(ends[0]), **kw, **angle, **more)
         for drop, speed in ((14e-6, 60.0), (7.7e-3, 0.0)):
             n = 3
             p = torch.rand(n, 40, 5, generator=g, device="cpu") * torch.tensor([6.0, 4.0, 2.0, 1.0, 1.0]) - torch.tensor([1.0, 2.0, 1.0, 0.0, 0.0])
@@ -365,18 +366,189 @@ def test_every_setting_at_its_limits_together(dev):
             glass = LensWater(n, K, (W, H), cfg, device=dev)
             pos, quat = torch.zeros(n, 3, device=dev), quat_from_euler(*(torch.rand(3, n, generator=g) * 3)).to(dev)
             for _ in range(3):
-                glass.step(c, pos, quat, pos + 1, 1 / 30, (30.0, 0.0))
+                glass.step(c, pos, quat, pos + 1, 1 / 30, (30.0, 0.0), torch.tensor([0.0, 20.0, 900.0]) if ends[4] else None)
             rgb, far = scene(n, dev=dev)
             v = through_spray(rgb, far, pos, quat, K, c, pos + 1, glass=glass)
-            for x in (v.lost, v.wet, glass.volume, glass.place, glass.haze):
+            for x in (v.lost, v.wet, glass.volume, glass.place, glass.haze, glass.film):
                 assert bool(torch.isfinite(x).all())
             assert all(bool(((x >= 0) & (x <= 1 + 1e-5)).all()) for x in (v.lost, v.wet)) and bool((glass.volume >= 0).all())
-            assert bool((1025 * glass.volume.double().sum(-1) <= glass.landed * 1.001 + 1e-12).all())
+            on = glass.volume.double().sum(-1) + glass.film.double().sum((1, 2)) * glass.patch
+            assert bool((glass.film >= 0).all()) and bool((1025 * on <= glass.landed * 1.001 + 1e-12).all())
     for name, (lo, hi) in ic.LIMITS.items():
         for bad in (lo - 1e-6, hi * 1.01 + 1e-6, float("nan")):
             if bad != math.inf:
                 with pytest.raises(ValueError):
                     CameraCfg(**{name: bad})
+
+
+# ------------------------------------------------------------------ rain
+
+AHEAD = torch.tensor([[3.0, 0.0, 0.0]])
+
+
+def showers(n=64, rate=10.0, seconds=1.0, wind=(0.0, 0.0), vel=(0.0, 0.0, 0.0), turn=(0.0, 0.0, 0.0), spray=None, dt=1 / 30, **kw):
+    """A glass after some seconds of rain; turn: roll, pitch, yaw of the camera [deg]."""
+    glass = LensWater(n, K, (W, H), CameraCfg.weather(**{"humidity": 1.0, **kw}), seed=2)
+    quat = quat_from_euler(*(torch.full((n,), math.radians(a)) for a in turn))
+    for _ in range(round(seconds / dt)):
+        glass.step(spray or cloud([[0.0, 0.0, 0.0, 1.0, 0.0]], n), torch.zeros(n, 3), quat, torch.tensor(vel).expand(n, 3), dt, wind, rate)
+    return glass
+
+
+def flux(glass, seconds=1.0):
+    """Water that landed, against what falls on level ground at 10 mm/h."""
+    return float(glass.landed.mean()) / (1025 * glass.area * 10 / 3.6e6 * seconds)
+
+
+def test_no_rain_is_as_before_and_the_generator_is_not_touched():
+    kept = []
+    for args in ((), (None,), (0.0,), (torch.zeros(50),)):
+        glass = LensWater(50, K, (W, H), seed=3)
+        for _ in range(5):
+            glass.step(cloud([[0.0, 0.0, 0.0, 3.0, 0.2]], 50, 1e-3, (-5.0, 0.0, 0.0)), torch.zeros(50, 3), LEVEL.expand(50, 4), torch.zeros(50, 3), 1 / 30, (3.0, 0.0), *args)
+        kept.append((glass.volume, glass.place, glass.landed, look(cloud([[4.0, 0.0, 0.0, 1.0, 0.0]], 50), 50, glass=glass).rgb))
+    assert all(torch.equal(a, b) for other in kept[1:] for a, b in zip(kept[0], other)) and kept[0][0].any()
+    for bad in (-1.0, float("nan"), math.inf):
+        with pytest.raises(ValueError):
+            glass.step(cloud([[0.0] * 5], 50), torch.zeros(50, 3), LEVEL.expand(50, 4), torch.zeros(50, 3), 1 / 30, None, bad)
+
+
+def test_rain_lands_as_fast_as_it_flies_into_the_glass():
+    """Facing up it gets the rate, facing away nothing, and in between what the formula says of wind, heading, tilt, roll and the camera's speed."""
+    for rate in (2.0, 10.0, 60.0):
+        assert flux(showers(2000, rate, turn=(0, -90, 0))) == pytest.approx(rate / 10, rel=0.03)
+    assert flux(showers(turn=(0, 90, 0))) == 0 and flux(showers(wind=(5.0, 0.0))) == 0 and flux(showers(turn=(0, 10, 0))) == 0
+    by = [flux(showers(1000, wind=(-10 * math.cos(a), -10 * math.sin(a)), vel=(3.0, 0.0, 0.0), turn=(0, 10, 0))) for a in (0, math.pi / 4, math.pi / 2, math.pi)]
+    assert by[0] > by[1] > by[2] > by[3] == 0 and by[0] == pytest.approx(2.26, abs=0.1) and by[2] == pytest.approx(0.39, abs=0.05)
+
+    size, fall, many = ic.rain_drops(torch.tensor([10.0]))
+    water = many[0] * math.pi / 6 * size ** 3
+    for roll, pitch, yaw in ((0, 25, 0), (0, -25, 0), (30, 20, 0), (0, 0, 60), (25, -10, 200), (90, 30, 90)):
+        q = quat_from_euler(*(torch.tensor([math.radians(a)]) for a in (roll, pitch, yaw)))
+        out = quat_to_matrix(q)[0, :, 0]
+        into = -((torch.tensor([-6.0, 3.0, 0.0]) - torch.tensor([2.0, 1.0, 0.5])).expand(30, 3) - fall[:, None] * torch.tensor([0.0, 0.0, 1.0])) @ out
+        want = float((water * into.clamp_min(0)).sum() / (water * fall).sum())
+        got = flux(showers(2000, wind=(-6.0, 3.0), vel=(2.0, 1.0, 0.5), turn=(roll, pitch, yaw)))
+        assert got == pytest.approx(want, rel=0.04, abs=1e-3), (roll, pitch, yaw)
+    each = LensWater(3, K, (W, H), CameraCfg.weather())                                                 # a rate for each boat
+    each.step(cloud([[0.0] * 5], 3), torch.zeros(3, 3), LEVEL.expand(3, 4), AHEAD.expand(3, 3), 1.0, None, torch.tensor([0.0, 5.0, 50.0]))
+    assert float(each.landed[0]) == 0 and not bool(each.wet()[0]) and float(each.landed[2]) > 3 * float(each.landed[1]) > 0
+
+
+def test_rain_and_splash_add_up():
+    puff = cloud([[0.0, 0.0, 0.0, 3.0, 0.2]], 2000, 1e-3, (-5.0, 0.0, 0.0))
+    alone, both = showers(2000, vel=(3.0, 0.0, 0.0), dt=0.1), showers(2000, vel=(3.0, 0.0, 0.0), spray=puff, dt=0.1)
+    splash = showers(2000, 0.0, vel=(3.0, 0.0, 0.0), spray=puff, dt=0.1)
+    assert float(both.landed.mean()) == pytest.approx(float(alone.landed.mean() + splash.landed.mean()), rel=0.03)
+    assert float(both.arrivals.mean()) == pytest.approx(float(alone.arrivals.mean() + splash.arrivals.mean()), rel=0.03)
+    mist = cloud([[0.0, 0.0, 0.0, 3.0, 0.01]], 50, 1e-4, (-5.0, 0.0, 0.0))                            # fine spray and rain in one step
+    assert float((showers(50, vel=(3.0, 0.0, 0.0), spray=mist).landed - showers(50, vel=(3.0, 0.0, 0.0)).landed).mean()) > 0
+
+
+def under(glass):
+    n = glass.num_boats
+    return look(cloud([[4.0, 0.0, 0.0, 1.0, 0.0]], n), n, glass=glass).wet.mean((1, 2))
+
+
+@pytest.mark.parametrize("rate", [10.0, 50.0])
+def test_as_much_glass_is_wet_with_few_slots_as_with_many_and_no_water_is_lost(rate):
+    share = []
+    for slots in (12, 32, 128):
+        glass = showers(24, rate, 30.0, (-10.0, 0.0), (3.0, 0.0, 0.0), (0, 10, 0), slots=slots)
+        on = 1025 * (glass.volume.double().sum(-1) + glass.film.double().sum((1, 2)) * glass.patch)
+        assert bool(((on + glass.left) / glass.landed - 1).abs().max() < 2e-3)                          # on the glass or over its edge
+        assert float(glass.left.min()) > 0
+        share.append(float(under(glass).mean()))
+    assert max(share) < 1.2 * min(share) and 0.2 < share[1] < 0.6
+    glass.wipe([0])
+    assert not bool(glass.wet()[0]) and float(under(glass)[0]) == 0 and bool(glass.wet()[1])
+
+
+def test_the_pattern_covers_what_its_drops_cover():
+    """The stages of filling, drawn, hide the share of glass that the drops they are made of cover (seen through a small pupil)."""
+    sharp = torch.tensor([[1000.0, 0.0, 320.0], [0.0, 1000.0, 240.0], [0.0, 0.0, 1.0]])
+    glass = LensWater(8, sharp, (640, 480), CameraCfg(pupil=1e-4), seed=1)
+    glass.step(cloud([[0.0] * 5], 8), torch.zeros(8, 3), LEVEL.expand(8, 4), torch.zeros(8, 3), 1e-3, (-1.0, 0.0), 1.0)
+    full, _, shots = glass.stages
+    was = 0.0
+    for level in (5, 10, 15):
+        glass.volume[:], glass.film[:] = 0, full * level / (ic.LEVELS - 1)
+        want = float((math.pi * shots[level][0] ** 2).sum()) / (ic.TILE[0] * ic.TILE[1])
+        v = through_spray(torch.full((8, 480, 640, 3), 90, dtype=torch.uint8), torch.full((8, 480, 640), 9.0), torch.zeros(8, 3), LEVEL.expand(8, 4), sharp, cloud([[0.0] * 5], 8), glass=glass)
+        assert float(v.wet.mean()) == pytest.approx(want, rel=0.12) and want > was and int((v.rgb.int() - 90).abs().max()) <= 1
+        was = want
+
+
+def test_running_drops_take_the_small_ones_along():
+    glass = showers(1, 10.0, 10.0, (-10.0, 0.0), (3.0, 0.0, 0.0))
+    glass.volume[:] = 0
+    glass.volume[0, 0], glass.place[0, 0] = 5e-8, torch.tensor([0.0, glass.window[2]])
+    before = glass.film.clone()
+    idle(glass, 0.2)
+    middle = glass.cells[0] // 2
+    assert float(glass.film[0, 1:4, middle].mean()) < 0.6 * float(before[0, 1:4, middle].mean())
+    assert float(glass.film[0, :, 0].mean()) > 0.95 * float(before[0, :, 0].mean())
+
+
+# ------------------------------------------------------------------ wind and the boat's motion
+
+
+def way(turn, wind, part=1.2, **kw):
+    """Where a drop goes in 1/30 s that is `part` times as large as gravity alone just moves: right, down [m]."""
+    cfg = {"humidity": 1.0, **kw}
+    glass = LensWater(1, K, (W, H), CameraCfg.weather(**cfg))
+    glass.volume[0, 0] = glass.bulk * (part * glass.largest) ** 3
+    return idle(glass, 1 / 30, quat_from_euler(*(torch.tensor([math.radians(a)]) for a in turn)), wind=wind).place[0, 0]
+
+
+def test_wind_and_tilt_drive_the_drops():
+    down = way((0, 0, 0), None)
+    assert float(down[0]) == pytest.approx(0, abs=1e-9) and float(down[1]) > 0
+    for roll in (20, -20):                                                                              # to starboard (right side down) and back
+        x, y = way((roll, 0, 0), None).tolist()
+        assert x * roll > 0 and y > 0 and abs(x / y) == pytest.approx(math.tan(math.radians(20)), rel=0.02)
+    x, y = way((0, 0, 0), (0.0, -20.0)).tolist()                                                        # the left is +y: this wind goes right
+    assert x > 2 * y > 0
+    x, y = way((0, 0, 0), (0.0, 20.0)).tolist()
+    assert -x > 2 * y > 0
+    assert float(way((0, 0, 0), (0.0, 0.0, 20.0))[1]) < 0                                               # an updraught carries them up
+    assert torch.equal(way((0, 0, 0), (0.0, -20.0), drag=0.0), down)
+    # equal to the weight of a drop that gravity just moves: 12 m/s, and less wind does not hold it
+    assert abs(float(way((0, 0, 0), (0.0, 0.0, 12.1), 1.0)[1])) < 1e-6
+    x, y = way((0, 0, 0), (0.0, -12.1), 1.02).tolist()
+    assert x / y == pytest.approx(1.0, abs=0.06)
+
+
+def test_the_boats_turning_moves_the_camera():
+    """vel is that of the camera: a boat that pitches on the spot swings it into the rain. The tools add rate x lever; so must an env."""
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("lens_wetness", Path(__file__).resolve().parents[2] / "tools" / "perception" / "lens_wetness.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    mount, tilt, zero = torch.tensor([[1.0, 0.0, 1.65]]), quat_from_euler(*torch.tensor([[0.0], [math.radians(10)], [0.0]])), torch.zeros(1, 3)
+    bow_down = BodyState(zero, LEVEL, zero, torch.tensor([[0.0, 1.0, 0.0]]))
+    pos, quat, vel = tool.camera(bow_down, mount, tilt)
+    assert torch.allclose(vel, torch.tensor([[1.65, 0.0, -1.0]])) and torch.allclose(quat, tilt)       # up 1.65 m: ahead; ahead 1 m: down
+    turned = quat_from_euler(*torch.tensor([[0.0], [1e-3], [0.0]]))
+    assert torch.allclose((tool.camera(BodyState(zero, turned, zero, zero), mount, tilt)[0] - pos) / 1e-3, vel, atol=2e-3)
+    still, swung = (flux(showers(vel=tuple(v), turn=(0, 10, 0))) for v in ((0.0, 0.0, 0.0), vel[0].tolist()))
+    size, fall, many = ic.rain_drops(torch.tensor([10.0]))
+    water, into = many[0] * size ** 3, 1.65 * math.cos(math.radians(10)) + (1.0 - fall) * math.sin(math.radians(10))
+    assert still == 0 and swung == pytest.approx(float((water * into.clamp_min(0)).sum() / (water * fall).sum()), rel=0.05) and swung > 0.1
+
+
+def test_drops_carry_light_from_all_around():
+    """Over the dark part of a picture a drop is lighter with `veil`; without, it shows what lies behind it. An even picture stays even."""
+    rgb = torch.full((1, H, W, 3), 20, dtype=torch.uint8)
+    rgb[:, :H // 3] = 220
+    seen = []
+    for veil in (0.0, 0.25):
+        glass = drop_at(4e-9, place=(0.0, 0.012), veil=veil)
+        seen.append(float(look(cloud([[4.0, 0.0, 0.0, 1.0, 0.0]]), glass=glass, rgb=rgb).rgb[0, H // 2 + 30, W // 2].float().mean()))
+    assert seen[0] < 25 and seen[1] > 50
+    glass = showers(1, 10.0, 5.0, (-10.0, 0.0))
+    assert int((look(cloud([[4.0, 0.0, 0.0, 1.0, 0.0]]), glass=glass, rgb=torch.full((1, H, W, 3), 90, dtype=torch.uint8)).rgb.int() - 90).abs().max()) <= 1
 
 
 def test_a_slam_reaches_the_camera_of_its_own_boat_only():

@@ -118,7 +118,7 @@ class CameraCfg:
     @classmethod
     def weather(cls, **kw) -> "CameraCfg":
         """With all that rain and wind do to the drops."""
-        return cls(**{"drag": 0.43, "veil": 0.25, "uneven": 0.1, **kw})
+        return cls(**{"drag": 0.36, "veil": 0.25, "uneven": 0.1, **kw})
 
 
 class SprayView(NamedTuple):
@@ -635,6 +635,7 @@ class LensWater:
         self._bead = torch.where(cover > 0, (self._bead * self.haze + (mist * bead ** 3).sum(-1) / (mist * bead ** 2).sum(-1).clamp_min(1e-30)
                                              * cover) / (self.haze + cover).clamp_min(1e-30), self._bead)
         self.haze = (self.haze + cover).clamp(max=MISTED)
+        self.landed += WATER * (mist * water).sum(-1)
         hits = torch.where(fine, 0.0, hits)
         if falling is not None:
             (rain, size), litres = falling, math.pi / 6 * falling[1] ** 3
@@ -650,7 +651,6 @@ class LensWater:
         mean = hits.sum(-1)
         count = torch.poisson(mean.clamp(max=1e7), generator=self._gen)
         self.arrivals += count
-        self.landed += WATER * (mist * water).sum(-1)
         if not bool((count > 0).any()):
             return
         kept = count.clamp(max=LANDING)
