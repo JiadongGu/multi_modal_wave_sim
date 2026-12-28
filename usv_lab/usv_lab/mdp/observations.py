@@ -37,6 +37,19 @@ def actuator_state(env: "UsvManagerEnv") -> torch.Tensor:
     return env.actuators.state
 
 
+WIND_SENSOR_HEIGHT = 3.0                       # [m] above the water: on the arch
+
+
+def felt_wind(env: "UsvManagerEnv") -> torch.Tensor:
+    """[N, 2] the wind sensor: air moving past the boat towards its bow and towards its left, the boat's own speed included [10 m/s]."""
+    s = env.boat_state()
+    if env.windage is not None:
+        return env.windage.felt(s, env.sim_time, WIND_SENSOR_HEIGHT) / 10.0
+    psi, v = yaw(env), s.lin_vel
+    c, sn = torch.cos(psi), torch.sin(psi)
+    return -torch.stack([c * v[:, 0] + sn * v[:, 1], -sn * v[:, 0] + c * v[:, 1]], -1) / 10.0
+
+
 def yaw(env: "UsvManagerEnv") -> torch.Tensor:
     """[N] heading [rad] from the orientation (x, y, z, w)."""
     q = env.boat.data.root_link_quat_w.torch

@@ -478,13 +478,14 @@ class SprayCloud:
 
     def step(self, state: BodyState, sea, t, dt: float, wind=None) -> None:
         """Advance to time t, dt after the last call. wind: (x, y) or (x, y, z) [m/s] where the spray flies (about 0.8 of the
-        10 m wind), or a tensor [N, 2 or 3]; None: still air."""
+        10 m wind), a tensor [N, 2 or 3], or a function (points [N, P, 3], t) -> [N, P, 3] asked where each puff is
+        (weather.Wind.at); None: still air."""
         if not 0 < dt < math.inf:
             raise ValueError(f"dt must be positive, got {dt!r}")
         n, p = self.mass.shape
         self._tick += 1
         air = torch.zeros(n, 3, device=self.device, dtype=self.dtype)
-        if wind is not None:
+        if wind is not None and not callable(wind):
             w = torch.as_tensor(wind, device=self.device, dtype=self.dtype)
             air[:, :w.shape[-1]] = w
         steps = torch.full((n, p), dt, device=self.device, dtype=self.dtype)
@@ -498,7 +499,7 @@ class SprayCloud:
 
         whole = torch.minimum(steps, self._sheet)
         size = self.drop.clamp_min(DROP_RANGE[0])
-        air = air[:, None].expand(n, p, 3)
+        air = wind(self.pos, t).to(self.pos) if callable(wind) else air[:, None].expand(n, p, 3)
         if self.cfg.source == "beams":                                                  # low by the hull and inside its plume water feels a strong wind only little by little
             blows = air.norm(dim=-1, keepdim=True).clamp_min(1e-6)
             late = -torch.expm1(-(self.age + steps / 2) / self.cfg.shelter)[..., None]

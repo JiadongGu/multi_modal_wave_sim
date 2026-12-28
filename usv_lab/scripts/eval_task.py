@@ -13,6 +13,7 @@ Success per boat:
                         and the episode not ended early (touched or lost the tanker, capsized); also RMS slot error
   Usv-Transit-v0        the goal reached in the first episode without touching an obstacle or a boat; also the
                         smallest clearance, closest distance to a traffic boat, path efficiency, time to the goal
+  Usv-Float-v0          no task: how fast and which way the boats drift (--policy zero: engines off)
 --policy autopilot (Usv-Transit-v0): usv_core.TransitPilot, scoring candidate headings and speeds by closest approach
                      (on Usv-Corridor-v0 with exact obstacle shapes, TransitPilotCfg.exact_obstacles).
 --policy vo (Usv-Corridor-v0): usv_core.SafeSpeedPilot, the velocity-obstacle controller on the safe-speed labels.
@@ -21,6 +22,7 @@ Success per boat:
 The sea-state curriculum is switched off; the sea is the task's (Usv-Refuel-v0: state 3) or --sea_state.
 Prints one "EVAL RESULT <task> <policy>: success X % ..." line (the run format reads it) and writes a JSON summary.
 --sea_state N overrides the task's sea with WMO sea state N (usv_core.sea_state) for robustness sweeps.
+--scenario NAME or FILE: the world of a scenario (docs/SCENARIOS.md): wind, sea, boat, length and seed (--seed wins if given).
 """
 
 import argparse
@@ -40,7 +42,9 @@ ours.add_argument("--run_index", type=int, default=0, help="without --run: the k
 ours.add_argument("--checkpoint", default=None, help="file in <run>/checkpoints, e.g. agent_7680.pt (default: newest)")
 ours.add_argument("--sea_state", type=int, default=None)
 ours.add_argument("--num_envs", type=int, default=64)
-ours.add_argument("--seed", type=int, default=11)
+ours.add_argument("--seed", type=int, default=None, help="default: 11, or the scenario's")
+ours.add_argument("--scenario", default=None, help="a ready-made scenario or a file (docs/SCENARIOS.md)")
+ours.add_argument("--no_camera", action="store_true", help="leave the scenario's camera out: nothing in this test looks through it")
 ours.add_argument("--out", default=None, help="folder for the JSON summary (default: <run>/eval)")
 ours.add_argument("--wind", action="store_true", help="with --sea_state: a wind sea (sea_state(code, period='wind'))")
 ours.add_argument("--width", type=float, default=None, help="corridor: channel width [m] (fairway, lanes and keep-outs "
@@ -59,6 +63,19 @@ args = parser.parse_args()
 sys.argv = [sys.argv[0], *rest]
 for k, v in vars(mine).items():
     setattr(args, k, v)
+world = None
+if args.scenario:
+    from usv_core import scenario
+    if args.sea_state is not None or args.wind or args.lidar_height is not None:
+        sys.exit("--scenario says which sea and which boat: leave out --sea_state, --wind and --lidar_height")
+    try:
+        world = scenario.load(args.scenario)
+    except scenario.ScenarioError as e:
+        sys.exit(str(e))
+    os.environ["USV_BOW"] = scenario.usv_bow(world)                         # read when the tasks are imported, just below
+    args.enable_cameras = getattr(args, "enable_cameras", False) or (world.boat.camera != "off" and not args.no_camera)
+if args.seed is None:
+    args.seed = 11 if world is None else world.run.seed
 
 import gymnasium as gym  # noqa: E402
 import torch  # noqa: E402
@@ -76,7 +93,7 @@ EXPERIMENT = {"Usv-HoldCourse-v0": "usv_hold_course", "Usv-StationKeep-v0": "usv
               "Usv-Corridor-Waves-VOP-Both-v0": "usv_corridor_waves_vop_both",
               "Usv-Corridor-Waves-VOP-Wave-v0": "usv_corridor_waves_vop_wave", "Usv-Corridor-Waves-L10-v0": "usv_corridor_waves_l10"}
 launcher_argv, sys.argv = sys.argv, sys.argv[:1]
-cfg, agent_cfg = resolve_task_config(args.task, "skrl_cfg_entry_point")
+cfg, agent_cfg = resolve_task_config(args.task, "" if args.task == "Usv-Float-v0" else "skrl_cfg_entry_point")      # nobody trains Float
 sys.argv = launcher_argv
 cfg.scene.num_envs = args.num_envs
 cfg.draw_water_envs = 0
@@ -91,6 +108,10 @@ for name in ("done", "left_station"):                      # keep every boat in 
 if args.sea_state is not None:
     from usv_core import sea_state
     cfg.sea = sea_state(args.sea_state, period="wind") if args.wind else sea_state(args.sea_state)
+if world is not None:
+    from usv_lab.tasks.usv_manager_env_cfg import with_scenario
+    cfg = with_scenario(cfg, world, camera=not args.no_camera)
+    cfg.seed = cfg.sea_seed = args.seed
 if args.lidar_height is not None and getattr(cfg, "lidar", None) is not None:
     m = cfg.lidar.mount
     cfg.lidar.mount = (m[0], m[1], args.lidar_height + 0.1)            # COM_BELOW_WATER (corridor_cfg.py)
@@ -183,6 +204,8 @@ with launch_simulation(cfg, args):
     failed = torch.zeros(n, dtype=torch.bool, device=dev)     # episode ended early (refuel)
     sq_err = torch.zeros(n, device=dev)
     good = torch.zeros(n, device=dev)                         # steps in tolerance during the last 10 s
+    float_ = args.task == "Usv-Float-v0"
+    start_xy = u.boat_state().pos[:, :2].clone()
     xtrack, reached_max = torch.zeros(n, device=dev), torch.zeros(n, device=dev)
     for k in range(steps):
         with torch.inference_mode():
@@ -256,6 +279,8 @@ with launch_simulation(cfg, args):
                 ok = mdp.in_slot(u)
                 if k >= steps - last:
                     sq_err += mdp.slot_errors(u)[0] ** 2
+            elif float_:
+                ok = ~failed                                           # did not capsize
             elif args.task == "Usv-StationKeep-v0":
                 ok = (mdp.station(u)[:, :2] - s.pos[:, :2]).norm(dim=-1) < 2.0
             else:
@@ -332,9 +357,20 @@ with launch_simulation(cfg, args):
         if args.task == "Usv-StationKeep-v0":
             result["final_distance_m"] = (mdp.station(u)[:, :2] - u.boat_state().pos[:, :2]).norm(dim=-1).mean().item()
             extra += f", final distance {result['final_distance_m']:.2f} m"
+        if float_:
+            went = u.boat_state().pos[~failed, :2] - start_xy[~failed]
+            drift = went.norm(dim=-1) / (steps * u.step_dt)
+            mean = went.mean(0)
+            result.update(drift_ms_mean=drift.mean().item(), drift_ms_std=drift.std().item(),
+                          drift_to_deg=-math.degrees(math.atan2(mean[1], mean[0])), upright_pct=100 * (~failed).float().mean().item())
+            extra = (f"drift {result['drift_ms_mean']:.3f} m/s (std {result['drift_ms_std']:.3f}), all together towards "
+                     f"{result['drift_to_deg']:.0f} degrees (0: as the boats point at the start, 90: right), upright {result['upright_pct']:.1f} %")
     sea = f" sea state {args.sea_state}" if args.sea_state is not None else ""
     ck = f" {args.checkpoint[:-3]}" if args.checkpoint else ""
+    sea += f" in {args.scenario} (seed {args.seed})" if world is not None else ""
     sea += (" wind" if args.wind else "") + (f" {args.tag}" if args.tag else "")
+    if world is not None:
+        result["scenario"] = scenario.to_yaml(world)
     result.update(sea_state=args.sea_state, wind=args.wind, width=args.width, traffic=args.traffic, tag=args.tag,
                   policy=args.policy, run=run, checkpoint=args.checkpoint)
     print(f"EVAL RESULT {args.task} {args.policy}{ck}{sea}: success {success:.1f} % of {n} boats; {extra}", flush=True)

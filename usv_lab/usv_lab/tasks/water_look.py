@@ -27,15 +27,11 @@ from __future__ import annotations
 
 import torch
 
-GRAVITY = 9.81
+from usv_core.weather import wind_speed                              # the law of 1. lives there: a scenario's sea comes from it
+
 CALM_SLOPE_VARIANCE = 3e-3
 COX_MUNK_MAX_WIND = 14.0
 WHITECAP_MAX_WIND = 17.0
-
-
-def wind_speed(hs: torch.Tensor, tp: torch.Tensor) -> torch.Tensor:
-    """Wind at 10 m [m/s] that raises a fetch-limited sea of height hs [m] and peak period tp [s]."""
-    return ((GRAVITY * hs / 1.6e-3) ** 0.66 / (3.5 * GRAVITY * tp)) ** (1.0 / 0.32)
 
 
 def slope_variance(wind: torch.Tensor) -> torch.Tensor:

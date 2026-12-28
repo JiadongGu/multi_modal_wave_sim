@@ -50,6 +50,7 @@ ours.add_argument("--stretch", type=float, default=5.5, help="graded water grid 
 ours.add_argument("--plain", action="store_true", help="the old water look (default: plain + subtle foam, as the videos)")
 ours.add_argument("--num_envs", type=int, default=4)
 ours.add_argument("--sea_state", type=int, default=None)
+ours.add_argument("--scenario", default=None, help="a ready-made scenario or a file (docs/SCENARIOS.md) in place of --sea_state")
 ours.add_argument("--reload_s", type=float, default=60.0)
 ours.add_argument("--eye", type=float, nargs=3, default=[-26.0, -16.0, 11.0], help="camera, boat heading frame [m]")
 ours.add_argument("--aim", type=float, nargs=3, default=[8.0, 8.0, 0.0])
@@ -69,6 +70,11 @@ sys.argv = [sys.argv[0], *rest]
 for k, v in vars(mine).items():
     setattr(args, k, v)
 
+world = None
+if args.scenario:
+    from usv_core import scenario
+    world = scenario.load(args.scenario)
+    os.environ["USV_BOW"] = scenario.usv_bow(world)              # read when the tasks are imported, just below
 os.environ.setdefault("USV_HULL_VISUAL", "asv_full")             # the detailed boat: few are drawn here
 import gymnasium as gym  # noqa: E402
 import torch  # noqa: E402
@@ -115,6 +121,14 @@ if getattr(cfg, "curriculum", None) is not None:
 if args.sea_state is not None:
     from usv_core import sea_state
     cfg.sea = sea_state(args.sea_state)
+if world is not None:
+    from usv_lab.tasks.usv_manager_env_cfg import with_scenario
+    own = cfg.scene.top_cam
+    cfg = with_scenario(cfg, world, camera=not args.camera)
+    if args.camera:                                                  # --camera chose one already
+        cfg.scene.top_cam = own
+    elif world.boat.camera != "off":
+        args.enable_cameras = True
 if args.traffic_level is not None and getattr(cfg, "traffic", None) is not None and cfg.traffic.levels:
     lo, hi, cpa_lo, cpa_hi = cfg.traffic.levels[max(0, min(args.traffic_level, len(cfg.traffic.levels) - 1))]
     cfg.traffic.count, cfg.traffic.cpa = (int(lo), int(hi)), (cpa_lo, cpa_hi)    # every world at that level

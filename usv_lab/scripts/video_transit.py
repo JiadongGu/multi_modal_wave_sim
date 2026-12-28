@@ -25,6 +25,8 @@ ours = argparse.ArgumentParser(add_help=False)
 ours.add_argument("--checkpoint", required=True, help="skrl checkpoint file (agent_N.pt)")
 ours.add_argument("--label", default="")
 ours.add_argument("--sea_state", type=int, default=3)
+ours.add_argument("--scenario", default=None, help="a ready-made scenario or a file (docs/SCENARIOS.md) in place of --sea_state, "
+                  "--period, --wind and --seed; its camera is left out (this script has its own)")
 ours.add_argument("--worlds", type=int, default=6)
 ours.add_argument("--seconds", type=float, default=75.0)
 ours.add_argument("--res", type=int, nargs=2, default=[640, 360])
@@ -60,6 +62,12 @@ sys.argv = [sys.argv[0], *rest]
 for k, v in vars(mine).items():
     setattr(args, k, v)
 
+world = None
+if args.scenario:
+    from usv_core import scenario
+    world = scenario.load(args.scenario)
+    os.environ["USV_BOW"] = scenario.usv_bow(world)              # read when the tasks are imported, just below
+    args.seed = world.run.seed
 os.environ.setdefault("USV_HULL_VISUAL", "asv_full")             # the detailed boat: few are drawn here
 import gymnasium as gym  # noqa: E402
 import torch  # noqa: E402
@@ -111,6 +119,9 @@ if args.band:
     cfg.sea = dataclasses.replace(cfg.sea, band_hi=args.band)
 if args.waves:
     cfg.sea = dataclasses.replace(cfg.sea, num_waves=args.waves)
+if world is not None:
+    from usv_lab.tasks.usv_manager_env_cfg import with_scenario
+    cfg = with_scenario(cfg, world, camera=False)
 cfg.scene.shot = CameraCfg(
     prim_path="{ENV_REGEX_NS}/Shot", update_period=0.0, width=args.res[0], height=args.res[1], data_types=["rgb"],
     spawn=sim_utils.PinholeCameraCfg(focal_length=16.0, clipping_range=(0.1, 8000.0)),
@@ -269,7 +280,7 @@ with launch_simulation(cfg, args):
                 img = Image.fromarray(rgb[i])
                 draw = ImageDraw.Draw(img)
                 draw.rectangle([0, 0, img.width, 34], fill=(0, 0, 0))
-                draw.text((10, 4), f"{args.label}   world {i}   sea state {args.sea_state}"
+                draw.text((10, 4), f"{args.label}   world {i}   {args.scenario or f'sea state {args.sea_state}'}"
                                    f"{' (wind sea)' if args.wind else f' (Tp {args.period[0]:g}-{args.period[1]:g} s)' if args.period else ''}"
                                    f"{f'   {args.speedup}x' if args.speedup > 1 else ''}", fill=(255, 255, 255))
                 draw.text((10, 19), f"t = {k * u.step_dt:5.1f} s   to goal {float(pre_goal[i]):5.1f} m   "
@@ -291,6 +302,6 @@ with launch_simulation(cfg, args):
         w.close()
     grid_w.close()
     names = {0: "still running", 1: "goal", 2: "collision", 3: "time-out"}
-    print(f"VIDEO saved {out} ({args.label}, sea state {args.sea_state}, seed {args.seed}); outcomes "
+    print(f"VIDEO saved {out} ({args.label}, {args.scenario or f'sea state {args.sea_state}'}, seed {args.seed}); outcomes "
           f"{[names[o] for o in outcome]}; turned (deg) {[round(math.degrees(t)) for t in turned.tolist()]}", flush=True)
     env.close()
