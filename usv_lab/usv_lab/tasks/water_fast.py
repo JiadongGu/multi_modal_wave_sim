@@ -10,20 +10,20 @@ Input    rgb [N, H, W, 3] uint8 and depth [N, H, W] (or [..., 1]; along the lens
 Output   new rgb and depth. A pixel whose object is nearer than the sea is copied bit for bit; the rest is sea (with its depth) or sky.
 
 Effects, not a renderer. For each pixel:
-1. Where the ray meets the sea: the sum of sines of the physics. It walks with the MARCH strongest waves, in steps no longer than the
-   height over the water allows, then two corrections with all waves. Where a wave is lower than half a pixel, the sea is a plane.
+1. Where the ray meets the sea: the sum of sines of the physics. It walks with the MARCH strongest waves, in steps as long as the
+   height over the water allows, and close to the water with all of them. Where the waves are lower than a pixel, the sea is a plane.
 2. The slope there. Each sine is averaged over the pixel's own patch of water (a Gaussian: wave times exp(-x), Gaussian of its phase),
    so far water does not flicker. Slopes lost that way are kept as roughness, as Olano & Baker's LEAN mapping does. Waves shorter than
    the simulator's come from one tile of ripples that all boats share, turned and shifted for each; still shorter ones are roughness.
    How rough in all: water_look.py, from the sea.
 3. The light: the sky mirrored by the angle (Schlick), for the slopes one can see from there (at a flat angle mostly those that face
    the eye); sunlight mirrored by the share of slopes that point at the sun (Cox & Munk's idea); the water's own colour.
-4. Foam where the water falls faster than a share of g, now or up to 1.8 s ago: the same sines with a later phase, so nothing is
+4. Foam where the water falls faster than a share of g, now, 0.6 or 1.3 s ago: the same sines with an earlier phase, so nothing is
    remembered from frame to frame. A fixed lace pattern wears it away.
 The sky is one formula (horizon to zenith, glow round the sun, a layer of clouds); the sea mirrors the same one, blurred.
 
 Not in it: the hull's mirror image and shadow on the water, looking into the water, wakes, spray, rain and haze. Isaac lights the boats
-with its own sun, not with this one; an object's outline keeps a trace of the backdrop Isaac drew behind it.
+with its own sun, not with this one. An object's outline keeps a trace of the floor Isaac drew behind it: `dark_floor(cfg.scene)`.
 """
 
 from __future__ import annotations
@@ -133,10 +133,7 @@ class _Ripples:
 
     def at(self, t: float) -> torch.Tensor:
         turn = torch.exp(-1j * self.w * t)
-        both = torch.fft.ifft2(self.sx * turn + 1j * (self.sy * turn))    # real parts would need two; see below
-        other = torch.fft.ifft2(self.sx * turn - 1j * (self.sy * turn))
-        a, b = (both + other) / 2, (both - other) / 2j
-        sx, sy = a.real, b.real
+        sx, sy = torch.fft.ifft2(self.sx * turn).real, torch.fft.ifft2(self.sy * turn).real
         return _mips(torch.stack([sx, sy, sx**2 + sy**2]))
 
 
@@ -498,7 +495,7 @@ class FastWater:
         return out
 
     def _day(self) -> Day:
-        """Colours of the light from the height of the sun, the clouds and the boat's own numbers (by eye, after order's film)."""
+        """Colours of the light from the height of the sun, the clouds and the boat's own numbers (by eye)."""
         L, dev = self.look, self.device
         rgb = lambda *v: torch.tensor(v, device=dev)
         height, side = torch.deg2rad(L[:, 0]), torch.deg2rad(L[:, 1])
@@ -514,7 +511,7 @@ class FastWater:
         d.sun = _arr(torch.stack([torch.cos(height) * torch.cos(side), torch.cos(height) * torch.sin(side), torch.sin(height)], -1), wp.vec3)
         d.sunlight, d.zenith, d.horizon = _arr(sunlight, wp.vec3), _arr(zenith, wp.vec3), _arr(horizon, wp.vec3)
         d.water, d.ambient = _arr(water, wp.vec3), _arr(0.55 * zenith + 0.45 * horizon + 0.02 * sunlight, wp.vec3)
-        d.cloud, d.expose = _arr(torch.stack([L[:, 2], L[:, 9], L[:, 10]], -1), wp.vec3), _arr(expose, wp.vec3)
+        d.cloud, d.expose = _arr(L[:, [2, 9, 10]], wp.vec3), _arr(expose, wp.vec3)
         return d
 
     def _sea(self, sea, pos, t: float):

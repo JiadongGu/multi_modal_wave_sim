@@ -5,6 +5,7 @@ Needs Warp; runs on the processor.     python3 -m pytest usv_lab/tests/test_wate
 
 import math
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -12,7 +13,7 @@ import torch
 pytest.importorskip("warp")
 
 from usv_core import FlatWater, SeaCfg, SineWaveField, quat_from_euler, sea_state  # noqa: E402
-from usv_lab.tasks.water_fast import FastWater, FastWaterCfg  # noqa: E402
+from usv_lab.tasks.water_fast import FLOOR, FastWater, FastWaterCfg, dark_floor  # noqa: E402
 
 W, H, DOWN = 128, 96, math.radians(10)
 F = W / 2 / math.tan(math.radians(47 / 2))
@@ -127,6 +128,24 @@ def test_steep_crests_are_white_and_only_they():
     w = sea.waves
     fall = torch.stack([(w.amp[:, None] * w.k[:, None] * torch.sin(sea._phase(hit[..., :2], t - a))).sum(-1) for a in (0.0, 0.6, 1.3)]).amax(0)
     assert float(fall[white].mean()) > 2.0 * float(fall[water].mean()) and float(fall[white].min()) > 0.1
+
+
+def test_a_small_picture_changes_no_more_than_the_same_one_drawn_finer():
+    n, sea = 3, sea_of(3)
+    pos, quat = scene(n, sea, 5.0)[2:]
+    water, seen = FastWater(n, seed=1), {}
+    for k in (1, 4):                                                        # 4 times finer, then averaged: what the small one should show
+        lens = [[k * F, 0.0, k * W / 2], [0.0, k * F, k * H / 2], [0.0, 0.0, 1.0]]
+        empty = torch.zeros(n, k * H, k * W, 3, dtype=torch.uint8), torch.full((n, k * H, k * W), math.inf)
+        seen[k] = [torch.nn.functional.avg_pool2d(water.draw(*empty, pos, quat, lens, sea, 5.0 + i / 30)[0].float().mean(-1), k) for i in range(3)]
+    change = {k: (v[1] - v[0]).abs().mean() + (v[2] - v[1]).abs().mean() for k, v in seen.items()}
+    assert change[1] < 1.15 * change[4] and (seen[1][0] - seen[4][0]).abs().mean() < 12.0
+
+
+def test_dark_floor_changes_the_colour_of_the_floor_only():
+    scene = SimpleNamespace(backdrop=SimpleNamespace(spawn=SimpleNamespace(size=(1, 2), visual_material=SimpleNamespace(diffuse_color=(0.03, 0.18, 0.3)))), sky=1)
+    dark_floor(scene)
+    assert scene.backdrop.spawn.visual_material.diffuse_color == FLOOR and max(FLOOR) < 0.05 and (scene.backdrop.spawn.size, scene.sky) == ((1, 2), 1)
 
 
 def test_nothing_uses_it_by_itself():
