@@ -1,0 +1,43 @@
+# What world this test runs in. One value fixes a setting; a pair [low, high] draws one for each world.
+# Every setting, its limits and how to run this: docs/SCENARIOS.md. After a change: python tools/scenario.py check FILE
+
+about: "A working day near the coast: strong breeze from ahead and to the right, short steep waves."
+
+wind:                     # Wind. It comes first: the waves, the gusts and the drift of the spray follow from it.
+  speed_ms: 12            # [m/s] Mean wind, 10 m above the water. Times 1.94 gives knots.
+  from_deg: 45            # [degrees] Where it comes from: 0 ahead, 90 right, 180 behind, -90 left, as the boat points at the start.
+  gust_share: 0.15        # [share of the wind] How gusty: 0 is steady, 0.12 open sea, 0.2 rough coast. At 0.12 gusts reach about 1.3 times the mean.
+
+sea:                      # Waves. Left alone, they are the ones this wind raises.
+  fetch_km: 20            # [km] Open water the wind has crossed to get here: 5 to 50 at a coast, over 100 at sea. More makes higher, longer waves.
+  height_m: from_wind     # [m] Height of the larger waves, bottom to top. from_wind: worked out from wind and fetch.
+  period_s: from_wind     # [s] Time between two of the larger waves. from_wind: worked out.
+  from_deg: with_wind     # [degrees] Where the waves come from, counted like the wind. with_wind: from the same side.
+  swell: no               # yes: old waves from far away. They need not fit the wind, so give height_m and period_s.
+
+water:                    # The water as a whole.
+  current_ms: 0           # [m/s] Speed of a steady current that carries boat and waves along.
+  current_to_deg: 0       # [degrees] Where the current goes to (the wind says where it comes from): 0 ahead, 90 right.
+
+air:                      # What is in the air. Not simulated yet.
+  rain_mm_h: 0            # [mm/h] Rain in an hour: 2 is light, 10 heavy, 50 a cloudburst.
+  visibility_km: 50       # [km] How far one can see. Under 1 is fog.
+
+sky:                      # Light. Not simulated yet.
+  clouds_share: 0         # [share of the sky] Share of the sky under cloud.
+  sun_height_deg: 30      # [degrees] How high the sun stands: 0 at the horizon, 90 overhead.
+  sun_from_deg: 0         # [degrees] Where the sun stands, counted like the wind.
+
+boat:                     # Our standard boat, 6 m long, and what it carries.
+  raised_bow: yes         # yes: the high bow, as drawn. no: the low one all policies up to December 2026 were trained with.
+  camera: video           # training: small pictures. video: 1280 x 720 and wide.
+  lidar: yes              # Laser scanner that measures distances.
+  wind_sensor: no         # yes: two more numbers for the policy, the wind as the boat feels it. Policies trained without them cannot run then.
+
+spray:                    # Water thrown up when the bow hits a wave.
+  detail: video           # training: fewer, larger puffs. video: full detail, slower. The lidar sees them; camera pictures do not yet.
+
+run:                      # The test itself.
+  length_s: 60            # [s] How long one run lasts. task: as long as the task always takes.
+  seed: 11                # Start of all random draws. The same number gives the same wind and waves again.
+  weather_changes: no     # PLANNED. yes: wind and waves change during a run.

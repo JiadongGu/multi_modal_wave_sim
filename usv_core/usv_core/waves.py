@@ -17,7 +17,7 @@ water level. A sea knows nothing about boats.
 
 `t` is a number, or an [N] tensor when environments run on separate clocks.
 
-Seas here: SineWaveField (sum of K waves per environment, spectrum.py) and
+Seas here: SineWaveField (sum of K waves per environment, spectrum.py), DriftingSea (the same on a current) and
 FlatWater. A recorded CFD sea, an FFT grid or anything else plugs in by
 implementing the same methods.
 """
@@ -161,6 +161,10 @@ class SineWaveField(WaveField):
         along = xy[..., 0:1] * w.cos_dir[:, None, :] + xy[..., 1:2] * w.sin_dir[:, None, :]  # [N, M, K]
         return w.k[:, None, :] * along - w.omega[:, None, :] * t + w.phase[:, None, :]
 
+    def _turning(self) -> torch.Tensor:
+        """[N, K] how fast the water circles [rad/s]. A current changes how fast waves pass a fixed point (waves.omega), not this."""
+        return self.waves.omega
+
     def height(self, xy, t):
         return (self.waves.amp[:, None, :] * torch.sin(self._phase(xy, t))).sum(-1)
 
@@ -168,7 +172,7 @@ class SineWaveField(WaveField):
         w = self.waves
         psi = self._phase(xyz[..., :2], t)
         z = xyz[..., 2:3].clamp(max=0.0)                                        # [N, M, 1]
-        speed = w.amp[:, None, :] * w.omega[:, None, :] * torch.exp(w.k[:, None, :] * z)  # [N, M, K]
+        speed = w.amp[:, None, :] * self._turning()[:, None, :] * torch.exp(w.k[:, None, :] * z)  # [N, M, K]
         horiz = speed * torch.sin(psi)
         vx = (horiz * w.cos_dir[:, None, :]).sum(-1)
         vy = (horiz * w.sin_dir[:, None, :]).sum(-1)
@@ -180,8 +184,9 @@ class SineWaveField(WaveField):
         psi = self._phase(xyz[..., :2], t)
         sin, cos = torch.sin(psi), torch.cos(psi)
         faded = w.amp[:, None, :] * torch.exp(w.k[:, None, :] * xyz[..., 2:3].clamp(max=0.0))
-        speed = faded * w.omega[:, None, :]
-        rate = speed * w.omega[:, None, :]
+        turning = self._turning()[:, None, :]
+        speed = faded * turning
+        rate = speed * turning
         along = torch.stack([w.cos_dir, w.sin_dir], -1)                          # [N, K, 2]
         flow = torch.cat([(speed * sin) @ along, -(speed * cos).sum(-1, keepdim=True)], -1)
         flow_rate = torch.cat([-(rate * cos) @ along, -(rate * sin).sum(-1, keepdim=True)], -1)
@@ -213,6 +218,42 @@ class SineWaveField(WaveField):
     def _rows(self, rows):
         return SineWaveField.from_components(
             WaveComponents(**{name: getattr(self.waves, name)[rows] for name in self.waves.__dataclass_fields__}))
+
+
+class DriftingSea(SineWaveField):
+    """The same waves on water that moves: a steady current [N, 2] m/s, the same at every depth, carries waves and boats along.
+    waves.omega is how fast each wave passes a fixed point (k times the current faster), so whoever reads `waves` draws it right.
+    `motion` gives the water's own acceleration, as someone drifting with the current would measure it."""
+
+    def __init__(self, cfg=None, num_envs=1, device="cpu", dtype=torch.float32, seed=0, current=None):
+        super().__init__(cfg, num_envs, device, dtype, seed)
+        self.current = torch.zeros(num_envs, 2, device=self.device, dtype=dtype) if current is None else current.clone()
+        self.waves.omega = self.waves.omega + self._carried()
+
+    def _carried(self):
+        w = self.waves
+        return w.k * (self.current[:, :1] * w.cos_dir + self.current[:, 1:] * w.sin_dir)
+
+    def _turning(self):
+        return self.waves.omega - self._carried()
+
+    def velocity(self, xyz, t):
+        return super().velocity(xyz, t) + torch.nn.functional.pad(self.current, (0, 1))[:, None]
+
+    def motion(self, xyz, t):
+        height, pressure, flow, rate = super().motion(xyz, t)
+        return height, pressure, flow + torch.nn.functional.pad(self.current, (0, 1))[:, None], rate
+
+    def resample(self, env_ids=None):
+        """New seas on the current of now: set `current` first."""
+        super().resample(env_ids)
+        ids = slice(None) if env_ids is None else torch.as_tensor(env_ids, device=self.device, dtype=torch.long)
+        self.waves.omega[ids] = self.waves.omega[ids] + self._carried()[ids]
+
+    def _rows(self, rows):
+        view = DriftingSea.__new__(DriftingSea)
+        view.__dict__.update(super()._rows(rows).__dict__, current=self.current[rows])
+        return view
 
 
 class SeaView(WaveField):
