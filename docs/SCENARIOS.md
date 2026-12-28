@@ -1,23 +1,26 @@
 # Scenarios
 
-A scenario is one short file that says what world the boat is tested in: how much wind, which waves, what the boat carries.
-The simulator reads everything about the weather from that file and from nowhere else.
+**See one run** (computer with an NVIDIA card and Isaac Lab, from the `IsaacLab` folder, this repository beside it):
 
-## Run one
+    PYTHONPATH=../multi_modal_wave_sim/usv_core:../multi_modal_wave_sim/usv_lab ./isaaclab.sh -p ../multi_modal_wave_sim/usv_lab/scripts/eval_task.py --task Usv-Float-v0 --policy zero --scenario coastal_breeze --no_camera
 
-Look first (any computer, no graphics card):
+It puts 64 boats with their engines off into a coastal breeze and prints how fast and which way the wind pushes them.
 
-    python tools/scenario.py list
+**Only look** (any computer, from this folder):
+
     python tools/scenario.py show coastal_breeze
 
-Then run it. This needs a computer with an NVIDIA card and Isaac Lab, the simulator this project is built on. `./isaaclab.sh` lies in
-Isaac Lab's folder, `<repo>` is this one:
+A scenario is one short file that says what world the boat is tested in: how much wind, which waves, what the boat carries.
+With a scenario, the simulator takes everything about the weather from that file and from nowhere else.
 
-    ./isaaclab.sh -p <repo>/usv_lab/scripts/eval_task.py --task Usv-Float-v0 --policy zero --scenario coastal_breeze --headless
+## Run
 
-That puts 64 boats in the wind with their engines off and prints how fast and which way they drift. To test a trained driver ("policy")
-instead, name its task and its training folder: `--task Usv-Corridor-SS3-v0 --policy trained --run <folder>`. A `--seed` on the command line
-wins over the one in the file.
+- Another scenario: `--scenario calm`, or a file of your own: `--scenario my_scenario.yaml`. All ready-made ones: `python tools/scenario.py list`.
+- A trained driver ("policy") instead of engines off: name its task and its training folder, for example
+  `--task Usv-Corridor-SS3-v0 --policy trained --run <folder>`.
+- More boats: `--num_envs 512`. A `--seed` on the command line wins over the one in the file.
+- `--no_camera` leaves the boats' cameras out. This test does not look through them, and 64 of them at video size are too much for a card.
+- Isaac Lab is the simulator this project is built on, `isaaclab.sh` its starter. The folders in the command are where the two projects lie.
 
 ## The ready-made ones
 
@@ -65,84 +68,68 @@ that is for training.
 "Pair" means it also takes `[low, high]`.
 
 <!-- settings: written by tools/scenario.py refresh -->
-### wind
-
-Wind. It comes first: the waves, the gusts and the drift of the spray follow from it.
+### wind: comes first: waves, gusts and flying spray follow from it
 
 | Setting | Allowed | Left out | What it means | What reads it | State |
 |---|---|---|---|---|---|
-| `speed_ms` | 0 to 25 m/s; pair | 0 | Mean wind, 10 m above the water. Times 1.94 gives knots. | waves, gusts, push on the boat, spray, wind sensor | WORKS |
-| `from_deg` | -180 to 180 degrees; pair | 0 | Where it comes from: 0 ahead, 90 right, 180 behind, -90 left, as the boat points at the start. | waves, push on the boat, spray, wind sensor | WORKS |
-| `gust_share` | 0 to 0.3 share of the wind; pair | 0.12 | How gusty: 0 is steady, 0.12 open sea, 0.2 rough coast. At 0.12 gusts reach about 1.3 times the mean. | push on the boat, spray, wind sensor | WORKS |
+| `speed_ms` | 0 to 35 m/s; pair | 0 | Mean wind 10 m above the water (12 = 23 knots). 8 is a fresh day, 14 rough for a small boat, 20 a gale, 27 a storm. | waves, gusts, push on the boat, spray, wind sensor | WORKS |
+| `from_deg` | -180 to 180 degrees; pair | 0 | Where it comes from: 0 ahead, 90 right, 180 behind, -90 left. Counted from the way the boat points at the start. | waves, push on the boat, spray, wind sensor | WORKS |
+| `gust_share` | 0 to 0.3; pair | 0.12 | How gusty: 0 steady, 0.12 open sea, 0.2 rough coast. It is the usual swing around the mean, as a share of it: at 0.12 gusts reach about 1.3 times the mean. | push on the boat, spray, wind sensor | WORKS |
 
-### sea
-
-Waves. Left alone, they are the ones this wind raises.
+### sea: the waves; left alone, the ones this wind raises
 
 | Setting | Allowed | Left out | What it means | What reads it | State |
 |---|---|---|---|---|---|
-| `fetch_km` | 2 to 1000 km; pair | 20 | Open water the wind has crossed to get here: 5 to 50 at a coast, over 100 at sea. More makes higher, longer waves. | waves | WORKS |
-| `height_m` | 0 to 6 m or from_wind; pair | from_wind | Height of the larger waves, bottom to top. from_wind: worked out from wind and fetch. | waves | WORKS |
-| `period_s` | 1 to 20 s or from_wind; pair | from_wind | Time between two of the larger waves. from_wind: worked out. | waves | WORKS |
-| `from_deg` | -180 to 180 degrees or with_wind; pair | with_wind | Where the waves come from, counted like the wind. with_wind: from the same side. | waves | WORKS |
-| `swell` | yes or no | no | yes: old waves from far away. They need not fit the wind, so give height_m and period_s. | waves | WORKS |
+| `fetch_km` | 2 to 1000 km; pair | 20 | Open water the wind has crossed: 5-50 at a coast, 100+ at sea. More of it makes higher and longer waves. If height_m is a number, that number only has to fit it. | waves | WORKS |
+| `height_m` | 0 to 6 m or from_wind; pair | from_wind | Height of the larger waves; from_wind: worked out. From the bottom to the top, the mean of the highest third ("significant height"). A number has to fit the wind within a factor of 1.5. | waves | WORKS |
+| `period_s` | 1 to 20 s or from_wind; pair | from_wind | Time between two larger waves; from_wind: worked out. A number needs a number for height_m too. | waves | WORKS |
+| `from_deg` | -180 to 180 degrees or with_wind; pair | with_wind | Where the waves come from; with_wind: as the wind. Counted like the wind. | waves | WORKS |
+| `swell` | yes or no | no | Yes: old waves from far away, whatever the wind. They need numbers for height_m and period_s. | waves | WORKS |
 
-### water
-
-The water as a whole.
+### water: the water as a whole
 
 | Setting | Allowed | Left out | What it means | What reads it | State |
 |---|---|---|---|---|---|
-| `current_ms` | 0 to 3 m/s; pair | 0 | Speed of a steady current that carries boat and waves along. | forces of the water, waves, spray | WORKS |
-| `current_to_deg` | -180 to 180 degrees; pair | 0 | Where the current goes to (the wind says where it comes from): 0 ahead, 90 right. | forces of the water, waves, spray | WORKS |
+| `current_ms` | 0 to 3 m/s; pair | 0 | Steady current that carries boat and waves along. Scripted traffic boats ignore it. | forces of the water, waves, spray | WORKS |
+| `current_to_deg` | -180 to 180 degrees; pair | 0 | Where the current goes TO: 0 ahead, 90 right. The wind says where it comes from, a current where it goes: that is how sailors say it. | forces of the water, waves, spray | WORKS |
 
-### air
-
-What is in the air. Not simulated yet.
+### air: what is in the air
 
 | Setting | Allowed | Left out | What it means | What reads it | State |
 |---|---|---|---|---|---|
-| `rain_mm_h` | 0 to 100 mm/h; pair | 0 | Rain in an hour: 2 is light, 10 heavy, 50 a cloudburst. | camera, lidar, sky | PLANNED |
-| `visibility_km` | 0.05 to 50 km; pair | 50 | How far one can see. Under 1 is fog. | camera, lidar, sky | PLANNED |
+| `rain_mm_h` | 0 to 100 mm/h; pair | 0 | Rain: 2 light, 10 heavy, 50 a cloudburst. | camera, lidar, sky | PLANNED |
+| `visibility_km` | 0.05 to 50 km; pair | 50 | How far one can see; under 1 is fog. | camera, lidar, sky | PLANNED |
 
-### sky
-
-Light. Not simulated yet.
+### sky: the light
 
 | Setting | Allowed | Left out | What it means | What reads it | State |
 |---|---|---|---|---|---|
-| `clouds_share` | 0 to 1 share of the sky; pair | 0 | Share of the sky under cloud. | light, camera | PLANNED |
-| `sun_height_deg` | 0 to 90 degrees; pair | 30 | How high the sun stands: 0 at the horizon, 90 overhead. | light, camera, glare | PLANNED |
+| `clouds_share` | 0 to 1; pair | 0 | Share of the sky under cloud, 0 to 1. | light, camera | PLANNED |
+| `sun_height_deg` | 0 to 90 degrees; pair | 30 | Height of the sun: 0 horizon, 90 overhead. | light, camera, glare | PLANNED |
 | `sun_from_deg` | -180 to 180 degrees; pair | 0 | Where the sun stands, counted like the wind. | light, camera, glare | PLANNED |
 
-### boat
-
-Our standard boat, 6 m long, and what it carries.
+### boat: our standard boat, 6 m long, and what it carries
 
 | Setting | Allowed | Left out | What it means | What reads it | State |
 |---|---|---|---|---|---|
-| `raised_bow` | yes or no | no | yes: the high bow, as drawn. no: the low one all policies up to December 2026 were trained with. | forces of the water, spray | WORKS |
-| `camera` | off, training, video | off | training: small pictures. video: 1280 x 720 and wide. | the boat's camera | WORKS |
+| `raised_bow` | yes or no | no | Yes: high bow, as drawn; no: the old low one. Every policy up to December 2026 was trained with the low one. | forces of the water, spray | WORKS |
+| `camera` | off, training, video | off | Off, training (small pictures) or video (1280 x 720). video is for at most 16 boats. | the boat's camera | WORKS |
 | `lidar` | yes or no | yes | Laser scanner that measures distances. | the boat's lidar | WORKS |
-| `wind_sensor` | yes or no | no | yes: two more numbers for the policy, the wind as the boat feels it. Policies trained without them cannot run then. | what the policy sees | WORKS |
+| `wind_sensor` | yes or no | no | Yes: the policy also gets the wind the boat feels. Two more numbers in what it sees, so a policy trained without them cannot run with it. | what the policy sees | WORKS |
 
-### spray
-
-Water thrown up when the bow hits a wave.
+### spray: what flies when the bow hits a wave
 
 | Setting | Allowed | Left out | What it means | What reads it | State |
 |---|---|---|---|---|---|
-| `detail` | off, training, video | off | training: fewer, larger puffs. video: full detail, slower. The lidar sees them; camera pictures do not yet. | lidar | WORKS |
+| `detail` | off, training, video | off | Water thrown up by the bow: off, training or video. training has fewer, larger puffs, video the full detail. The lidar sees them; camera pictures do not show them yet. | lidar | WORKS |
 
-### run
-
-The test itself.
+### run: the test itself
 
 | Setting | Allowed | Left out | What it means | What reads it | State |
 |---|---|---|---|---|---|
-| `length_s` | 1 to 3600 s or task | task | How long one run lasts. task: as long as the task always takes. | end of a run | WORKS |
-| `seed` | 0 to 2147483647 | 0 | Start of all random draws. The same number gives the same wind and waves again. | wind, waves, spray, task | WORKS |
-| `weather_changes` | yes or no | no | yes: wind and waves change during a run. | wind, waves | PLANNED |
+| `length_s` | 1 to 3600 s or task | task | Length of one run; task: as long as the task takes. | end of a run | WORKS |
+| `seed` | 0 to 2147483647 | 0 | Same number, same wind and waves again. | wind, waves, spray, task | WORKS |
+| `weather_changes` | yes or no | no | Yes: wind and waves change during a run. | wind, waves | PLANNED |
 <!-- end settings -->
 
 ## For agents and programs

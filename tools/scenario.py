@@ -36,10 +36,10 @@ def settings() -> str:
     """Every setting as tables for the guide."""
     out = []
     for g, title in sc.GROUPS.items():
-        out += [f"### {g}", "", title, "", "| Setting | Allowed | Left out | What it means | What reads it | State |", "|---|---|---|---|---|---|"]
+        out += [f"### {g}: {title}", "", "| Setting | Allowed | Left out | What it means | What reads it | State |", "|---|---|---|---|---|---|"]
         for r in rows(g):
             may = sc.allowed(r) + ("; pair" if r.span else "")
-            out.append(f"| `{r.key}` | {may} | {sc.show_value(r.default)} | {r.means} | {r.reads} | {r.state} |")
+            out.append(f"| `{r.key}` | {may} | {sc.show_value(r.default)} | {r.full} | {r.reads} | {r.state} |")
         out.append("")
     return "\n".join(out).rstrip()
 
@@ -56,12 +56,12 @@ def guide(text: str) -> str:
 def explain(word: str) -> int:
     w = word.lower()
     hits = [r for r in sc.TABLE.values() if w in (r.name, r.key, r.group)] or [
-        r for r in sc.TABLE.values() if w.rstrip("s") in f"{r.name} {r.means}".lower()]
+        r for r in sc.TABLE.values() if w.rstrip("s") in f"{r.name} {r.full}".lower()]
     if not hits:
         print(f"Nothing about {word}.{sc._nearest(word, [r.key for r in sc.TABLE.values()] + list(sc.GROUPS))}")
         return 1
     for r in hits:
-        print(f"{r.name}  ({r.state}{'' if r.state == sc.WORKS else ': not simulated yet, leave it at its default'})\n  {r.means}\n  Allowed: {sc.allowed(r)}"
+        print(f"{r.name}  ({r.state}{'' if r.state == sc.WORKS else ': not simulated yet, leave it at its default'})\n  {r.full}\n  Allowed: {sc.allowed(r)}"
               f"{', or a pair [low, high]' if r.span else ''}. Left out: {sc.show_value(r.default)}.\n  Read by: {r.reads}.\n")
     return 0
 

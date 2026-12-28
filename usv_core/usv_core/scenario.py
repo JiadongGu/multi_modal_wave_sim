@@ -30,7 +30,7 @@ FOG_KM, FOG_WIND = 1.0, 10.0
 @dataclass(frozen=True)
 class Row:
     """One setting. low, high: the allowed numbers, None if it only takes words. words: what may stand there instead of a number.
-    span: may be a pair [low, high]."""
+    span: may be a pair [low, high]. means goes into the files, so it is short; more follows it in the guide and in `explain`."""
     name: str
     default: object
     means: str
@@ -41,6 +41,12 @@ class Row:
     words: tuple[str, ...] = ()
     span: bool = False
     state: str = WORKS
+    more: str = ""
+
+    @property
+    def full(self) -> str:
+        """means and more, as sentences."""
+        return f"{self.means[0].upper()}{self.means[1:]}. {self.more}".strip()
 
     @property
     def group(self) -> str:
@@ -56,53 +62,54 @@ class Row:
 
 
 GROUPS = {
-    "wind": "Wind. It comes first: the waves, the gusts and the drift of the spray follow from it.",
-    "sea": "Waves. Left alone, they are the ones this wind raises.",
-    "water": "The water as a whole.",
-    "air": "What is in the air. Not simulated yet.",
-    "sky": "Light. Not simulated yet.",
-    "boat": "Our standard boat, 6 m long, and what it carries.",
-    "spray": "Water thrown up when the bow hits a wave.",
-    "run": "The test itself.",
+    "wind": "comes first: waves, gusts and flying spray follow from it",
+    "sea": "the waves; left alone, the ones this wind raises",
+    "water": "the water as a whole",
+    "air": "what is in the air",
+    "sky": "the light",
+    "boat": "our standard boat, 6 m long, and what it carries",
+    "spray": "what flies when the bow hits a wave",
+    "run": "the test itself",
 }
 _ANGLE = dict(unit="degrees", low=-180.0, high=180.0, span=True)
 TABLE = {r.name: r for r in [
-    Row("wind.speed_ms", 0.0, "Mean wind, 10 m above the water. Times 1.94 gives knots.", "waves, gusts, push on the boat, spray, wind sensor",
-        "m/s", 0.0, 25.0, span=True),
-    Row("wind.from_deg", 0.0, "Where it comes from: 0 ahead, 90 right, 180 behind, -90 left, as the boat points at the start.",
-        "waves, push on the boat, spray, wind sensor", **_ANGLE),
-    Row("wind.gust_share", 0.12, "How gusty: 0 is steady, 0.12 open sea, 0.2 rough coast. At 0.12 gusts reach about 1.3 times the mean.",
-        "push on the boat, spray, wind sensor", "share of the wind", 0.0, 0.3, span=True),
-    Row("sea.fetch_km", 20.0, "Open water the wind has crossed to get here: 5 to 50 at a coast, over 100 at sea. More makes higher, longer waves.",
-        "waves", "km", 2.0, 1000.0, span=True),
-    Row("sea.height_m", "from_wind", "Height of the larger waves, bottom to top. from_wind: worked out from wind and fetch.", "waves",
-        "m", 0.0, 6.0, ("from_wind",), span=True),
-    Row("sea.period_s", "from_wind", "Time between two of the larger waves. from_wind: worked out.", "waves", "s", 1.0, 20.0, ("from_wind",), span=True),
-    Row("sea.from_deg", "with_wind", "Where the waves come from, counted like the wind. with_wind: from the same side.", "waves",
-        words=("with_wind",), **_ANGLE),
-    Row("sea.swell", False, "yes: old waves from far away. They need not fit the wind, so give height_m and period_s.", "waves"),
-    Row("water.current_ms", 0.0, "Speed of a steady current that carries boat and waves along.", "forces of the water, waves, spray", "m/s", 0.0, 3.0,
-        span=True),
-    Row("water.current_to_deg", 0.0, "Where the current goes to (the wind says where it comes from): 0 ahead, 90 right.",
-        "forces of the water, waves, spray", **_ANGLE),
-    Row("air.rain_mm_h", 0.0, "Rain in an hour: 2 is light, 10 heavy, 50 a cloudburst.", "camera, lidar, sky", "mm/h", 0.0, 100.0, span=True,
+    Row("wind.speed_ms", 0.0, "mean wind 10 m above the water (12 = 23 knots)", "waves, gusts, push on the boat, spray, wind sensor",
+        "m/s", 0.0, 35.0, span=True, more="8 is a fresh day, 14 rough for a small boat, 20 a gale, 27 a storm."),
+    Row("wind.from_deg", 0.0, "where it comes from: 0 ahead, 90 right, 180 behind, -90 left",
+        "waves, push on the boat, spray, wind sensor", more="Counted from the way the boat points at the start.", **_ANGLE),
+    Row("wind.gust_share", 0.12, "how gusty: 0 steady, 0.12 open sea, 0.2 rough coast", "push on the boat, spray, wind sensor",
+        "", 0.0, 0.3, span=True, more="It is the usual swing around the mean, as a share of it: at 0.12 gusts reach about 1.3 times the mean."),
+    Row("sea.fetch_km", 20.0, "open water the wind has crossed: 5-50 at a coast, 100+ at sea", "waves", "km", 2.0, 1000.0, span=True,
+        more="More of it makes higher and longer waves. If height_m is a number, that number only has to fit it."),
+    Row("sea.height_m", "from_wind", "height of the larger waves; from_wind: worked out", "waves", "m", 0.0, 6.0, ("from_wind",), span=True,
+        more="From the bottom to the top, the mean of the highest third (\"significant height\"). A number has to fit the wind within a factor of 1.5."),
+    Row("sea.period_s", "from_wind", "time between two larger waves; from_wind: worked out", "waves", "s", 1.0, 20.0, ("from_wind",), span=True,
+        more="A number needs a number for height_m too."),
+    Row("sea.from_deg", "with_wind", "where the waves come from; with_wind: as the wind", "waves", words=("with_wind",),
+        more="Counted like the wind.", **_ANGLE),
+    Row("sea.swell", False, "yes: old waves from far away, whatever the wind", "waves", more="They need numbers for height_m and period_s."),
+    Row("water.current_ms", 0.0, "steady current that carries boat and waves along", "forces of the water, waves, spray", "m/s", 0.0, 3.0,
+        span=True, more="Scripted traffic boats ignore it."),
+    Row("water.current_to_deg", 0.0, "where the current goes TO: 0 ahead, 90 right", "forces of the water, waves, spray",
+        more="The wind says where it comes from, a current where it goes: that is how sailors say it.", **_ANGLE),
+    Row("air.rain_mm_h", 0.0, "rain: 2 light, 10 heavy, 50 a cloudburst", "camera, lidar, sky", "mm/h", 0.0, 100.0, span=True, state=PLANNED),
+    Row("air.visibility_km", 50.0, "how far one can see; under 1 is fog", "camera, lidar, sky", "km", 0.05, 50.0, span=True, state=PLANNED),
+    Row("sky.clouds_share", 0.0, "share of the sky under cloud, 0 to 1", "light, camera", "", 0.0, 1.0, span=True, state=PLANNED),
+    Row("sky.sun_height_deg", 30.0, "height of the sun: 0 horizon, 90 overhead", "light, camera, glare", "degrees", 0.0, 90.0, span=True,
         state=PLANNED),
-    Row("air.visibility_km", 50.0, "How far one can see. Under 1 is fog.", "camera, lidar, sky", "km", 0.05, 50.0, span=True, state=PLANNED),
-    Row("sky.clouds_share", 0.0, "Share of the sky under cloud.", "light, camera", "share of the sky", 0.0, 1.0, span=True, state=PLANNED),
-    Row("sky.sun_height_deg", 30.0, "How high the sun stands: 0 at the horizon, 90 overhead.", "light, camera, glare", "degrees", 0.0, 90.0, span=True,
-        state=PLANNED),
-    Row("sky.sun_from_deg", 0.0, "Where the sun stands, counted like the wind.", "light, camera, glare", state=PLANNED, **_ANGLE),
-    Row("boat.raised_bow", False, "yes: the high bow, as drawn. no: the low one all policies up to December 2026 were trained with.",
-        "forces of the water, spray"),
-    Row("boat.camera", "off", "training: small pictures. video: 1280 x 720 and wide.", "the boat's camera", words=("off", "training", "video")),
-    Row("boat.lidar", True, "Laser scanner that measures distances.", "the boat's lidar"),
-    Row("boat.wind_sensor", False, "yes: two more numbers for the policy, the wind as the boat feels it. Policies trained without them cannot run then.",
-        "what the policy sees"),
-    Row("spray.detail", "off", "training: fewer, larger puffs. video: full detail, slower. The lidar sees them; camera pictures do not yet.",
-        "lidar", words=("off", "training", "video")),
-    Row("run.length_s", "task", "How long one run lasts. task: as long as the task always takes.", "end of a run", "s", 1.0, 3600.0, ("task",)),
-    Row("run.seed", 0, "Start of all random draws. The same number gives the same wind and waves again.", "wind, waves, spray, task", "", 0, 2**31 - 1),
-    Row("run.weather_changes", False, "yes: wind and waves change during a run.", "wind, waves", state=PLANNED),
+    Row("sky.sun_from_deg", 0.0, "where the sun stands, counted like the wind", "light, camera, glare", state=PLANNED, **_ANGLE),
+    Row("boat.raised_bow", False, "yes: high bow, as drawn; no: the old low one", "forces of the water, spray",
+        more="Every policy up to December 2026 was trained with the low one."),
+    Row("boat.camera", "off", "off, training (small pictures) or video (1280 x 720)", "the boat's camera", words=("off", "training", "video"),
+        more="video is for at most 16 boats."),
+    Row("boat.lidar", True, "laser scanner that measures distances", "the boat's lidar"),
+    Row("boat.wind_sensor", False, "yes: the policy also gets the wind the boat feels", "what the policy sees",
+        more="Two more numbers in what it sees, so a policy trained without them cannot run with it."),
+    Row("spray.detail", "off", "water thrown up by the bow: off, training or video", "lidar", words=("off", "training", "video"),
+        more="training has fewer, larger puffs, video the full detail. The lidar sees them; camera pictures do not show them yet."),
+    Row("run.length_s", "task", "length of one run; task: as long as the task takes", "end of a run", "s", 1.0, 3600.0, ("task",)),
+    Row("run.seed", 0, "same number, same wind and waves again", "wind, waves, spray, task", "", 0, 2**31 - 1),
+    Row("run.weather_changes", False, "yes: wind and waves change during a run", "wind, waves", state=PLANNED),
 ]}
 
 
@@ -261,6 +268,11 @@ def parse(text: str, where: str = "scenario") -> Scenario:
     return from_dict(data, where)
 
 
+def usv_bow(s: Scenario) -> str:
+    """What the environment variable USV_BOW must be before usv_lab.tasks is imported, where the hull is chosen."""
+    return "raised" if s.boat.raised_bow else "low"
+
+
 def names() -> list[str]:
     return sorted(p.stem for p in FOLDER.glob("*.yaml"))
 
@@ -378,18 +390,21 @@ def show_value(v) -> str:
     return v if isinstance(v, str) else _num(v)
 
 
+def comment(r: Row) -> str:
+    """What a file says beside a setting: at most 90 characters (a test counts them)."""
+    return f"{'PLANNED, not simulated yet: ' if r.state == PLANNED else ''}{f'[{r.unit}] ' if r.unit else ''}{r.means}"
+
+
 def to_yaml(s: Scenario) -> str:
     """The file of a scenario, comments and all."""
-    lines = ["# What world this test runs in. One value fixes a setting; a pair [low, high] draws one for each world.",
-             "# Every setting, its limits and how to run this: docs/SCENARIOS.md. After a change: python tools/scenario.py check FILE",
-             "", f'about: {_quoted(s.about)}']
+    lines = ["# What world this test runs in. One value, or [low, high]: one draw for each world.",
+             "# More: docs/SCENARIOS.md. After a change: python tools/scenario.py check FILE",
+             "", f"about: {_quoted(s.about)}"]
     for g, title in GROUPS.items():
-        lines += ["", f"{g}:{' ' * (26 - len(g) - 1)}# {title}"]
+        lines += ["", f"{g + ':':<26}# {title}"]
         for r in TABLE.values():
             if r.group == g:
-                left = f"  {r.key}: {show_value(s.get(r.name))}"
-                note = f"[{r.unit}] {r.means}" if r.unit else r.means
-                lines.append(f"{left:<26}# {'PLANNED. ' if r.state == PLANNED and g not in ('air', 'sky') else ''}{note}")
+                lines.append(f"{f'  {r.key}: {show_value(s.get(r.name))}':<26}# {comment(r)}")
     return "\n".join(lines) + "\n"
 
 
@@ -412,7 +427,7 @@ def schema() -> dict:
             kind = kinds[0] if len(kinds) == 1 else {"anyOf": kinds}
         if r.state == PLANNED:
             kind = {"const": r.default}
-        return {**kind, "default": r.default, "description": f"{r.means}{f' Unit: {r.unit}.' if r.unit else ''}{' PLANNED: only the default is accepted.' if r.state == PLANNED else ''}"}
+        return {**kind, "default": r.default, "description": f"{r.full}{f' Unit: {r.unit}.' if r.unit else ''}{' PLANNED: only the default is accepted.' if r.state == PLANNED else ''}"}
     return {"$schema": "https://json-schema.org/draft/2020-12/schema", "title": "Scenario", "type": "object", "additionalProperties": False,
             "properties": {"about": {"type": "string", "description": "One line: what this scenario is for."},
                            **{g: {"type": ["object", "null"], "description": title, "additionalProperties": False,

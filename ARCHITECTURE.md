@@ -25,7 +25,10 @@ CLAUDE.md              commands, context files, rules for agents
 PROGRESS.md            current state, next steps, results table (read first when resuming)
 PLAN.md                Tim's asks as a checklist, sections A-G
 DECISIONS.md           settled choices (date, decision, why, rejected)
+README.md              what this is, for newcomers; points to docs/SCENARIOS.md
+scenarios/             one YAML file per scenario: what world a test runs in (docs/SCENARIOS.md)
 docs/
+  SCENARIOS.md         how to run, write and check a scenario; its tables are written by tools/scenario.py refresh
   HARNESS_PLAN.md      task-harness design (layers, D1-D5, phases P0-P5) + T1/T2 result tables
   ISAAC_TEST_PLAN.md   GPU checks by section (A-J); check_* / bench_core* scripts print against it
   LAB_PROTOCOL.md      lab machine rules: health logger, hardening, runq rules, failing CPU core
@@ -51,6 +54,7 @@ tools/
   dashboard/           server.py (read-only page on :8770), doctor.py (setup check), static/, tests
   lab/                 health.py, netwatch.py, postmortem.py, watch.sh, install_user.sh, admin_hardening.sh, tests
   team/                team.py (work orders, gate, verdict, merge), sectors.json (one owner per file), tests
+  scenario.py          list, show, check, explain scenarios; JSON Schema; refresh the generated comments and tables. No Isaac, no GPU
   wandb_sync.py        mirrors lab skrl runs to W&B from the Mac
   analysis/            drift_vs_velocity.py (Mac: wave drift vs held velocity, SS3-5) + drift_summary_*.csv;
                        encounter_fairness.py (Mac: unavoidable T2 traffic encounters) + encounter_summary_*.csv
@@ -107,8 +111,11 @@ Every tensor has a leading batch dim N (one row per env). `__init__.py` re-expor
 | conventions.py | `BodyState`, `Wrench`, `quat_to_matrix`, `body_to_world`, `world_to_body`, `wxyz_to_xyzw`, `xyzw_to_wxyz` | Frames, units, quaternion order (section 7); state in, wrench out |
 | constants.py | `GRAVITY`, `WATER_DENSITY_FRESH/SALT` | Same values as the extension's globals.py |
 | spectrum.py | `pierson_moskowitz`, `jonswap`, `cos2s_spreading`, `SeaCfg`, `WaveComponents`, `sample_components` | Spectrum -> K waves per env (default 32, JONSWAP gamma 3.3, band 0.6-3 omega_p) |
-| waves.py | `WaveField` (socket), `FlatWater`, `SineWaveField`, `SeaView` | height / velocity / slope at points, per env; `motion`: height, pressure height, velocity and its rate in one call; `select(rows)` gives a `SeaView` (row j answers with world rows[j]) |
+| waves.py | `WaveField` (socket), `FlatWater`, `SineWaveField`, `DriftingSea` (the same on a steady current), `SeaView` | height / velocity / slope at points, per env; `motion`: height, pressure height, velocity and its rate in one call; `select(rows)` gives a `SeaView` (row j answers with world rows[j]) |
 | seastate.py | `sea_state`, `code_of`, `steepness`, `check_steepness` | WMO codes (heights) + NATO modal periods (USNA EN400 Table 8.1; open ocean, mostly swell) -> `SeaCfg`; `period="wind"`: fetch-limited wind sea, Tp from each world's Hs at ECKV steepness (`WIND_STEEPNESS` 1/30-1/19), 48 waves to 5 x omega_p (harbour chop); Froude `scale=` |
+| scenario.py | `TABLE` (`Row`: name, unit, range, default, meaning, readers, WORKS or PLANNED), `Scenario` (frozen), `load`, `parse`, `to_yaml`, `contradictions`, `summary`, `schema`, `usv_bow`, `ScenarioError` | A scenario file and everything that is checked about it. The files' comments, the guide and the schema come from `TABLE`; a PLANNED setting other than its default is refused |
+| weather.py | `Weather(scenario, num_worlds)` (`sea`, `wind`, `resample(ids)`), `Wind` (`at(points, t, height)`), `fetch_sea`, `wind_speed`, `period_of`, `profile` | Wind first, sea from it (JONSWAP fetch law, both ways); log profile; gusts: 8 sines of 30-600 m carried by the wind; its own random numbers, so the sea's stay as they are |
+| windage.py | `WindageCfg`, `Windage(geometry, wind)` (`felt`, `wrench`) | Wind push, heel and turning moment on the drawn ASV: Blendermann 1994, row "speed boat"; only in the `Composite` when the scenario has wind |
 | hull.py | `HullCfg`, `HullGeometry`, `ColumnBuoyancy` (`slanted=True`, used with added mass: full volume at any tilt) | Hull as vertical columns (shape `wigley`, `box`, `wedge` for drop tests, or `planing`: V bottom of constant deadrise, cut-off stern, rounded bow, drawn by assets.py; `chine`, `keel_rise`, `breadth` give its lines; `a2`: fuller Wigley ends as in Journee's models, not drawn by assets.py); mass from displacement; inertia from gyration radii; buoyancy + wave-slope force per column. `HullCfg.bow_freeboard` (default None: flat deck) raises the deck from midship to the stem; reserve buoyancy only, mass and drag unchanged |
 | damping.py | `DampingCfg`, `derived_coefficients`, `HydroDamping` | Linear + quadratic body-frame damping relative to the water, scaled by wet fraction; coefficients from the bounding box; step-stable form tau = -k nu / (1 + k dt / m). A `planing` hull's surge drag is skin friction (ITTC 1957) instead of the box |
 | added_mass.py | `AddedMassCfg`, `AddedMass`, `without_heave_pitch`, `section_coefficients`, `pile_up`, `ellipsoid_ratios` | Off by default. Wraps the other force models and adds heave and pitch added mass, radiation damping (2D sources per section at the hull's heave frequency, with one time lag), slams (momentum theory with pile-up, entering only) and the fading of wave pressure with depth; solves (M + A) a = forces and returns the wrench that gives an engine with mass M that acceleration. Replaces damping.py's heave and pitch drag. Keeps memory: one call per physics step. `AddedMassCfg(planing=PlaningCfg())` adds planing.py |
@@ -161,6 +168,11 @@ Some cross-check against `exts/` when it imports (test_hull, test_damping, test_
   Tp 5-9 s, thruster 1 kN per screw, lidar on, `recenter_radius` 10 m, `capsize_up_z` 0.2, drawn water off.
   Sub-configs there: `TankerCfg` (60 m Wigley, 25 kN/screw, 3 m/s, offset 25 m to port), `TrafficCfg` (12 m
   workboats, 4 slots, 2-4 used, kinds, t_meet, cpa, speeds, `levels` for curriculum).
+- Scenario: `cfg.scenario` (None: nothing of this exists, every number as before). `with_scenario(cfg, s, camera=True)` in
+  usv_manager_env_cfg.py puts a task into a scenario: seed, length, sensors, start heading 0 (its angles count from there), no sea curriculum. The env then
+  builds `env.weather` (its sea is `env.sea`), `env.windage` (a part of the force `Composite`) and `env.spray` (a `SprayCloud`, stepped once per policy
+  step before the scan, seen by the lidar; camera pictures do not show it). `resample_sea` draws new weather. `boat.raised_bow` is `USV_BOW`: set it from
+  `usv_bow(s)` before importing the tasks. The push acts on the ego only; scripted traffic feels neither wind nor current.
 - Scene `UsvSceneCfg` (tasks/usv_env_cfg.py): ego hull `HULL` (Wigley 6.10 x 2.72 m, draft 0.60, freeboard 0.40,
   columns 8x4), `TANKER`, `TRAFFIC` hulls; IMU at the deck; `top_cam` 128x96 rgb + depth; dome + sun; backdrop.
   Hull bodies have no collision shape. The ego is drawn as our standard ASV (asv.py). `USV_HULL_VISUAL=asv|asv_full|wigley|box`
@@ -256,7 +268,8 @@ tasks/timing.py, assets.py (`wigley_usd`), asv.py / asv_mesh.py (the standard bo
 ### 4.4 Scripts (usv_lab/scripts/, run with `./isaaclab.sh -p <repo>/usv_lab/scripts/<x>.py`)
 
 - eval_task.py: fixed-seed eval, one episode per boat; `--task --policy trained|zero|random|autopilot --run
-  --checkpoint --sea_state --num_envs 64 --seed 11 --out`. Prints `EVAL RESULT <task> <policy>: success X % ...`,
+  --checkpoint --sea_state --num_envs 64 --seed 11 --out`, `--scenario NAME|FILE [--no_camera]` (also in video_transit.py and watch_policy.py;
+  docs/SCENARIOS.md). `Usv-Float-v0 --policy zero` reports how the boats drift. Prints `EVAL RESULT <task> <policy>: success X % ...`,
   writes JSON to `<run>/eval`. `autopilot` = SlotKeeper (Refuel) or TransitPilot (Transit). Success rules: its
   docstring (eval_task.py:6-17).
 - watch_policy.py: viewer playing the newest checkpoint, reloads every `--reload_s`; keys C (free camera), N (next
@@ -393,6 +406,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-28: Scenarios: scenario.py, weather.py, windage.py, scenarios/, tools/scenario.py, docs/SCENARIOS.md, `with_scenario`. One file says what world a test runs in; wind, gusts, the sea they raise, current, the push on the boat, spray (lidar) and sensors read it. Off without a scenario. `SprayCloud.step(wind=)` also takes a function of place and time; the fetch law moved from water_look.py to weather.py.
 - 2026-12-27: asv.py, asv_mesh.py, tools/make_asv.py: our standard boat, an unmanned vehicle with one hull, drawn on the physics' Wigley hull (within 3 cm up to the deck line). It is the default picture of the ego (`USV_HULL_VISUAL=asv`; `asv_full` in the video scripts; "wigley" and "box" stay). Motion: 29 of 29 result numbers of a 512-boat corridor test the same with either picture (SS4 and SS5 wind seas). Sensors stand in one table, `asv.SENSORS`, and every task mounts them from it, except the lidars of 13 corridor tasks at 0.6 and 1.0 m, kept for their old policies (`asv.OLD_LIDAR_HEIGHTS`); the boat's camera went from 1.40 to 1.55 m above the water. `boat_camera(video=True)`, optional `aft_cam`. SprayCloud given this hull stops spray at the drawn shape: over three rides in SS4 none of 14 million balls lay in the drawn hull, 0.15-0.59 % did with the plain Wigley.
 - 2026-12-27: `USV_BOW=raised` floats the ego on the raised bow (0.97 m); default low as before, because old policies' tests move: corridor SS4-L14, 2 seeds x 512 boats, success 37.6 -> 39.5 % in SS4 wind seas (136 boats lost, 155 won: 1.1 standard errors) and 25.7 -> 22.7 % in SS5 (130 lost, 99 won: 2.0). Nothing was trained on it yet.
 - 2026-12-27: cost of the drawn ASV at 2,048 boats (RTX 4090, bench.py, water not drawn, nothing else on the card): 37.1 against 37.5 ms a step without cameras; with the 128x96 cameras 217 against 158 ms (+38 %), the full mesh 226. The camera now sees the boat, and that is what costs: with the boat out of the picture the same light boat takes 161 ms, and the old yellow shape takes 224 once the camera looks down on it (31 % of the picture; the ASV's bow is 15 %; at 67 %, 281). Ruled out: triangles (10,000: 216), parts and materials per boat (17 meshes: 223, beside another program), no material 213, one colour for all 204, fully matt 219, hull alone 199.

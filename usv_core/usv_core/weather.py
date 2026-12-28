@@ -103,7 +103,7 @@ class Wind:
         the points' own z over the mean water level: for something that floats up and down with it."""
         points = points.to(self.dtype)
         mean = self.speed[:, None] * profile(points[..., 2] if height is None else points.new_full(points.shape[:2], height))
-        rate = (self._k * self.toward[:, None]).sum(-1).double() * self.speed[:, None]                      # [N, K] rad/s
+        rate = (self._k.double() * self.toward[:, None]).sum(-1) * self.speed[:, None]                      # [N, K] rad/s
         t = t.double()[:, None] if torch.is_tensor(t) and t.dim() == 1 else t
         carried = torch.remainder(self._phase - (rate * t)[..., None], 2 * math.pi).to(self.dtype)          # double: t may be hours
         swing = torch.sin((points[..., :2] @ self._k.transpose(1, 2))[..., None] + carried[:, None]).sum(2)              # [N, M, 2]
