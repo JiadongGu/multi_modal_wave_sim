@@ -97,20 +97,31 @@ class Wind:
         left = torch.stack([-toward[:, 1], toward[:, 0]], -1)
         self._k[ids] = (2 * math.pi / length)[..., None] * (torch.cos(off)[..., None] * toward[:, None] + torch.sin(off)[..., None] * left[:, None])
         self._phase[ids] = 2 * math.pi * torch.rand(n, GUSTS, 2, **kw).double()
+        self._prepare()
+
+    def _prepare(self) -> None:
+        """What `at` needs every time and only a new wind changes: it is asked four times a step."""
+        self._rate = ((self._k.double() * self.toward[:, None]).sum(-1) * self.speed[:, None])[..., None]                  # [N, K, 1] rad/s
+        self._kt = self._k.transpose(1, 2)
+        self._swing = (self.share * self.speed * math.sqrt(2.0 / GUSTS))[:, None, None]
+        self._x, self._y = self.toward[:, None, 0], self.toward[:, None, 1]
+        self._factor = {}                                                                                                   # wind at a height / at 10 m
 
     def at(self, points: torch.Tensor, t, height: float | None = None) -> torch.Tensor:
         """[N, M, 3] wind [m/s] at points [N, M, 3] at time t (a number or [N]). height: metres over the water there, instead of
         the points' own z over the mean water level: for something that floats up and down with it."""
         points = points.to(self.dtype)
-        mean = self.speed[:, None] * profile(points[..., 2] if height is None else points.new_full(points.shape[:2], height))
-        rate = (self._k.double() * self.toward[:, None]).sum(-1) * self.speed[:, None]                      # [N, K] rad/s
-        t = t.double()[:, None] if torch.is_tensor(t) and t.dim() == 1 else t
-        carried = torch.remainder(self._phase - (rate * t)[..., None], 2 * math.pi).to(self.dtype)          # double: t may be hours
-        swing = torch.sin((points[..., :2] @ self._k.transpose(1, 2))[..., None] + carried[:, None]).sum(2)              # [N, M, 2]
-        swing = swing * (self.share * self.speed * math.sqrt(2.0 / GUSTS))[:, None, None]
+        if height is None:
+            mean = self.speed[:, None] * profile(points[..., 2])
+        else:
+            if height not in self._factor:
+                self._factor[height] = self.speed[:, None] * profile(torch.tensor(height, device=self.device, dtype=self.dtype))
+            mean = self._factor[height]
+        t = t.double()[:, None, None] if torch.is_tensor(t) and t.dim() == 1 else t
+        carried = torch.remainder(self._phase - self._rate * t, 2 * math.pi).to(self.dtype)                 # double: t may be hours
+        swing = torch.sin((points[..., :2] @ self._kt)[..., None] + carried[:, None]).sum(2) * self._swing               # [N, M, 2]
         along, across = mean + swing[..., 0], SIDEWAYS * swing[..., 1]
-        x, y = self.toward[:, None, 0], self.toward[:, None, 1]
-        return torch.stack([along * x - across * y, along * y + across * x, torch.zeros_like(along)], -1)
+        return torch.stack([along * self._x - across * self._y, along * self._y + across * self._x, torch.zeros_like(along)], -1)
 
 
 def towards(deg: torch.Tensor) -> torch.Tensor:

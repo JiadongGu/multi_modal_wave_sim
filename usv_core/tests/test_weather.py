@@ -126,6 +126,7 @@ def test_same_seed_same_wind_also_after_hours():
     assert not torch.equal(Wind(s, 8).at(p, 12.0), Wind(s, 8, seed=10).at(p, 12.0))
     single, double = Wind(s, 8), Wind(s, 8)
     double.speed, double.share, double.toward, double._k, double.dtype = (*(v.double() for v in (double.speed, double.share, double.toward, double._k)), D)
+    double._prepare()
     torch.testing.assert_close(single.at(p, 2e5).double(), double.at(p.double(), 2e5), atol=1e-3, rtol=0)
     t = torch.arange(8.0)
     torch.testing.assert_close(single.at(p, t)[5], single.at(p, 5.0)[5])                           # a clock per world

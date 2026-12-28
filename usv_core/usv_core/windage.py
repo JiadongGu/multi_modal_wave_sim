@@ -54,14 +54,19 @@ class Windage(HullModel):
 
     def felt(self, state: BodyState, t, height: float) -> torch.Tensor:
         """[N, 2] how the air moves past the boat at this height over the water: (towards its bow, towards its left) [m/s]."""
+        return self._felt(state, t, height)[0]
+
+    def _felt(self, state, t, height):
+        """`felt`, and the cosine and sine of the heading."""
         air = self.wind.at(state.pos[:, None], t, height)[:, 0, :2].to(state.pos) - state.lin_vel[:, :2]
         yaw = yaw_of(state.quat)
         c, s = torch.cos(yaw), torch.sin(yaw)
-        return torch.stack([c * air[:, 0] + s * air[:, 1], -s * air[:, 0] + c * air[:, 1]], -1)
+        return torch.stack([c * air[:, 0] + s * air[:, 1], -s * air[:, 0] + c * air[:, 1]], -1), c, s
 
     def wrench(self, state: BodyState, ctx: ModelContext) -> Wrench:
         c = self.cfg
-        ax, ay = self.felt(state, ctx.t, c.side_height).unbind(-1)
+        air, cos, sin = self._felt(state, ctx.t, c.side_height)
+        ax, ay = air.unbind(-1)
         speed = torch.sqrt(ax * ax + ay * ay).clamp_min(1e-6)
         along = torch.where(ax < 0, c.ahead, c.behind) * c.front_area                                    # [m^2]
         twice = 2 * ax * ay / speed**2                                                                   # sin(2 g), up to its sign
@@ -70,7 +75,5 @@ class Windage(HullModel):
         lever = c.side_ahead - self.com[0] + 0.18 * c.length * (math.pi / 2 - torch.atan2(ay.abs(), -ax))
         roll = -fy * (c.kappa * c.side_height - self.com[2])                                             # about the centre of mass
         pitch = fx * (c.front_height - self.com[2])
-        yaw = yaw_of(state.quat)
-        cos, sin, zero = torch.cos(yaw), torch.sin(yaw), torch.zeros_like(yaw)
         turn = lambda x, y, z: torch.stack([cos * x - sin * y, sin * x + cos * y, z], -1)
-        return Wrench(turn(fx, fy, zero), turn(roll, pitch, lever * fy))
+        return Wrench(turn(fx, fy, torch.zeros_like(fx)), turn(roll, pitch, lever * fy))
