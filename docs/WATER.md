@@ -18,9 +18,9 @@ RTX 4090, 128 x 96 pictures from the boat's camera, waves of 0.87 m and 3.8 s, n
 |---|---|---|---|
 | 2,048 boats, 47 deg wide | 224 ms, 15.2 GB | 240 ms | out of memory (24 GB) |
 | 2,048 boats, 90 deg | 248 ms | 261 ms | not run |
-| 1,536 boats, 47 deg | @N1536@ | @F1536@ | 301 ms, 17.2 GB |
-| 512 boats, 47 deg | @N512@ | @F512@ | not run |
-| 512 boats, 90 deg | @N51290@ | @F51290@ | not run |
+| 1,536 boats, 47 deg | 189 ms, 12.5 GB | 203 ms | 301 ms, 17.2 GB |
+| 512 boats, 47 deg | 100 ms, 7.6 GB | 107 ms | not run |
+| 512 boats, 90 deg | 102 ms | 109 ms | not run |
 
 The painting alone, on empty pictures (no boat in view, the dearest case): 13.6 ms for 2,048 boats, 11.3 at 90 deg, 5.5 for 512 boats, 10.0 with 16 waves instead
 of 32, 17 with 48. Half of the 13.6 ms is the search for the place where each ray meets the first crest; about 3.4 is what even a picture of sky alone costs.
