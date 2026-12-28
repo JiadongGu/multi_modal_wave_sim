@@ -53,7 +53,7 @@ water.reset(env_ids)                                     # at reset: another day
   | 90 deg | 99.48 | 99.49 | 99.44 | 99.23 |
 
   The misses gather in a few pictures: at 90 deg in sea state 5, 3 of the 160 boats had over 3 % of these pixels off, the worst 20.5 %; where the two worst
-  are off, the water is drawn 0.4 to 0.5 m away from the true surface (median). Part of the cause is the limit of 24 search steps: with 48 the worst boat of 7 of the 10 seas reads 5.1 %. At 47 deg the worst boat has 3.6 %.
+  are off, the water is drawn 0.4 to 0.5 m away from the true surface (median). 48 or 96 search steps in place of 24 do not help; the cause is not known. Find it before using this lens in rough seas. At 47 deg the worst boat has 3.6 %.
 - It does not flicker more than it should: from frame to frame a small picture changes 0.91 to 1.07 times as much as the same one drawn 4 times finer and averaged, with
   a still camera (4 seas) and on a drive (3 stretches). The worst single boat reads 1.27, in a low swell. On the drive the small pictures are about 5 of 255 darker than the fine ones.
   **As much change is not the same change:** pixel by pixel, about 7 of the 15 to 18 grey levels by which a small picture changes from frame to frame on a drive are not what the fine picture does, and dotted patterns show.
