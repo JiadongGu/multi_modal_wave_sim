@@ -41,7 +41,8 @@ stages of a glass that fills with random drops which merge, worked out once (_st
 from there. How much lands, stays and leaves is alike for the two ways to draw it (CameraCfg.drops):
   tracked   larger drops one by one: they merge, run, take the small ones on their way along and leave a trail
   noise     fixed random numbers per boat: the pattern, and one big drop per 200 mm^2 that sits for some seconds and slides when water runs off.
-            Size, softness and cover differ from boat to boat (`vary`). Nothing is searched or merged
+            Size, softness and cover differ from boat to boat (`vary`). Nothing is searched or merged; what weight and wind together move goes,
+            the largest first, and wipes small ones. Over 20 % more cover than `tracked` in 13-18 m/s from 30-60 deg off the bow in heavy rain
 Wind on the drops (`drag`): drag 1/2 rho C S a^2 u^2 on the front S a^2 of a cap, together with gravity along the glass. C = 0.36: from [1], whose
 fitted force for wind-driven drops is 0.125 rho u^2 x width x height at 51 deg. It equals the weight of the largest drop that holds at 12 m/s.
 Light (`veil`): a curved drop also gathers light from all around: a share of the picture's mean light. By eye.
