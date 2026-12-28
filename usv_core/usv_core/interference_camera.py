@@ -89,7 +89,7 @@ VAPOUR, SPREAD = 0.0128, 2.5e-5                         # [kg/m^3] in saturated 
 INDEX = 1.34                                            # refraction, sea water
 AIR = 1.2                                               # [kg/m^3]
 BIG = 1.5e-3                                            # [m] rain drops from here up are kept one by one, smaller ones as a pattern
-HEAVY, WIPE, CROWD = 0.3, 1.0, 0.2                      # noise: water the big drops hold / the small ones; part of the glass's height a drop that
+HEAVY, WIPE, CROWD = 0.3, 1.1, 0.3                      # noise: water the big drops hold / the small ones; part of the glass's height a drop that
                                                         # runs off has wiped, as wide as it is; water on its way down / full, where running drops
                                                         # begin to join: all three set so that it covers what `tracked` does
 COARSE, PARTS = 2, 1                                    # noise, to be cheap: nodes as wide as the opening of the lens / this, big drops looked through by so many parts
