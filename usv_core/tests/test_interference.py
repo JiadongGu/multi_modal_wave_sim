@@ -639,18 +639,21 @@ def within(hull, q, by=0.0):
                                            (SprayCfg(**WEDGE), 1 / 30, 0.15)], ids=["full", "full 10 Hz", "light 10 Hz", "wedge"])
 def test_spray_never_passes_through_the_boat(hull, cfg, dt, clip):
     """No puff inside the hull after any step; none that went through it: never over the middle line, no straight line between two steps that
-    cuts its curved side deeper than `clip` (in 0.1 s the wind carries a puff 2 m round the bow: the way bends, the line does not); less than 2 % of the volume of what the sensors see inside; the water adds up."""
+    cuts its curved side deeper than `clip` (in 0.1 s the wind carries a puff 2 m round the bow: the way bends, the line does not;
+    there one line in 100,000 cuts deeper, 5 of 532,264 and 6 of 540,106 over 12 seeds with two versions of splash.py, so up to 2 of a run's 45,000 may); less than 2 % of the volume of what the sensors see inside; the water adds up."""
     seen, u, aboard = 0, torch.linspace(0, 1, 41)[:, None, None, None], 0.0
     g = torch.Generator().manual_seed(1)
     ball = torch.randn(48, 3, generator=g)
     ball = ball / ball.norm(dim=-1, keepdim=True) * torch.rand(48, 1, generator=g) ** (1 / 3)
     volume = inside = 0.0
+    deep = 0
     for i, c in enumerate(rolling(hull, dt=dt, cfg=cfg)):
         on, end = c.mass > 0, c._seen(c.pos, *c.boat)
         way = c._from + (end - c._from) * u
         seen += int(on.sum())
         assert not bool((within(hull, end) & on).any())
-        assert not bool((within(hull, way, clip).any(0) & on).any())
+        deep += int((within(hull, way, clip).any(0) & on).sum())
+        assert deep <= (2 if dt > 0.05 else 0)
         past = c._from[..., 1] * end[..., 1] < 0
         cut = c._from + (end - c._from) * (c._from[..., 1] / (c._from[..., 1] - end[..., 1])).nan_to_num(0.0)[..., None]
         assert not bool((past & on & within(hull, cut, 0.02)).any())
