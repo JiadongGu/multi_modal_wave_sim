@@ -38,7 +38,7 @@ from .water_look import water_look
 
 wp.set_module_options({"enable_backward": False, "fast_math": True})
 
-MARCH, STEPS = 14, 16                                       # waves used on the way, and steps at most
+MARCH, STEPS = 14, 20                                       # waves used on the way, and steps at most
 RIPPLE_N, RIPPLE_M = 512, 23.7                              # the tile of ripples: cells, size [m]
 RIPPLE_WAVES = (0.12, 2.4)                                  # [m] their lengths
 LACE_N, LACE_M = 512, 9.3                                   # pattern of foam
@@ -94,17 +94,23 @@ def _cloud_map(n: int = CLOUD_N) -> torch.Tensor:
 def _lace_map(n: int = LACE_N) -> torch.Tensor:
     """Threads round dark holes: the distance to the border between the cells of scattered points, three sizes on top of each other."""
     g = torch.Generator().manual_seed(4)
-    y, x = torch.meshgrid(torch.arange(n) / n, torch.arange(n) / n, indexing="ij")
-    p = torch.stack([y, x], -1).reshape(-1, 2)
+    y, x = torch.meshgrid((torch.arange(n) + 0.5) / n, (torch.arange(n) + 0.5) / n, indexing="ij")
+    p = torch.stack([y, x], -1)
     p = p + 0.012 * torch.sin(2 * math.pi * p.flip(-1) * torch.tensor([3.0, 4.0]) + 1) + 0.006 * torch.sin(2 * math.pi * p.flip(-1) * 9)
-    total = torch.zeros(n * n)
-    for cells, weight in ((40, 1.0), (260, 0.75), (1500, 0.45)):
-        q = torch.rand(cells, 2, generator=g)
-        for a in range(0, n * n, 8192):
-            d = (p[a:a + 8192, None] - q[None]).abs()
-            near = torch.minimum(d, 1 - d).norm(dim=-1).topk(2, largest=False).values
-            total[a:a + 8192] += weight * ((near[:, 1] - near[:, 0]) * cells**0.5).clamp(max=1.1)
-    return _mips(_ranks(total.reshape(n, n))[None])
+    total = torch.zeros(n, n)
+    for side, weight in ((6, 1.0), (16, 0.75), (39, 0.45)):                        # one point somewhere in each of side x side squares
+        jitter = torch.rand(side, side, 2, generator=g)
+        at = p * side
+        home = at.floor()
+        d = []
+        for a in range(-2, 3):
+            for b in range(-2, 3):
+                q = home + torch.tensor([a, b])
+                i = q.long() % side
+                d.append((q + jitter[i[..., 0], i[..., 1]] - at).norm(dim=-1))
+        near = torch.stack(d, -1).topk(2, largest=False).values
+        total += weight * (near[..., 1] - near[..., 0]).clamp(max=1.1)
+    return _mips(_ranks(total)[None])
 
 
 class _Ripples:
@@ -270,9 +276,7 @@ def paint(
     if oz > top:
         if down > 0.0:
             s = (oz - top) / down
-    reach = 0.35 * bounds[e][2] / pixel + 1.0       # beyond it waves are lower than a pixel or so: a plane
-    if oz <= 0.0:
-        reach = 60.0
+    reach = wp.max(bounds[e][2] / pixel, 32.0)      # beyond it waves are lower than a pixel or so: a plane
     if s > far:                                     # an object before the first crest
         out[e, i, j] = rgb[e, i, j]
         out_depth[e, i, j] = far
@@ -295,28 +299,28 @@ def paint(
                 for c in range(march, count):
                     w = waves[e, c]
                     h -= w[2] * wp.sin(w[0] * x + w[1] * y + w[3])
-                if wp.abs(h) < 0.10 * pixel * s + 0.004:
+                if wp.abs(h) < 0.06 * pixel * s + 0.004:
                     hit = True
                     break
+            if h > 0.0 and s >= far:                # still over the water behind the object
+                out[e, i, j] = rgb[e, i, j]
+                out_depth[e, i, j] = far
+                return
             rate = pace
-            if n > 0:                               # not much faster than on the last step, but at most 3 times that far
-                rate = wp.clamp(1.3 * (h0 - h) / (s - s0), 0.33 * pace, pace)
+            if n > 0:                               # as the last step closed, with room for a crest; at most twice as far
+                rate = wp.clamp(1.7 * (h0 - h) / (s - s0), 0.5 * pace, pace)
             h0 = h
             s0 = s
             s = wp.max(s + h / rate, 0.0)
-            if s > far or s > reach:
+            if s > reach:
                 break
-        if not hit and s <= reach and s <= far and down > 0.0:
+        if s <= reach and down > 0.0:
             hit = True
-        if not hit and s > far:
-            out[e, i, j] = rgb[e, i, j]
-            out_depth[e, i, j] = far
-            return
     share = float(1.0)                              # of sea in this pixel; the rest is sky
     if not hit:
         share = wp.clamp(0.5 - lift, 0.0, 1.0)
         if share > 0.0:
-            s = oz / wp.max(down, 0.25 * pixel)
+            s = wp.max(oz / wp.max(down, 0.25 * pixel), wp.min(s, reach))
             if oz <= 0.0:
                 share = 0.0
     view = d / size
@@ -377,9 +381,6 @@ def paint(
         fall += a * sn
         fall1 += a * (sn * ago[0] + cs * ago[1])
         fall2 += a * (sn * ago[2] + cs * ago[3])
-    if hit:
-        fix = wp.clamp((oz - s * down - eta) / wp.max(down + sx * d[0] + sy * d[1], 0.3 * (steep * flat + down)), -0.2 * s, 0.2 * s)
-        s = wp.max(0.02, s + fix)
     if s >= far:                                    # an object in front of the water
         out[e, i, j] = rgb[e, i, j]
         out_depth[e, i, j] = far
