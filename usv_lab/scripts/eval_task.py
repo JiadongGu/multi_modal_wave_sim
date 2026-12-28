@@ -93,7 +93,7 @@ EXPERIMENT = {"Usv-HoldCourse-v0": "usv_hold_course", "Usv-StationKeep-v0": "usv
               "Usv-Corridor-Waves-VOP-Both-v0": "usv_corridor_waves_vop_both",
               "Usv-Corridor-Waves-VOP-Wave-v0": "usv_corridor_waves_vop_wave", "Usv-Corridor-Waves-L10-v0": "usv_corridor_waves_l10"}
 launcher_argv, sys.argv = sys.argv, sys.argv[:1]
-cfg, agent_cfg = resolve_task_config(args.task, "skrl_cfg_entry_point")
+cfg, agent_cfg = resolve_task_config(args.task, "" if args.task == "Usv-Float-v0" else "skrl_cfg_entry_point")      # nobody trains Float
 sys.argv = launcher_argv
 cfg.scene.num_envs = args.num_envs
 cfg.draw_water_envs = 0

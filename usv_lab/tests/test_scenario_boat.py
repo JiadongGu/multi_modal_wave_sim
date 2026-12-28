@@ -6,6 +6,7 @@ says. No Isaac.
 
 import importlib
 import importlib.util
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -13,7 +14,9 @@ import pytest
 
 from usv_core.scenario import load, parse, usv_bow
 from usv_core.windage import WindageCfg
-from usv_lab import asv_mesh
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))         # this copy of usv_lab, as in test_asv.py
+from usv_lab import asv_mesh  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("test_asv_for_scenarios", Path(__file__).with_name("test_asv.py"))
 _asv = importlib.util.module_from_spec(_spec)
