@@ -4,6 +4,7 @@ Needs Warp; runs on the processor.     python3 -m pytest usv_lab/tests/test_wate
 """
 
 import math
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ import pytest
 import torch
 
 pytest.importorskip("warp")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))                              # this copy's usv_lab, not an installed one
 
 from usv_core import FlatWater, SeaCfg, SineWaveField, quat_from_euler, sea_state  # noqa: E402
 from usv_lab.tasks.water_fast import FLOOR, FastWater, FastWaterCfg, dark_floor  # noqa: E402
