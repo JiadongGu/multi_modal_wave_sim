@@ -99,10 +99,10 @@ def in_isaac() -> None:
         env = gym.make("Usv-Float-v0", cfg=cfg)
         env.reset()
         u = env.unwrapped
-        n, data = u.num_envs, u.camera.data
+        n = u.num_envs
         plain = lambda v: v.torch if hasattr(v, "torch") else v
         water = FastWater(n, device=u.device)
-        K = plain(data.intrinsic_matrices)[0].cpu()
+        K = plain(u.camera.data.intrinsic_matrices)[0].cpu()
         gen = torch.Generator(device=u.device).manual_seed(0)
         state = {"i": 0, "action": None, "share": 0.0}
 
@@ -113,6 +113,7 @@ def in_isaac() -> None:
                 state["i"] += 1
                 with torch.inference_mode():
                     env.step(state["action"])
+                    data = u.camera.data                                     # asking for it is what draws the pictures
                     rgb, depth = plain(data.output["rgb"]), plain(data.output["distance_to_image_plane"])
                     if fast:
                         if own is not None:
@@ -150,6 +151,7 @@ def in_isaac() -> None:
         if args.picture:
             from PIL import Image
 
+            data = u.camera.data
             rgb, depth = plain(data.output["rgb"])[..., :3], plain(data.output["distance_to_image_plane"])
             if not args.mesh:
                 rgb, _ = water.draw(rgb, depth, plain(data.pos_w) - u.scene.env_origins + u.sea_offset, plain(data.quat_w_world), K, u.sea, u.sim_time)
