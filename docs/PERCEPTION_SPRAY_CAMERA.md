@@ -228,11 +228,12 @@ pitch, the camera's tilt, the boat's speed and the wind all follow from that; th
   (sea states 4 to 6, 3 to 6 m/s, wind 0 to 20 m/s, from ahead and 45 degrees; more mist, higher spray) no boat was wetted; with waves from ahead and the wind from 60 degrees none, from 90 degrees 1 of 48, by a little mist. The plumes leave about 2 m
   to the side and the wind carries them aft beside the boat; the closest puff of a run passed 0.43 to 0.87 m from the glass. Thrown higher (`lift` and `reach` 1) they rise above the camera, 2.4 m instead of 1.0 m, and still pass beside it.
 - **`noise` against `tracked`, the share of the picture they cover (48 glasses, aimed at 20 %).** What misses: **strong wind 30 to 60 degrees off the bow (13 to 18 m/s) with heavy rain for more than about 20 s: `noise` covers 20 to 29 % more**, because the steady stream of running drops
-  wipes `tracked` cleaner there. In a grid of winds (5, 10, 15, 18 m/s from 0, 30, 60, 90 degrees, 2 and 10 mm/h, both lenses, 5 to 40 s) half of the winds were used to set three constants and half kept out: 118 of 119 readings inside where they were set, 120 of 121 where they were not (readings under 2 % cover left out).
+  wipes `tracked` cleaner there. In a grid of winds (5, 10, 15, 18 m/s from 0, 30, 60, 90 degrees, 2 and 10 mm/h, both lenses, 5 to 40 s) half of the winds were used to set three constants and half kept out:
+  where they were set 118 of 119 readings are inside, **on the winds kept out 120 of 121** (readings under 2 % cover left out). A second sweep (10 to 18 m/s from 0, 45, 70 and 90 degrees): 6 of 180 miss, five of them in that corner, one the other way (0.79).
   In the drive of the film, a full circle in 13 and 24 m/s of wind with rain of 2, 10 and 30 mm/h, the ratio stays between 0.88 and 1.09, but for one reading of 0.79 at the end of the strongest case. Thirteen more weathers with wind from ahead (rain, splash, drying): 155 of 156 readings inside,
   30 of them 0 against 0; the miss is 1 s after a very thick splash. The first version of `noise` ignored the wind along the glass and covered 1.5 times too much in that drive.
 - **Cost, aimed at 5 ms, is 24**: 2,048 boats at 128 x 96, rain on every lens, 47 degrees wide, RTX 4090 alone on the card, `noise`: 3.9 ms for the water (1.8 without rain) and 20 ms to draw it (27.6 ms with the
-  spray in the air, 7.5 with dry glass). At 90 degrees 3.0 and 37 ms, because its drops need twice as fine a grid; `tracked` 5.0 and 140 ms. All 25 million pixels have to be opened to light, mixed and closed again; about 7 ms of the 20 are pattern and big drops, the rest is that.
+  spray in the air, 7.5 with dry glass). At 90 degrees 3.6 and 36 ms, because its drops need twice as fine a grid; `tracked` 4.8 and 140 ms. All 25 million pixels have to be opened to light, mixed and closed again; about 7 ms of the 20 are pattern and big drops, the rest is that.
   What was cut for `noise`: boats without spray in view skip the drawing of spray; nodes every second pixel; a big drop is looked through once, at a blurred picture; squares and half floats in place of the power 2.2.
   Against the uncut drawing the share stays (0.361 against 0.360, no boat over 0.0031 apart) and a pixel moves by 2.0 of 255 levels where the water itself moves it by 11.2; by eye the drops are slightly softer.
 
@@ -241,24 +242,24 @@ error over the boats is 0.7 or less. tools/perception/lens_wetness.py table
 
 | boat | wind from | splash only | rain 2 mm/h | rain 10 mm/h | slams a minute |
 |---|---|---|---|---|---|
-| still, flat water | ahead | 0.0 / 0.0 | 19.1 / 18.0 | 36.5 / 34.7 | 0 |
-| still, flat water | 45 | 0.0 / 0.0 | 13.6 / 12.6 | 29.9 / 29.5 | 0 |
+| still, flat water | ahead | 0.0 / 0.0 | 19.1 / 17.7 | 36.5 / 33.3 | 0 |
+| still, flat water | 45 | 0.0 / 0.0 | 13.6 / 12.5 | 29.9 / 27.8 | 0 |
 | still, flat water | 90, abeam | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0 |
 | still, flat water | 135 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0 |
 | still, flat water | astern | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0 |
-| 3 m/s, flat water | ahead | 0.0 / 0.0 | 24.3 / 22.6 | 37.1 / 37.2 | 0 |
-| 3 m/s, flat water | 45 | 0.0 / 0.0 | 18.9 / 17.8 | 35.5 / 34.6 | 0 |
-| 3 m/s, flat water | 90, abeam | 0.0 / 0.0 | 5.4 / 4.8 | 13.5 / 13.2 | 0 |
+| 3 m/s, flat water | ahead | 0.0 / 0.0 | 24.3 / 22.2 | 37.1 / 36.0 | 0 |
+| 3 m/s, flat water | 45 | 0.0 / 0.0 | 18.9 / 17.6 | 35.5 / 32.6 | 0 |
+| 3 m/s, flat water | 90, abeam | 0.0 / 0.0 | 5.4 / 4.8 | 13.5 / 12.3 | 0 |
 | 3 m/s, flat water | 135 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0 |
 | 3 m/s, flat water | astern | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0 |
-| 3 m/s, sea state 3 | ahead | 0.0 / 0.0 | 23.8 / 22.5 | 36.5 / 37.2 | 0.3 |
-| 3 m/s, sea state 3 | 45 | 0.0 / 0.0 | 18.6 / 17.6 | 34.1 / 34.3 | 0.1 |
-| 3 m/s, sea state 3 | 90, abeam | 0.0 / 0.0 | 5.1 / 4.6 | 12.9 / 12.6 | 0.0 |
+| 3 m/s, sea state 3 | ahead | 0.0 / 0.0 | 23.8 / 22.1 | 36.5 / 36.0 | 0.3 |
+| 3 m/s, sea state 3 | 45 | 0.0 / 0.0 | 18.6 / 17.1 | 34.1 / 32.4 | 0.1 |
+| 3 m/s, sea state 3 | 90, abeam | 0.0 / 0.0 | 5.1 / 4.5 | 12.9 / 11.6 | 0.0 |
 | 3 m/s, sea state 3 | 135 | 0.0 / 0.0 | 0.1 / 0.1 | 0.2 / 0.2 | 0.0 |
 | 3 m/s, sea state 3 | astern | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 |
-| 3 m/s, sea state 4 | ahead | 0.0 / 0.0 | 23.9 / 22.4 | 37.2 / 37.2 | 2.5 |
-| 3 m/s, sea state 4 | 45 | 0.0 / 0.0 | 18.3 / 17.6 | 33.8 / 34.4 | 0.8 |
-| 3 m/s, sea state 4 | 90, abeam | 0.0 / 0.0 | 5.5 / 4.9 | 13.5 / 13.4 | 0.1 |
+| 3 m/s, sea state 4 | ahead | 0.0 / 0.0 | 23.9 / 22.0 | 37.2 / 36.0 | 2.5 |
+| 3 m/s, sea state 4 | 45 | 0.0 / 0.0 | 18.3 / 17.2 | 33.8 / 32.3 | 0.8 |
+| 3 m/s, sea state 4 | 90, abeam | 0.0 / 0.0 | 5.5 / 4.8 | 13.5 / 12.0 | 0.1 |
 | 3 m/s, sea state 4 | 135 | 0.0 / 0.0 | 0.0 / 0.0 | 0.1 / 0.1 | 0.0 |
 | 3 m/s, sea state 4 | astern | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0.1 |
 
