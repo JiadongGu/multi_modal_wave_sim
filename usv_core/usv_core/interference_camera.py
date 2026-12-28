@@ -511,7 +511,9 @@ def _stages(angle, bulk, largest):
 
 class LensWater:
     """Water on the glass in front of each boat's camera. Drops [N, slots]: place [.., 2] (right, down from the axis, m), volume [m^3] (0:
-    none). haze [N]: glass covered by fine drops, as an optical depth. Counted [N]: landed [kg], arrivals (drops)."""
+    none); with rain or CameraCfg.drops also film [N, rows, columns] of the glass: depth of the water in small drops [m]. haze [N]: glass
+    covered by fine drops, as an optical depth. Counted [N]: landed, left (ran off the glass) [kg], arrivals (drops). wet of SprayView is the
+    truth beside each picture."""
 
     def __init__(self, num_boats: int, K, size: tuple[int, int], cfg: CameraCfg | None = None, device="cpu", seed: int = 0) -> None:
         self.cfg, self.device, self.num_boats = cfg or CameraCfg(), torch.device(device), num_boats

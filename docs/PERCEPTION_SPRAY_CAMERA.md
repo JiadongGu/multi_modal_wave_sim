@@ -224,17 +224,41 @@ pitch, the camera's tilt, the boat's speed and the wind all follow from that; th
 
 **What does not fit, first.**
 
-- **Bow spray leaves to the sides and passes beside this camera; only rain wets it for now.** "Splash only" is 0 in every row below. @HEIGHTS@
-- At full rain the two kinds of drops differ by up to 20 % in some moments. @SHARES@
-- The noise pattern is drawn on a grid of half the picture's resolution to be cheap: slightly softer than on the full one, same share (0.374 against 0.368), 2 of 255 levels apart on average.
-- `@COST@`
+- **Bow spray leaves to the sides and passes beside this camera; only rain wets it for now.** "Splash only" is 0 in every row below. In 19 runs of 48 boats, 60 s each
+  (sea states 4 to 6, 3 to 6 m/s, wind 0 to 20 m/s, from ahead and 45 degrees; more mist, higher spray) no boat was wetted; with waves from ahead and the wind from 60 degrees none, from 90 degrees 1 of 48, by a little mist. The plumes leave about 2 m
+  to the side and the wind carries them aft beside the boat; the closest puff of a run passed 0.43 to 0.87 m from the glass. Thrown higher (`lift` and `reach` 1) they rise above the camera, 2.4 m instead of 1.0 m, and still pass beside it.
+- **`noise` against `tracked`, the share of the picture they cover:** 156 readings (13 weathers of rain, splash and drying, two lenses, 1 to 60 s, 48 boats). One is off by more than 20 %: 60 s after a very thick splash of 1 mm drops, 18 against 23 %.
+  30 say nothing, because drops of 3 mm run off at once and both are 0. The other 125 lie between 0.85 and 1.17. Three constants of `noise` were set on these same weathers, so this is a fit, not a blind test.
+- **Cost, aimed at 5 ms, is 23**: 2,048 boats at 128 x 96, rain on every lens, 47 degrees wide, RTX 4090 alone on the card, `noise`: 3.1 ms for the water (1.9 without rain) and 20 ms to draw it (27.8 ms with the
+  spray in the air, 7.7 with dry glass). At 90 degrees 3.0 and 37 ms, because its drops need twice as fine a grid; `tracked` 5.0 and 140 ms. All 25 million pixels have to be opened to light, mixed and closed again; about 7 ms of the 20 are pattern and big drops, the rest is that.
+  What was cut for `noise`: boats without spray in view skip the drawing of spray; nodes every second pixel; a big drop is looked through once, at a blurred picture; squares and half floats in place of the power 2.2.
+  Against the uncut drawing the share stays (0.361 against 0.360, no boat over 0.0031 apart) and a pixel moves by 2.0 of 255 levels where the water itself moves it by 11.2; by eye the drops are slightly softer.
 
 **Share of the picture under water after 30 s on a dry glass**, in %, ASV camera, 90 degrees wide, wind 12 m/s at 10 m (10 at the camera), 32 boats, one seed; drops `tracked` / `noise`. The standard
 error over the boats is 0.7 or less. tools/perception/lens_wetness.py table
 
 | boat | wind from | splash only | rain 2 mm/h | rain 10 mm/h | slams a minute |
 |---|---|---|---|---|---|
-@TABLE@
+| still, flat water | ahead | 0.0 / 0.0 | 19.1 / 18.0 | 36.5 / 34.7 | 0 |
+| still, flat water | 45 | 0.0 / 0.0 | 13.6 / 12.6 | 29.9 / 29.5 | 0 |
+| still, flat water | 90, abeam | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0 |
+| still, flat water | 135 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0 |
+| still, flat water | astern | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0 |
+| 3 m/s, flat water | ahead | 0.0 / 0.0 | 24.3 / 22.6 | 37.1 / 37.2 | 0 |
+| 3 m/s, flat water | 45 | 0.0 / 0.0 | 18.9 / 17.8 | 35.5 / 34.6 | 0 |
+| 3 m/s, flat water | 90, abeam | 0.0 / 0.0 | 5.4 / 4.8 | 13.5 / 13.2 | 0 |
+| 3 m/s, flat water | 135 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0 |
+| 3 m/s, flat water | astern | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0 |
+| 3 m/s, sea state 3 | ahead | 0.0 / 0.0 | 23.8 / 22.5 | 36.5 / 37.2 | 0.3 |
+| 3 m/s, sea state 3 | 45 | 0.0 / 0.0 | 18.6 / 17.6 | 34.1 / 34.3 | 0.1 |
+| 3 m/s, sea state 3 | 90, abeam | 0.0 / 0.0 | 5.1 / 4.6 | 12.9 / 12.6 | 0.0 |
+| 3 m/s, sea state 3 | 135 | 0.0 / 0.0 | 0.1 / 0.1 | 0.2 / 0.2 | 0.0 |
+| 3 m/s, sea state 3 | astern | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 |
+| 3 m/s, sea state 4 | ahead | 0.0 / 0.0 | 23.9 / 22.4 | 37.2 / 37.2 | 2.5 |
+| 3 m/s, sea state 4 | 45 | 0.0 / 0.0 | 18.3 / 17.6 | 33.8 / 34.4 | 0.8 |
+| 3 m/s, sea state 4 | 90, abeam | 0.0 / 0.0 | 5.5 / 4.9 | 13.5 / 13.4 | 0.1 |
+| 3 m/s, sea state 4 | 135 | 0.0 / 0.0 | 0.0 / 0.0 | 0.1 / 0.1 | 0.0 |
+| 3 m/s, sea state 4 | astern | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0.1 |
 
 With splash and rain together the numbers are those of rain alone, because no splash arrives. In numbers against a flat roof in 10 mm/h, boat at 3 m/s: 2.26 times the rain from ahead, 1.71 at
 45 degrees, 0.39 abeam (the boat's own speed alone), 0 from further aft. Without wind the 10 degrees of down-tilt keep the glass of a still boat dry.
@@ -242,7 +266,7 @@ Pitching and rolling in sea states 3 and 4 change the share by 2 points at most.
 
 **How it works.** Drop sizes and fall speeds by the usual formulas, scaled to the rate; 97 drops a second hit the video camera's glass in 10 mm/h from ahead. Drops under 1.5 mm are kept as an amount
 of water per place and drawn as a pattern: a glass that fills with random drops which merge, worked out once. Full is 0.08 mm of water or 37 % covered; then drops start to run. The glass is not full before about 12 s of
-heavy rain from ahead: after 10 s one drop had run, after 40 s 20 to 24. A drop that runs takes the small ones on its way along and leaves a trail of 15 % of them.
+heavy rain from ahead: after 10 s one drop had run, after 40 s 33. A drop that runs takes the small ones on its way along and leaves a trail of 15 % of them.
 `tracked` follows the larger drops one by one. `noise` follows none: fixed random numbers per boat, a few big drops that sit for seconds and then slide, and size, softness and cover that differ from boat to boat by up to 30 %.
 Both count the same water. Between 12, 32 and 128 kept drops the covered share differs by less than 20 % (measured: 3 %).
 
