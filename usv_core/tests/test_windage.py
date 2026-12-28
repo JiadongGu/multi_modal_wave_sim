@@ -68,7 +68,8 @@ def test_a_boat_that_drifts_with_the_wind_feels_none():
 
 def test_drift_with_engines_off_is_where_push_and_drag_balance():
     """Flat water, steady 12 m/s abeam. Drag across: (305 + 3050 v) v x the wet share (damping.py), push as above at the wind the boat still feels.
-    And what is known of small craft: leeway of a few per cent of the wind."""
+    Small craft at sea drift downwind at 2.5-6.5 % of the 10 m wind (skiffs to sport boats; Allen and Plourde 1999 as tabulated in
+    OpenDrift's OBJECTPROP.DAT). Ours, deeper and with the drag of a box, stays under that on flat water: about 2 %."""
     s = parse("wind: {speed_ms: 12, from_deg: 90, gust_share: 0}\nsea: {height_m: 0, swell: yes}")
     b = Boats(1, torch.zeros(1, dtype=D), torch.zeros(1, dtype=D))
     b.model.models["wind"] = Windage(b.geo, Weather(s, 1, dtype=D).wind)
@@ -79,7 +80,7 @@ def test_drift_with_engines_off_is_where_push_and_drag_balance():
     v = float(b.vel[0, 1])
     want = 0.5 * 1.225 * 0.9 * 5.64 * (12 * LOW - v) ** 2
     assert want == pytest.approx((305 + 3050 * v) * v, rel=0.06)
-    assert 0.01 < v / 12 < 0.05
+    assert 0.015 < v / 12 < 0.03
 
 
 def test_no_wind_in_the_scenario_no_model():
