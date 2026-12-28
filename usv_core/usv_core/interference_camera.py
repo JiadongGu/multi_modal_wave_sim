@@ -2,14 +2,16 @@
 
     view = through_spray(rgb, depth, pos, quat, K, cloud, vel)                      # spray in the air only
     glass = LensWater(num_boats, K, (width, height))                                # water on the lens: one state per boat
-    glass.step(cloud, pos, quat, vel, dt, wind)                                     # after every cloud.step
+    glass.step(cloud, pos, quat, vel, dt, wind)                                     # after every cloud.step; rain=10: mm/h on level ground
     view = through_spray(rgb, depth, pos, quat, K, cloud, vel, glass=glass)
+    LensWater(..., CameraCfg.weather("tracked"))                                    # rain, wind on the drops, softer light: videos ("noise": training)
     view.rgb                the degraded pictures; the clean ones stay with the caller
     view.lost, view.wet     the truth per pixel: share of light the spray takes, share of it that came through water on the lens
 
 Pictures as Isaac Lab's camera gives them: rgb [N, H, W, 3] 0-255, distance_to_image_plane [N, H, W, (1)] in metres (inf: sky), K the
 intrinsic matrix [3, 3] (or [N, 3, 3]; one lens for all boats). pos [N, 3] and quat [N, 4] (x, y, z, w; x forward, z up) of the camera
-in the frame of cloud.pos: subtract the env origins first. vel: the camera's velocity [m/s]. A picture without spray comes back bit for bit.
+in the frame of cloud.pos: subtract the env origins first. vel: the camera's own velocity [m/s], with what the boat's turning adds to it
+(lin_vel + ang_vel x arm): a camera 1.6 m above a boat that pitches at 20 deg/s moves at 0.6 m/s. A picture without spray comes back bit for bit.
 
 The aim is a picture that looks like spray; it was set by eye against clips from boats, not measured.
 Pieces. Every ball of the cloud (SprayCloud.balls, what the lidar sees too) is drawn as specks: more of them the larger it looks (SPECK), at
@@ -32,16 +34,30 @@ random. Drops from FINE up are kept one by one as caps of a sphere; finer ones w
   seen      the pupil looks at a distant point through a disc of glass as wide as itself. The share of it under water shows the scene
             through the curved surface (Snell), turned by up to 13 deg (42 if coated) at the rim: soft if the glass is near the pupil,
             sharper further off (default: 1 mm and 40 mm, both by eye, within the range of small cameras).
+Rain. Sizes exp(-4.1 R^-0.21 D) at R mm/h (Marshall & Palmer), fall 9.65 - 10.3 exp(-0.6 D) m/s (Atlas; D in mm), scaled so that R lands on
+level ground; it moves with the wind. It lands like spray does: as fast as it flies into the glass, seen from the camera, nothing from behind.
+A glass sees 100 drops a second in heavy rain, so drops under BIG = 1.5 mm are a depth of water per cell (`film`) and are drawn as a pattern: 16
+stages of a glass that fills with random drops which merge, worked out once (_stages). When it is full (0.08 mm, 37 % covered), drops start to run
+from there. How much lands, stays and leaves is alike for the two ways to draw it (CameraCfg.drops):
+  tracked   larger drops one by one: they merge, run, take the small ones on their way along and leave a trail
+  noise     fixed random numbers per boat: the pattern, and one big drop per 200 mm^2 that sits for some seconds and slides when water runs off.
+            Size, softness and cover differ from boat to boat (`vary`). Nothing is searched or merged; what weight and wind together move goes,
+            the largest first, and wipes small ones. Over 20 % more cover than `tracked` in 13-18 m/s from 30-60 deg off the bow in heavy rain
+            and on a full glass when the wind turns (up to 1.65 x); see docs/PERCEPTION_SPRAY_CAMERA.md
+Wind on the drops (`drag`): drag 1/2 rho C S a^2 u^2 on the front S a^2 of a cap, together with gravity along the glass. C = 0.36: from [1], whose
+fitted force for wind-driven drops is 0.125 rho u^2 x width x height at 51 deg. It equals the weight of the largest drop that holds at 12 m/s.
+Light (`veil`): a curved drop also gathers light from all around: a share of the picture's mean light. By eye.
 Pupil, glass distance, humidity and angles are settings. Contact angles: 40 / 10 deg by default (16-67 advancing read for glass; receding
 8 on aluminium [1]: our range 5-30), a drop at rest 0.8 of the first [1]; `coated` 109 / 88 (a silanised slide, seen quoted). `wiper`: the
 glass is dry again every so many seconds.
 
 Read, the parts used: [1] White & Schmucker 2020, arXiv 2009.04059. [2] Le Grand et al. 2005, J. Fluid Mech. 541 (slopes 0.0067-0.011, oils;
-water is our extrapolation). Seen quoted only: Raindrop Clarity, 2407.16957 (drops are blurred when the background is sharp).
+water is our extrapolation). From memory, not looked up: the rain formulas. Seen quoted only: Raindrop Clarity, 2407.16957 (drops are blurred when the background is sharp).
 NOT modelled: the sun itself (glare, sparkle, rainbows); the clear sheet at the hull before it breaks; drops turning the scene upside down in
-the air; blur by the boat's own turning; splashing on the glass, trails behind running drops, wind pushing them (needs over 10 m/s along the
-glass [1]), salt left behind; water falling from the rim; a housing that air and mist flow around; what lies outside the picture (the edge is
-repeated).
+the air; blur by the boat's own turning; splashing on the glass, salt left behind and washed off; water falling from the rim; a housing that air
+and mist flow around, so also the wind that a glass facing it sends to its edges, and lee behind the boat's own house; a sheet of water on the
+glass; pinning against wind that is 1.8 times that against weight [1]; what lies outside the picture (the edge is repeated). Without
+CameraCfg.weather: also wind pushing drops, uneven outlines, light from all around. Rain in the air is not drawn.
 """
 
 from __future__ import annotations
@@ -73,9 +89,21 @@ LANDING = 12                                            # drops a step may add t
 TENSION, WATER, VISCOSITY = 0.073, 1025.0, 1.07e-3      # [N/m], [kg/m^3], [Pa s] sea water near 18 C
 VAPOUR, SPREAD = 0.0128, 2.5e-5                         # [kg/m^3] in saturated air at 15 C, [m^2/s]
 INDEX = 1.34                                            # refraction, sea water
+AIR = 1.2                                               # [kg/m^3]
+BIG = 1.5e-3                                            # [m] rain drops from here up are kept one by one, smaller ones as a pattern
+HEAVY, WIPE, CROWD = 0.3, 1.1, 0.3                      # noise: water the big drops hold / the small ones; part of the glass's height a drop that
+                                                        # runs off has wiped, as wide as it is; water on its way down / full, where running drops
+                                                        # begin to join: all three set so that it covers what `tracked` does
+COARSE, PARTS = 2, 1                                    # noise, to be cheap: nodes as wide as the opening of the lens / this, big drops looked through by so many parts
+CLASSES = 12                                            # noise: sizes the big drops are sorted in: a rising wind takes the largest first
+SLIDE = 0.8                                             # noise: a big drop sits for this part of its round, then slides
+TRAIL = 0.15                                            # share of the small drops' water that stays behind one that runs over them
+BLURS = (0.5, 0.75, 1.0, 1.25, 1.5)                     # noise: the pattern is ready for these openings of the lens (x pupil)
+PATCH, TILE, LEVELS = 2.5e-3, (0.064, 0.048), 16        # [m] cells of the pattern's water; [m] its picture, repeated; stages of filling
 
 LIMITS = {"exposure": (0.0, 0.1), "pupil": (1e-4, 0.05), "glass": (1e-3, 1.0), "sky": (0.1, 4.0), "sea": (0.0, 1.0), "dim": (0.0, 10.0), "glint": (0.0, 1.0),
-          "advancing": (5.0, 150.0), "receding": (1.0, 150.0), "humidity": (0.0, 1.0), "wiper": (0.0, math.inf)}
+          "advancing": (5.0, 150.0), "receding": (1.0, 150.0), "humidity": (0.0, 1.0), "wiper": (0.0, math.inf),
+          "drag": (0.0, 2.0), "veil": (0.0, 1.0), "uneven": (0.0, 0.2), "vary": (0.0, 0.5)}
 
 
 _tables: dict = {}
@@ -97,6 +125,13 @@ class CameraCfg:
     humidity: float = 0.8
     wiper: float = 0.0                                  # [s] between wipes; 0: none
     slots: int = 32                                     # drops kept on each lens
+    drag: float = 0.0                                   # wind pushing drops along the glass: drag coefficient on their front; 0: off
+    veil: float = 0.0                                   # light from all around in a drop, as a share; 0: off
+    drops: str | None = None                            # "tracked": large ones one by one, small ones as a pattern, for videos; "noise": fixed
+                                                        # random drops that fill, dry and now and then slide, for training; None: all one by
+                                                        # one (32), and "tracked" from the first rain on
+    vary: float = 0.3                                   # noise: how far size, softness and cover differ from boat to boat (1 +- this)
+    uneven: float = 0.0                                 # how far the outline of a drop is from a circle; 0: a circle
 
     def __post_init__(self) -> None:
         if self.coated:
@@ -106,6 +141,14 @@ class CameraCfg:
                 raise ValueError(f"{name} must be within {lo:g} to {hi:g}, got {getattr(self, name)}")
         if self.receding > self.advancing or self.slots < LANDING:
             raise ValueError(f"receding must not exceed advancing, and slots must be at least {LANDING}")
+
+        if self.drops not in (None, "tracked", "noise"):
+            raise ValueError(f'drops must be "tracked", "noise" or None, got {self.drops!r}')
+
+    @classmethod
+    def weather(cls, drops: str = "tracked", **kw) -> "CameraCfg":
+        """With all that rain and wind do to the drops. drops: "tracked" for videos, "noise" for training."""
+        return cls(drops=drops, **{"drag": 0.36, "veil": 0.25, "uneven": 0.1, **kw})
 
 
 class SprayView(NamedTuple):
@@ -167,7 +210,8 @@ def through_spray(rgb, depth, pos, quat, K, cloud, vel=None, cfg: CameraCfg | No
     spray = torch.where((cloud.radius > 0) & (spray > 0), spray, 0.0)
     damp = glass.wet() if glass is not None else torch.zeros(n, dtype=torch.bool, device=dev)
     frothy = cloud.foam.amax((1, 2)) > 0.02 if getattr(cloud, "foam", None) is not None else torch.zeros_like(damp)
-    busy = (_in_view(cloud.pos - pos[:, None], cloud.radius, spray, quat, lens, h, w) | damp | frothy).nonzero()[:, 0]
+    airy = _in_view(cloud.pos - pos[:, None], cloud.radius, spray, quat, lens, h, w) | frothy
+    busy = airy.nonzero()[:, 0]
     vel = torch.zeros(n, 3, device=dev) if vel is None else vel
     foamy = getattr(cloud, "foam", None) is not None
     lumps = balls(cloud) if len(busy) else None
@@ -190,10 +234,23 @@ def through_spray(rgb, depth, pos, quat, K, cloud, vel=None, cfg: CameraCfg | No
             seen, share = glass._show(seen, ids)
             wet[ids] = share
             touched = touched | (share > 0)
-        new = seen.clamp(0, 1) ** (1 / GAMMA) * 255
-        new = new.round().to(rgb.dtype) if not rgb.is_floating_point() else new.to(rgb.dtype)
-        out[ids] = torch.where(touched[..., None], new, rgb[ids])
+        out[ids] = _paint(seen, touched, rgb[ids])
+    only = (damp & ~airy).nonzero()[:, 0]                                                       # water on the lens and none in the air: most boats in rain
+    for ids in only.split(max(1, 4 * rows)) if len(only) else ():
+        here = rgb[ids]
+        if glass.noise:                                                                         # squares and half floats: much cheaper, 8 bits all the same
+            light = here.half() if dev.type == "cuda" and not here.is_floating_point() else here.float()
+            seen, share = glass._show((light / 255).square(), ids)
+        else:
+            seen, share = glass._show((here.float() / 255) ** GAMMA, ids)
+        wet[ids], out[ids] = share.float(), _paint(seen, share > 0, here, 2 if glass.noise else GAMMA)
     return SprayView(out, lost, wet)
+
+
+def _paint(seen, touched, rgb, gamma=GAMMA):
+    new = (seen.clamp(0, 1).sqrt() if gamma == 2 else seen.clamp(0, 1) ** (1 / gamma)) * 255
+    new = new.round().to(rgb.dtype) if not rgb.is_floating_point() else new.to(rgb.dtype)
+    return torch.where(touched[..., None], new, rgb)
 
 
 def _in_view(to, radius, spray, quat, lens, h, w):
@@ -408,9 +465,58 @@ def _lines(store, b, c, z, v, wide, area, light, far, lens, cfg, out=3.0):
         _layer(store, (b[k] * h + py) * w + px, z[k], depth, depth * light[k], store.shape[0] // far.numel())
 
 
+def rain_drops(rate):
+    """rate [N] mm/h -> diameters [B] m, fall speeds [B] m/s, drops per m^3 of air [N, B]: Marshall & Palmer's sizes, Atlas's fall speeds in the
+    form of a formula, scaled so that the water adds up to the rate."""
+    d = 0.2 + 0.2 * torch.arange(30, device=rate.device)                                        # [mm] up to 6
+    fall = 9.65 - 10.3 * torch.exp(-0.6 * d)
+    many = torch.exp(-4.1 * rate.clamp_min(1e-3)[:, None] ** -0.21 * d)
+    water = (many * fall * math.pi / 6 * (1e-3 * d) ** 3).sum(-1)                               # [m/s] on level ground
+    return 1e-3 * d, fall, many * (rate / 3.6e6 / water)[:, None]
+
+
+def _stages(angle, bulk, largest):
+    """How a clean glass fills with small rain drops, worked out once: they land at random on a piece of glass TILE that repeats, those that touch
+    merge, until the first is too large to hold. -> [m] water per area then, [LEVELS] base radii per area, and the drops at each of LEVELS even
+    stages from nothing to there: radius [n], place [n, 2], outline [n, 4] (_through): random, and longer where two have merged."""
+    key = f"stages{angle:.5f}{largest:.6f}"
+    if key not in _tables:
+        g, size = torch.Generator().manual_seed(6), torch.tensor(TILE)
+        d, _, many = rain_drops(torch.tensor([10.0]))
+        d, many = d[d < BIG], many[0, d < BIG]
+        volume, place, shape, shots = torch.zeros(0), torch.zeros(0, 2), torch.zeros(0, 4), []
+        while len(shots) < 2000:
+            v = (math.pi / 6 * d[torch.multinomial(many, 1, generator=g)] ** 3) * 1e9                   # [mm^3], for float32
+            at, form = torch.rand(1, 2, generator=g) * size, torch.randn(1, 4, generator=g).clamp(-1.5, 1.5) * 0.7
+            while len(volume):
+                off = torch.remainder(place - at + size / 2, size) - size / 2
+                hit = off.norm(dim=-1) < 1e-3 * ((volume / bulk) ** (1 / 3) + (v / bulk) ** (1 / 3))
+                if not bool(hit.any()):
+                    break
+                both = v + volume[hit].sum()
+                largest_ = volume[hit].argmax()
+                x, y = off[hit][largest_] / off[hit][largest_].norm().clamp_min(1e-9)
+                ratio = float((torch.minimum(volume[hit][largest_], v) / torch.maximum(volume[hit][largest_], v)) ** (1 / 3))
+                form = form * (1 - 0.6 * ratio) + 2 * ratio * torch.tensor([[-(x * x - y * y), -2 * x * y, 0.0, 0.0]])    # wider along the line between them
+                at, v = torch.remainder(at + (off[hit] * volume[hit, None]).sum(0) / both, size), both
+                volume, place, shape = volume[~hit], place[~hit], shape[~hit]
+            volume, place, shape = torch.cat([volume, v]), torch.cat([place, at]), torch.cat([shape, form])
+            shots.append((1e-3 * (volume / bulk) ** (1 / 3), place, shape))
+            if float(shots[-1][0].max()) > largest:
+                break
+        water = torch.stack([bulk * (a ** 3).sum() for a, *_ in shots]) / size.prod()
+        full = float(water[-1])
+        pick = [int((water - full * j / (LEVELS - 1)).abs().argmin()) for j in range(1, LEVELS)]
+        shots = [(torch.zeros(0), torch.zeros(0, 2), torch.zeros(0, 4))] + [shots[i] for i in pick]
+        _tables[key] = full, torch.stack([a.sum() for a, *_ in shots]) / size.prod(), shots
+    return _tables[key]
+
+
 class LensWater:
     """Water on the glass in front of each boat's camera. Drops [N, slots]: place [.., 2] (right, down from the axis, m), volume [m^3] (0:
-    none). haze [N]: glass covered by fine drops, as an optical depth. Counted [N]: landed [kg], arrivals (drops)."""
+    none); with rain or CameraCfg.drops also film [N, rows, columns] of the glass: depth of the water in small drops [m]. haze [N]: glass
+    covered by fine drops, as an optical depth. Counted [N]: landed, left (ran off the glass) [kg], arrivals (drops). wet of SprayView is the
+    truth beside each picture."""
 
     def __init__(self, num_boats: int, K, size: tuple[int, int], cfg: CameraCfg | None = None, device="cpu", seed: int = 0) -> None:
         self.cfg, self.device, self.num_boats = cfg or CameraCfg(), torch.device(device), num_boats
@@ -429,28 +535,83 @@ class LensWater:
         self.haze, self._wiped = torch.zeros(num_boats, device=self.device), torch.zeros(num_boats, device=self.device)
         self.landed, self.arrivals = (torch.zeros(num_boats, device=self.device, dtype=torch.float64) for _ in range(2))
         self._bead = torch.full((num_boats,), 1e-4, device=self.device)             # base radius of the haze's drops
+        x0, x1, y0, y1 = self.window
+        self.cells = (math.ceil((x1 - x0) / PATCH), math.ceil((y1 - y0) / PATCH))
+        self.patch = self.area / (self.cells[0] * self.cells[1])
+        self.film = torch.zeros(num_boats, self.cells[1], self.cells[0], device=self.device)    # [m] water in the small drops
+        self.left = torch.zeros(num_boats, device=self.device, dtype=torch.float64)
+        self.rained, self._tile, self.noise = False, None, c.drops == "noise"                   # rained: small drops are a pattern from now on
+        self.drift = torch.zeros(num_boats, 2, device=self.device)                              # each lens sees another part of the pattern
+        self.look = torch.ones(num_boats, 3, device=self.device)                                # size, softness and cover of each boat's drops
+        self.ease = torch.ones(num_boats, device=self.device)                                   # how much less the glass holds in wind
+        self.largest = max((self.hold / (WATER * GRAVITY * self.bulk)) ** 0.5, 3e-4)            # base radius of the largest that holds, upright
+        if self.noise:                                                                          # the few big ones: one per 200 mm^2, 3 to 12
+            n = min(max(3, round(self.area / 2e-4)), 12)
+            self.volume, self.place = self.volume[:, :n], self.place[:, :n]
+            self.heavy = torch.zeros(num_boats, CLASSES, device=self.device)                    # [m] water in them, by base radius / largest, 0 to 1
+            self.passing = torch.zeros(num_boats, device=self.device)                           # [m] water on its way off the glass
+            self.most, self.chord = torch.ones(num_boats, device=self.device), torch.ones(num_boats, device=self.device)    # see _hold
+            self.phase, self.seed = torch.zeros(num_boats, n, device=self.device), torch.zeros(num_boats, dtype=torch.long, device=self.device)
+        if c.drops:
+            self._start()
         self.reset()
+
+    def _start(self):
+        full, rims, shots = _stages(self.angle, self.bulk, self.largest)
+        self.rained, self.stages = True, (full, rims.to(self.device), shots)
+        self.drift = torch.rand(self.num_boats, 2, device=self.device, generator=self._gen)
+
+    def cover(self, share, ids=None) -> None:
+        """Set the share of the glass under drops, a number or one for each of `ids`, whatever was there; at most what small drops cover before
+        they run (0.37 at default angles). For water that comes from elsewhere, as when a wave leaves the glass."""
+        if not self.rained:
+            self._start()
+        ids = torch.arange(self.num_boats, device=self.device) if ids is None else torch.as_tensor(ids, device=self.device)
+        known = torch.tensor([float((math.pi * a ** 2).sum()) for a, *_ in self.stages[2]], device=self.device) / (TILE[0] * TILE[1])
+        share = torch.as_tensor(share, device=self.device, dtype=torch.float32).expand(len(ids)).contiguous().clamp(0, float(known[-1]))
+        high = torch.searchsorted(known, share).clamp(1, LEVELS - 1)
+        stage = high - 1 + (share - known[high - 1]) / (known[high] - known[high - 1])
+        self.wipe(ids)
+        self.film[ids] = (stage / (LEVELS - 1) * self.stages[0] * (self.look[ids, 0] / self.look[ids, 2] if self.noise else 1.0))[:, None, None]
+        if self.noise:
+            self._sit(torch.zeros(self.num_boats, 2, device=self.device))
 
     def base(self) -> torch.Tensor:
         """[N, slots] radius of the wetted circle under each drop [m]."""
         return (self.volume / self.bulk) ** (1 / 3)
 
+    def water(self) -> torch.Tensor:
+        """[N] kg in the drops on the glass, without the haze. landed = this + left (over the edge) + what dried + the haze's."""
+        return WATER * (self.film.double().sum((1, 2)) * self.patch + ((self.heavy.sum(-1) + self.passing) * self.area if self.noise else self.volume.double().sum(-1)))
+
     def wet(self) -> torch.Tensor:
-        return (self.volume > 0).any(-1) | (self.haze > 0)
+        out = ((self.heavy if self.noise else self.volume).amax(-1) > 0) | (self.haze > 0)
+        return out | (self.film > 0).any(-1).any(-1) if self.rained else out
 
     def wipe(self, ids=None) -> None:
         ids = slice(None) if ids is None else ids
-        self.volume[ids] = self.haze[ids] = 0
+        self.volume[ids] = self.haze[ids] = self.film[ids] = 0
+        if self.noise:
+            self.heavy[ids] = self.passing[ids] = 0
 
     def reset(self, ids=None) -> None:
         ids = torch.arange(self.num_boats, device=self.device) if ids is None else torch.as_tensor(ids, device=self.device)
         self.wipe(ids)
-        self.landed[ids] = self.arrivals[ids] = 0
+        self.landed[ids] = self.arrivals[ids] = self.left[ids] = 0
         self._wiped[ids] = torch.rand(len(self._wiped[ids]), device=self.device, generator=self._gen) * min(self.cfg.wiper, 1e6)
+        if self.noise:                                                                          # another glass, other drops
+            n = len(ids)
+            v = max(self.cfg.vary, 1e-6)
+            self.look[ids] = 1 + v * (2 * torch.rand(n, 3, device=self.device, generator=self._gen) - 1)
+            self.look[ids, 2] /= math.log((1 + v) / (1 - v)) / (2 * v)                          # larger drops cover less: the same on average
+            self.drift[ids] = torch.rand(n, 2, device=self.device, generator=self._gen)
+            self.phase[ids] = torch.rand(n, self.phase.shape[1], device=self.device, generator=self._gen) * SLIDE
+            self.seed[ids] = torch.randint(65536, (n,), device=self.device, generator=self._gen)
 
     @torch.no_grad()
-    def step(self, cloud, pos, quat, vel, dt: float, wind=None) -> None:
-        """dt seconds pass, ending now: the cloud and the camera (pos, quat, vel) as they are now. wind: as for SprayCloud.step."""
+    def step(self, cloud, pos, quat, vel, dt: float, wind=None, rain=None) -> None:
+        """dt seconds pass, ending now: the cloud and the camera (pos, quat, vel) as they are now. vel: of the camera itself, with what the
+        boat's turning adds (lin_vel + ang_vel x arm). wind: [N, 2 or 3] at the camera. rain: mm/h on level ground, a number or [N]."""
         if not 0 < dt < math.inf:
             raise ValueError(f"dt must be positive, got {dt!r}")
         turn = quat_to_matrix(quat.float())
@@ -458,17 +619,96 @@ class LensWater:
         if wind is not None:
             wind = torch.as_tensor(wind, device=self.device, dtype=torch.float32)
             air[:, :wind.shape[-1]] = wind
-        self._land(cloud, pos, turn, vel, dt)
-        self._merge()
-        self._run(turn, dt)
+        falling = None
+        if rain is not None:
+            rain = torch.as_tensor(rain, device=self.device, dtype=torch.float32).expand(self.num_boats)
+            if not bool(((rain >= 0) & (rain < 1000)).all()):
+                raise ValueError("rain must be 0 to 1000 mm/h")
+            if bool((rain > 0).any()):
+                if not self.rained:
+                    self._start()
+                falling = self._rain(rain, air - vel, turn, dt)
+        hits, water = self._land(cloud, pos, turn, vel, dt, falling)
+        if self.noise:
+            self._settle(self._forces(turn, air - vel), dt)
+        else:
+            self._keep(hits, water)
+            self._merge()
+            self._run(turn, dt, air - vel)
+            if self.rained:
+                self._overflow()
         self._dry((air - vel).norm(dim=-1), dt)
         if self.cfg.wiper > 0:
             self._wiped += dt
             due = self._wiped >= self.cfg.wiper
             self.volume, self.haze = torch.where(due[:, None], 0.0, self.volume), torch.where(due, 0.0, self.haze)
+            if self.noise:
+                self.heavy, self.passing = torch.where(due[:, None], 0.0, self.heavy), torch.where(due, 0.0, self.passing)
+            self.film = torch.where(due[:, None, None], 0.0, self.film)
             self._wiped = torch.where(due, self._wiped % self.cfg.wiper, self._wiped)
 
-    def _land(self, cloud, pos, turn, vel, dt):
+    def _rain(self, rate, wind, turn, dt):
+        """-> drops [N, B] of each size that hit the glass on average, and their diameters [B]. wind: seen from the camera."""
+        size, fall, many = rain_drops(rate)
+        into = -(wind * turn[:, :, 0]).sum(-1, keepdim=True) + fall * turn[:, 2, 0, None]                  # speed into the glass
+        return many * into.clamp_min(0.0) * self.area * dt, size
+
+    def _cell(self, place):
+        """Number of the pattern's cell at place [.., 2]."""
+        x0, x1, y0, y1 = self.window
+        (nx, ny), (x, y) = self.cells, place.unbind(-1)
+        return ((y - y0) / (y1 - y0) * ny).long().clamp(0, ny - 1) * nx + ((x - x0) / (x1 - x0) * nx).long().clamp(0, nx - 1)
+
+    def _put(self, add, spot):
+        """New drops [N, LANDING] (0: none): into empty slots first, then in the place of the smallest, whose water joins the pattern."""
+        slot = self.volume.topk(LANDING, largest=False).indices
+        old = self.volume.gather(1, slot)
+        new = add > 0
+        if self.rained:
+            back = torch.where(new, old, 0.0)
+            self.film.view(self.num_boats, -1).scatter_add_(1, self._cell(self.place.gather(1, slot[..., None].expand(-1, -1, 2))), back / self.patch)
+            old = old - back
+        self.volume = self.volume.scatter(1, slot, torch.where(new, add + old, old))                    # what was there is swept along
+        slot = slot[..., None].expand(-1, -1, 2)
+        self.place = self.place.scatter(1, slot, torch.where(new[..., None], spot, self.place.gather(1, slot)))
+
+    def _sweep(self, start, a, moved):
+        """Drops [N, S] of base radius a take up the small ones on their way from `start` to where they are, and leave a few behind."""
+        n, dev = self.num_boats, self.device
+        along = (torch.arange(12, device=dev) + 0.5) / 12
+        across = torch.tensor([-2 / 3, 0.0, 2 / 3], device=dev)
+        length = moved.norm(dim=-1)
+        way = moved / length.clamp_min(1e-12)[..., None]
+        side = torch.stack([-way[..., 1], way[..., 0]], -1)
+        at = start[:, :, None, None] + moved[:, :, None, None] * along[:, None, None] + side[:, :, None, None] * (across[:, None] * a[:, :, None, None, None])
+        cell = self._cell(at).view(n, -1)
+        ask = (2 * a * length / 36 / self.patch)[:, :, None].expand(-1, -1, 36).reshape(n, -1)
+        film = self.film.view(n, -1)
+        total = torch.zeros_like(film).scatter_add(1, cell, ask)
+        got = film.gather(1, cell) * ask / total.gather(1, cell).clamp_min(1.0) * self.patch * (1 - TRAIL)
+        self.film = (film * (1 - (1 - TRAIL) * total.clamp(max=1.0))).view_as(self.film)
+        self.volume = self.volume + got.view(n, -1, 36).sum(-1)
+
+    def _overflow(self):
+        """Where the small drops have grown until they no longer hold, drops start to run."""
+        n, full = self.num_boats, self.stages[0] * self.ease[:, None]
+        over = (self.film.view(n, -1) - full).clamp_min(0.0)
+        drop = 1.2 * self.bulk * (self.largest * self.ease) ** 3
+        sum_ = over.sum(-1) * self.patch
+        count = (sum_ / drop).floor().clamp(max=LANDING)
+        if bool((count > 0).any()):
+            at = torch.multinomial(torch.where((count > 0)[:, None], over, 1.0), LANDING, replacement=True, generator=self._gen)
+            x0, x1, y0, y1 = self.window
+            u = torch.rand(n, LANDING, 2, device=self.device, generator=self._gen)
+            spot = torch.stack([x0 + (at % self.cells[0] + u[..., 0]) * (x1 - x0) / self.cells[0],
+                                y0 + (torch.div(at, self.cells[0], rounding_mode="floor") + u[..., 1]) * (y1 - y0) / self.cells[1]], -1)
+            self.film = (self.film.view(n, -1) - over * (count * drop / sum_.clamp_min(1e-30))[:, None]).view_as(self.film)
+            self._put(drop[:, None] * (torch.arange(LANDING, device=self.device) < count[:, None]), spot)
+        spill = (self.film - 2 * self.stages[0]).clamp_min(0.0)                                         # more than it can hold: over the rim
+        self.film = self.film - spill
+        self.left += WATER * self.patch * spill.sum((1, 2))
+
+    def _land(self, cloud, pos, turn, vel, dt, falling=None):
         rel = (cloud.vel - vel[:, None]).float()
         speed = rel.norm(dim=-1).clamp_min(1e-9)
         way = rel / speed[..., None]
@@ -489,11 +729,35 @@ class LensWater:
         self._bead = torch.where(cover > 0, (self._bead * self.haze + (mist * bead ** 3).sum(-1) / (mist * bead ** 2).sum(-1).clamp_min(1e-30)
                                              * cover) / (self.haze + cover).clamp_min(1e-30), self._bead)
         self.haze = (self.haze + cover).clamp(max=MISTED)
-        hits = torch.where(fine, 0.0, hits)
+        self.landed += WATER * (mist * water).sum(-1)
+        hits, sizes = torch.where(fine, 0.0, hits), drop
+        if falling is not None:
+            many, size = falling
+            hits, water = torch.cat([hits, many], 1), torch.cat([water, (math.pi / 6 * size ** 3).expand(self.num_boats, -1)], 1)
+            sizes = torch.cat([sizes, size.expand(self.num_boats, -1)], 1)
+        if self.rained:
+            small = hits * (sizes < BIG)
+            self.arrivals += small.sum(-1)
+            fall = (small * water).sum(-1) / self.area                                                  # [m] of water
+            self.landed += WATER * self.area * fall
+            under = math.pi * self.base() ** 2                                                          # what falls on the kept drops joins them
+            under = under * (0.9 * self.area / under.sum(-1, keepdim=True).clamp_min(1e-12)).clamp(max=1.0) * (not self.noise)
+            self.volume = self.volume + fall[:, None] * under
+            self.film = self.film + (fall * (1 - under.sum(-1) / self.area))[:, None, None]
+            hits = hits - small
+            if self.noise:
+                fall, size = hits * water / self.area, (water / self.bulk) ** (1 / 3) / self.largest
+                self.heavy = self.heavy.scatter_add(1, (size * CLASSES).long().clamp(max=CLASSES - 1), fall * (size < 1))
+                self.passing, fall = self.passing + (fall * (size >= 1)).sum(-1), fall.sum(-1)
+                self.arrivals += hits.sum(-1)
+                self.landed += WATER * self.area * fall
+        return hits, water
+
+    def _keep(self, hits, water):
+        """Of the drops that hit the glass on average, hits [N, any] of `water` [m^3] each, draw how many do and give each a slot."""
         mean = hits.sum(-1)
         count = torch.poisson(mean.clamp(max=1e7), generator=self._gen)
         self.arrivals += count
-        self.landed += WATER * (mist * water).sum(-1)
         if not bool((count > 0).any()):
             return
         kept = count.clamp(max=LANDING)
@@ -503,11 +767,7 @@ class LensWater:
         u = torch.rand(self.num_boats, LANDING, 2, device=self.device, generator=self._gen)
         x0, x1, y0, y1 = self.window
         spot = torch.stack([x0 + (x1 - x0) * u[..., 0], y0 + (y1 - y0) * u[..., 1]], -1)
-        slot = self.volume.topk(LANDING, largest=False).indices                                         # empty ones first, then the smallest
-        old = self.volume.gather(1, slot)
-        self.volume = self.volume.scatter(1, slot, torch.where(add > 0, add + old, old))                # what was there is swept along
-        slot2 = slot[..., None].expand(-1, -1, 2)
-        self.place = self.place.scatter(1, slot2, torch.where((add > 0)[..., None], spot, self.place.gather(1, slot2)))
+        self._put(add, spot)
 
     def _merge(self, rounds: int = 3):
         for _ in range(rounds):
@@ -526,17 +786,83 @@ class LensWater:
             self.place = torch.where((gain > 0)[..., None], (self.place * self.volume[..., None] + pull) / total, self.place)
             self.volume = torch.where(goes, 0.0, self.volume + gain)
 
-    def _run(self, turn, dt):
-        pull = torch.stack([turn[:, 2, 1], turn[:, 2, 2]], -1) * GRAVITY                                # gravity along the glass: right, down
-        g = pull.norm(dim=-1, keepdim=True)
+    def _forces(self, turn, wind):
+        """On water on the glass, per kg, [N, 2] right and down: gravity, and the wind (seen from the camera) x base radius of the drop."""
+        pull = torch.stack([turn[:, 2, 1], turn[:, 2, 2]], -1) * GRAVITY
+        if self.cfg.drag == 0:
+            return pull, None
+        along, t = -(wind[:, None] @ turn)[:, 0, 1:], self.angle                                        # wind along the glass
+        push = AIR * self.cfg.drag * (t - math.sin(t) * math.cos(t)) / math.sin(t) ** 2 / (2 * WATER * self.bulk) * along.norm(dim=-1, keepdim=True) * along
+        self.ease = (GRAVITY / (pull + push / self.largest).norm(dim=-1).clamp_min(1e-9)).sqrt().clamp(0.2, 1.0)
+        return pull, push
+
+    def _hold(self, pull, push):
+        """Noise: `most`, the base radius of the largest drop that holds against weight and wind together / `largest`, by the rule of _run
+        (weight grows with a^3, wind with a^2, the hold with a); `chord` [m], the mean way across the glass where such drops go."""
+        push = torch.zeros_like(pull) if push is None else push / self.largest
+        most = torch.ones(self.num_boats, 1, device=self.device)
+        for _ in range(8):
+            most = (GRAVITY / (pull + push / most).norm(dim=-1, keepdim=True).clamp_min(1e-9)).sqrt().clamp(0.1, 1.0)
+        way = pull + push / most
+        way = (way / way.norm(dim=-1, keepdim=True).clamp_min(1e-9)).abs()
+        x0, x1, y0, y1 = self.window
+        self.most, self.chord = most[:, 0], self.area / ((x1 - x0) * way[:, 1] + (y1 - y0) * way[:, 0]).clamp_min(1e-9)
+
+    def _settle(self, forces, dt):
+        """Noise: what the glass does not hold, small drops or big ones, runs off and wipes small ones on its way."""
+        self._hold(*forces)
+        full, film = self.stages[0] * self.ease * self.look[:, 0], self.film[:, 0, 0]
+        more, was = (film - full).clamp_min(0.0), self.heavy.sum(-1)
+        low = torch.arange(CLASSES, device=self.device) / CLASSES
+        held = self.heavy * ((self.most[:, None] - low) * CLASSES).clamp(0, 1)                          # drops larger than what holds go
+        held = held * (HEAVY * full * self.most / held.sum(-1).clamp_min(1e-12)).clamp(max=1.0)[:, None]
+        self.heavy, down = held, self.passing + more + was - held.sum(-1)
+        off = down * -math.expm1(-dt / 0.3)                                                             # [s] to run down the glass
+        self.passing = down - off
+        alone = off / (1 + down / (CROWD * full))                                                       # many at once run together and wipe less
+        size = (self.largest * self.most).clamp_min((math.pi / 6 * BIG ** 3 / self.bulk) ** (1 / 3))    # smaller ones are not followed, tracked or not
+        wiped = -torch.expm1(-WIPE * self.chord / (self.bulk * size ** 2) * alone)                      # share of the glass they went over
+        gone, taken = (film - more) * (1 - TRAIL) * wiped, self.heavy.sum(-1) * wiped
+        self.heavy = self.heavy * (1 - wiped)[:, None]
+        self.left += WATER * self.area * (off + gone + taken)
+        self.film = (film - more - gone)[:, None, None].expand_as(self.film).clone()
+        slides = off * self.area / (self.bulk * (self.largest * self.most) ** 3 * self.phase.shape[1])
+        going = torch.remainder(self.phase, 1.0) > SLIDE
+        self.phase = self.phase + torch.where(going, dt * (1 - SLIDE) / 0.6, slides[:, None].clamp(max=0.2))                   # 0.6 s from sitting to gone
+        self._sit(forces[0] if forces[1] is None else forces[0] + forces[1] / self.largest)
+
+    def _sit(self, pull):
+        """Noise: place and size of the big drops, from the water on the glass, their rounds and fixed random numbers."""
+        n, k = self.phase.shape
+        round_, part = self.phase.floor(), torch.remainder(self.phase, 1.0)
+        key = self.seed[:, None] + 977 * torch.arange(k, device=self.device) + 31 * round_.long()
+        u = torch.special.ndtr(_dice(self.device)[key % 65536])                                         # 0-1
+        heavy = self.heavy.sum(-1)
+        level = heavy / (HEAVY * self.stages[0] * self.look[:, 0] * self.most)
+        size = (0.5 + 0.5 * u[..., 2]) * self.look[:, :1] * ((level[:, None] - 0.6 * u[..., 3]) / 0.2).clamp(0, 1) ** (1 / 3) * (part / 0.1).clamp(max=1.0) ** (1 / 3)
+        volume = self.bulk * (torch.where(size > 0.3, size, 0.0) * self.largest * self.most[:, None]) ** 3                   # smaller ones are in the pattern
+        self.volume = volume * (heavy * self.area / volume.sum(-1).clamp_min(1e-15)).clamp(max=1.5)[:, None]
+        x0, x1, y0, y1 = self.window
+        spot = torch.stack([x0 + (x1 - x0) * u[..., 0], y0 + (y1 - y0) * u[..., 1]], -1)
+        slid = ((part - SLIDE) / (1 - SLIDE)).clamp_min(0.0) ** 2 * 1.3 * math.hypot(x1 - x0, y1 - y0)
+        self.place = spot + (pull / pull.norm(dim=-1, keepdim=True).clamp_min(1e-9))[:, None] * slid[..., None]
+
+    def _run(self, turn, dt, wind):
         a = self.base()
+        pull, push = self._forces(turn, wind)
+        pull = pull[:, None] if push is None else pull[:, None] + push[:, None] / a.clamp_min(1e-4)[..., None]                  # per kg of drop
+        g = pull.norm(dim=-1)
         bond = WATER * g * self.volume ** (2 / 3) / TENSION
         limit = bond * (self.hold * a / (WATER * g * self.volume).clamp_min(1e-20)).clamp(max=1e6) ** (2 / 3)   # Bo of the largest that holds
         speed = 0.009 * TENSION / VISCOSITY * (bond - limit).clamp(0.0, 10.0)
-        self.place = self.place + (pull / g.clamp_min(1e-9))[:, None] * (speed * dt)[..., None]
+        start = self.place
+        self.place = self.place + (pull / g.clamp_min(1e-9)[..., None]) * (speed * dt)[..., None]
+        if self.rained:
+            self._sweep(start, a, self.place - start)
         x, y = self.place.unbind(-1)
         x0, x1, y0, y1 = self.window
         gone = (x + a < x0) | (x - a > x1) | (y + a < y0) | (y - a > y1)
+        self.left += WATER * (self.volume * gone).sum(-1)
         self.volume = torch.where(gone, 0.0, self.volume)
 
     def _dry(self, wind, dt):
@@ -546,11 +872,22 @@ class LensWater:
             return 1 + 0.3 * (2 * a * wind.reshape(-1, *[1] * (a.dim() - 1)) / AIR_VISCOSITY).sqrt() * (AIR_VISCOSITY / SPREAD) ** (1 / 3)
 
         a = self.base()
-        left = (a ** 2 - 2 * rate * vent(a) * dt / (3 * self.bulk)).clamp_min(0.0)                      # exact: a^2 falls evenly
-        self.volume = torch.where(left > 1e-10, self.bulk * left ** 1.5, 0.0)                           # under 10 um: dry
+        if self.noise:
+            lost = rate * (a * vent(a)).sum(-1) / self.area * dt
+            self.heavy = self.heavy * (1 - lost / self.heavy.sum(-1).clamp_min(1e-12)).clamp_min(0.0)[:, None]
+        else:
+            left = (a ** 2 - 2 * rate * vent(a) * dt / (3 * self.bulk)).clamp_min(0.0)                  # exact: a^2 falls evenly
+            self.volume = torch.where(left > 1e-10, self.bulk * left ** 1.5, 0.0)                       # under 10 um: dry
         life = 3 * self.bulk * self._bead ** 2 / (2 * max(rate, 1e-30) * vent(self._bead))
         self.haze = self.haze * torch.exp(-dt / life.clamp_min(1e-6))
         self.haze = torch.where(self.haze > 1e-4, self.haze, 0.0)
+        if self.rained:
+            full, rims, _ = self.stages                                                                 # [1/m] base radii per area
+            size = self.look[:, 0, None, None]
+            stage = (self.film / (full * size) * (LEVELS - 1)).clamp(0, LEVELS - 1)
+            low = stage.floor().clamp(max=LEVELS - 2).long()
+            edge = torch.lerp(rims[low], rims[low + 1], stage - low)
+            self.film = (self.film - rate * vent(torch.full((self.num_boats, 1, 1), 8e-4, device=self.device)) * edge / size * dt).clamp_min(0.0)
 
     def _show(self, scene, ids):
         """scene [M, H, W, 3] linear light of the boats `ids` -> the same through the wet glass, and the share of light that met water."""
@@ -558,51 +895,129 @@ class LensWater:
         m, h, w = scene.shape[:3]
         dev = scene.device
         picture = scene.permute(0, 3, 1, 2)
-        step = max(1, min(8, round(c.pupil / c.glass * min(fx, fy) / 5)))                               # the veil is soft: a coarser grid does
+        step = max(1, min(8, round(c.pupil / c.glass * min(fx, fy) / (COARSE if self.noise else 5))))   # the veil is soft: a coarser grid does
         gw, gh = -(-w // step) + 1, -(-h // step) + 1                                                   # nodes at pixel edges 0, step, 2 step
-        low = F.adaptive_avg_pool2d(picture, (max(1, h // 4), max(1, w // 4)))
+        few = 8 if self.noise else 4                                                                    # one look through a drop: at a blurred picture
+        low = F.adaptive_avg_pool2d(picture, (max(1, h // few), max(1, w // few))).float()
         b, j = (self.volume[ids] > 0).nonzero(as_tuple=True)
         sums = torch.zeros(m * gh * gw, 4, device=dev)
+        around = (low if self.noise else picture).mean((2, 3))
+        count = 24 if w >= 400 else PARTS if self.noise else 8
+        disc, soft = _disc(count, c.pupil, dev)
         if len(b):
             a, at = self.base()[ids][b, j], self.place[ids][b, j]
-            reach = a + c.pupil / 2
+            reach = a * (1 + 4 * c.uneven) + c.pupil / 2 * (1 + c.vary * self.noise)
+            form = _dice(dev)[(ids[b] * 977 + j * 31) % 65536, :4].clamp(-1.5, 1.5)                     # each its own outline
             focal, middle = torch.tensor([fx, fy], device=dev), torch.tensor([cx, cy], device=dev)
             lo, hi = (((at + k * reach[:, None]) / c.glass * focal + middle) / step for k in (-1, 1))
             full = torch.tensor([gw, gh], device=dev)
             lo, hi = torch.minimum(lo.ceil().clamp_min(0), full).long(), torch.minimum((hi.floor() + 1).clamp_min(0), full).long()
-            count = 24 if w >= 400 else 8
-            k = torch.arange(count, device=dev) + 0.5
-            disc = torch.stack([(k / count).sqrt() * torch.cos(2.39996 * k), (k / count).sqrt() * torch.sin(2.39996 * k)], -1) * c.pupil / 2
-            soft = c.pupil / math.sqrt(count)
             for part in _parts((hi - lo).clamp_min(0).prod(-1), CHUNK.get(dev.type, CHUNK["cpu"]) // count):
                 q, gx, gy = _boxes(lo[part], hi[part])
                 q = q + part.start
                 ray = torch.stack([(gx * step - cx) / fx, (gy * step - cy) / fy], -1)
-                off = ray[:, None] * c.glass + disc - at[q][:, None]                                    # where each part of the pupil looks through
-                r = off.norm(dim=-1)
-                inside = ((a[q][:, None] - r) / soft + 0.5).clamp(0, 1)
-                tilt = (r / a[q][:, None]).clamp(max=1.0) * math.sin(self.angle)
-                normal = torch.cat([off / r.clamp_min(1e-12)[..., None] * tilt[..., None], (1 - tilt ** 2).sqrt()[..., None]], -1)
-                d = ray / (1 + ray.square().sum(-1, keepdim=True)).sqrt() / INDEX                       # inside the water
-                d = torch.cat([d, (1 - d.square().sum(-1, keepdim=True)).sqrt()], -1)[:, None]
-                dot = (d * normal).sum(-1)
-                root = 1 - INDEX ** 2 * (1 - dot ** 2)
-                out = INDEX * d + (root.clamp_min(0.0).sqrt() - INDEX * dot)[..., None] * normal        # past 48 deg it would stay inside: grazing
-                look = out[..., :2] / out[..., 2:].clamp_min(0.05) * focal + middle
+                off = ray[:, None] * c.glass + (disc * self.look[ids[b[q]], 1, None, None] if self.noise else disc) - at[q][:, None]     # where each part of the pupil looks
+                inside, bent = self._through(ray, off, a[q], soft, form[q])
+                look = bent * focal + middle
                 uv = (look / torch.tensor([w, h], device=dev) * 2 - 1).clamp(-1, 1)
                 uv = torch.cat([uv, torch.zeros_like(uv[..., :1])], -1)
                 boat = b[q]
                 colour = _sample(low, boat, uv[..., :2])                                                # [pairs, count, 3]
+                if c.veil > 0:
+                    colour = torch.lerp(colour, around[boat][:, None], c.veil)
                 sums.index_add_(0, (boat * gh + gy) * gw + gx, torch.cat([colour * inside[..., None], inside[..., None]], -1).mean(1))
         sums = sums.view(m, gh, gw, 4).permute(0, 3, 1, 2)
         sums = sums / sums[:, 3:].clamp_min(1.0)
-        wide = _spread(sums, step, h, w)
+        if self.rained and bool((self.film[ids] > 0).any()):
+            sums = sums + (1 - sums[:, 3:]) * self._pattern(ids, low if self.noise else picture, (h, w), around, step, (gh, gw))
+        if self.noise and step % 2 == 0:                                                                # the same as _spread, but faster
+            wide = F.interpolate(sums.to(picture.dtype), scale_factor=step, mode="bilinear")[:, :, step // 2:step // 2 + h, step // 2:step // 2 + w]
+        else:
+            wide = _spread(sums, step, h, w).to(picture.dtype)
         share = wide[:, 3]
         seen = picture * (1 - wide[:, 3:]) + wide[:, :3]
+        if self.noise and not bool((self.haze[ids] > 0).any()):
+            return seen.permute(0, 2, 3, 1), share
         mist = -torch.expm1(-self.haze[ids])[:, None, None]
         far = picture.mean((2, 3), keepdim=True)
         seen = seen * (1 - mist[:, None]) + far * mist[:, None]
         return seen.permute(0, 2, 3, 1), 1 - (1 - share) * (1 - mist)
+
+    def _through(self, ray, off, a, soft, form):
+        """Lines of sight `ray` [Q, 2] (tangents), through the glass at off [Q, S, 2] from the middle of a drop of base radius a [Q] -> share of
+        each that is under water, where it goes from there (tangents). form [Q, 4]: how much of an oval and of a rounded triangle it is."""
+        r = off.norm(dim=-1)
+        if self.cfg.uneven > 0:
+            x, y = (off / r.clamp_min(1e-12)[..., None]).unbind(-1)
+            e = form[:, :, None] * self.cfg.uneven
+            r = r / (1 + e[:, 0] * (x * x - y * y) + e[:, 1] * 2 * x * y + 0.6 * e[:, 2] * x * (4 * x * x - 3) + 0.6 * e[:, 3] * y * (3 - 4 * y * y)).clamp_min(0.5)
+        inside = ((a[:, None] - r) / soft + 0.5).clamp(0, 1)
+        tilt = (r / a[:, None]).clamp(max=1.0) * math.sin(self.angle)
+        normal = torch.cat([off / off.norm(dim=-1, keepdim=True).clamp_min(1e-12) * tilt[..., None], (1 - tilt ** 2).sqrt()[..., None]], -1)
+        d = ray / (1 + ray.square().sum(-1, keepdim=True)).sqrt() / INDEX                       # inside the water
+        d = torch.cat([d, (1 - d.square().sum(-1, keepdim=True)).sqrt()], -1)[:, None]
+        dot = (d * normal).sum(-1)
+        root = 1 - INDEX ** 2 * (1 - dot ** 2)
+        out = INDEX * d + (root.clamp_min(0.0).sqrt() - INDEX * dot)[..., None] * normal        # past 48 deg it would stay inside: grazing
+        return inside, out[..., :2] / out[..., 2:].clamp_min(0.05)
+
+    def _picture(self, step, dev):
+        """[1, 3, stages, rows + 1, columns + 1] what the LEVELS stages of _stages do to this lens, at its nodes (noise: for one opening of the
+        lens of BLURS after another); the last row and column are the first again. Channels: way the light is turned right and down, each x share; share under water."""
+        if self._tile is None:
+            (fx, fy, _, _), (disc, soft) = self.lens, _disc(24 if self.size[0] >= 400 else 16, self.cfg.pupil, dev)
+            space = torch.tensor([step * self.cfg.glass / fx, step * self.cfg.glass / fy], device=dev)
+            space = space.clamp_min(max(self.cfg.pupil / 12, 1e-4))                                     # finer than what the lens blurs is wasted
+            tw, th = (max(4, round(side / float(s))) for side, s in zip(TILE, space))
+            size = torch.tensor(TILE, device=dev)
+            space, blurs = size / torch.tensor([tw, th], device=dev), BLURS if self.noise else (1.0,)
+            out = torch.zeros(len(blurs) * LEVELS, th * tw, 3, device=dev)
+            for level, (wide, (a, at, form)) in enumerate((v, shot) for v in blurs for shot in self.stages[2]):
+                a, at, form = a.to(dev), at.to(dev), form.to(dev)
+                reach = a * (1 + 4 * self.cfg.uneven) + self.cfg.pupil / 2 * wide
+                lo, hi = ((at - reach[:, None]) / space).ceil().long(), ((at + reach[:, None]) / space).floor().long() + 1
+                for part in _parts((hi - lo).clamp_min(0).prod(-1), CHUNK.get(dev.type, CHUNK["cpu"]) // len(disc)):
+                    q, gx, gy = _boxes(lo[part], hi[part])
+                    q = q + part.start
+                    off = (torch.stack([gx, gy], -1) * space - at[q])[:, None] + disc * wide
+                    inside, bent = self._through(torch.zeros(len(q), 2, device=dev), off, a[q], soft * wide, form[q])
+                    out[level].index_add_(0, (gy % th) * tw + gx % tw, torch.cat([bent * inside[..., None], inside[..., None]], -1).mean(1))
+            out = (out / out[..., 2:].clamp_min(1.0)).view(-1, th, tw, 3)
+            out = torch.cat([out, out[:, :1]], 1)
+            self._tile = torch.cat([out, out[:, :, :1]], 2).permute(3, 0, 1, 2)[None]
+        return self._tile
+
+    def _pattern(self, ids, picture, size, around, step, nodes):
+        """[M, 4, gh, gw] light through the many small drops x share, and share, at the nodes."""
+        (gh, gw), (h, w), (fx, fy, cx, cy), dev, m = nodes, size, self.lens, picture.device, len(ids)
+        tile = self._picture(step, dev)
+        x, y = (torch.arange(gw, device=dev) * step - cx) / fx, (torch.arange(gh, device=dev) * step - cy) / fy
+        (x0, x1, y0, y1), glass = self.window, self.cfg.glass
+        at = torch.stack(torch.meshgrid((x * glass - x0) / (x1 - x0) * 2 - 1, (y * glass - y0) / (y1 - y0) * 2 - 1, indexing="xy"), -1)
+        film, scale = self.film[ids], self.look[ids, 0, None]
+        if self.noise:
+            film = film * (self.look[ids, 2] / self.look[ids, 0])[:, None, None]
+        stage = (film / self.stages[0]).clamp(0.0, 1.0)[:, None]
+        stage = stage[:, 0, :1, :1].expand(-1, gh, gw) if self.noise else F.grid_sample(stage, at.expand(m, -1, -1, -1), padding_mode="border", align_corners=False)[:, 0]
+        if self.noise:
+            stage = (stage * (LEVELS - 1) + LEVELS * (self.look[ids, 1, None, None] / 0.25 - 2).round().clamp(0, 4)) / (5 * LEVELS - 1)
+        u, v = (torch.remainder(q * glass / (side * scale) + self.drift[ids, i, None], 1.0) for i, (q, side) in enumerate(((x, TILE[0]), (y, TILE[1]))))
+        spot = torch.stack([u[:, None].expand(-1, gh, -1), v[:, :, None].expand(-1, -1, gw), stage], -1) * 2 - 1
+        got = F.grid_sample(tile, spot[None], align_corners=True, padding_mode="border")[0].permute(1, 0, 2, 3)         # [M, 3, gh, gw]
+        share = got[:, 2:]
+        turned = got[:, :2] / share.clamp_min(1e-6)
+        look = torch.stack([(x + turned[:, 0]) * fx + cx, (y[:, None] + turned[:, 1]) * fy + cy], -1) / torch.tensor([w, h], device=dev) * 2 - 1
+        blur = 0.7 * math.sin(self.angle) * (INDEX - 1) * self.cfg.pupil / 8e-4                 # the pupil sees this wide an angle through a small drop
+        low = F.adaptive_avg_pool2d(picture, [min(max(math.ceil(side / f / blur), 1), had) for side, f, had in ((h, fy, picture.shape[2]), (w, fx, picture.shape[3]))])
+        colour = F.grid_sample(low, look, padding_mode="border", align_corners=False)
+        colour = torch.lerp(colour, around[..., None, None], self.cfg.veil)
+        return torch.cat([colour * share, share], 1)
+
+
+def _disc(count, pupil, dev):
+    """[count, 2] places spread evenly over the opening of the lens, and how wide each of them is."""
+    k = torch.arange(count, device=dev) + 0.5
+    return torch.stack([(k / count).sqrt() * torch.cos(2.39996 * k), (k / count).sqrt() * torch.sin(2.39996 * k)], -1) * pupil / 2, pupil / math.sqrt(count)
 
 
 def _spread(grid, step, h, w):
