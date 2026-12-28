@@ -1,13 +1,14 @@
 """How wet the ASV camera's glass gets from rain and splash, by wind, heading and motion.
 
     PYTHONPATH=usv_core:usv_lab python3 tools/perception/lens_wetness.py table [--boats 32] [--seconds 30] [--seed 3]
-    PYTHONPATH=usv_core:usv_lab python3 tools/perception/lens_wetness.py film RUN BOAT OUT.mp4 [--rain 10] [--first 12] [--last 41]
+    PYTHONPATH=usv_core:usv_lab python3 tools/perception/lens_wetness.py film RUN BOAT OUT.mp4 [--rain 10] [--first 12] [--last 41] [--sky 0.8] [--drops noise]
 
 table: share of the 90 degree picture under water after so many seconds on a glass that was dry, mean over the boats (+- standard error), for wind
 12 m/s at 10 m (10 at the camera) from ahead, 45, 90, 135 and 180 degrees; still, 3 m/s on flat water, and 3 m/s in sea states 3 and 4 with waves that run
 with the wind (motion of usv_core/tests/sim6dof.py); splash alone, rain of 2 and 10 mm/h alone, and both. The splash is the real SprayCloud on the
 ASV in that wind.
 film: a recording (spray_record.py) as it is beside the same with rain and splash, with arrows for heading and wind (needs ffmpeg and OpenCV).
+--sky: paint a sky with that share of clouds over the recorded one (its dome lies on its side in Isaac: the pole of the picture is on the horizon).
 """
 
 import argparse
@@ -108,6 +109,13 @@ def film(a):
     states, wind, dt, K, mount = rec["state"][b].to(dev).float(), rec["wind"][b:b + 1].to(dev), rec["dt"], rec["K"], rec["mount"].to(dev)[None]
     cloud, glass, video = SprayCloud(rec["hull"], 1, SprayCfg(), device=dev, seed=a.seed), None, None
     first, last = round(a.first / dt), round(a.last / dt)
+    if a.sky is not None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("sky", ROOT / "usv_lab" / "usv_lab" / "tasks" / "sky.py")
+        sky = importlib.util.module_from_spec(spec)
+        sys.modules["sky"] = sky
+        spec.loader.exec_module(sky)
+        dome = sky.sky_image(sky.SkyCfg(clouds=a.sky, sun_elev=50.0, brightness=0.8))[0][..., ::-1]
     for i in range(max(0, first - 90), last):
         r = states[i:i + 1]
         s = BodyState(r[:, 1:4], r[:, 4:8], r[:, 8:11], r[:, 11:14])
@@ -118,9 +126,15 @@ def film(a):
         pos, vel, name = s.pos + arm, s.lin_vel + torch.cross(s.ang_vel, arm, dim=-1), f"{a.run}/{b:02d}/{i:05d}"
         clean = cv2.imread(name + ".jpg")
         h, w = clean.shape[:2]
-        glass = glass or LensWater(1, K, (w, h), CameraCfg.weather(), device=dev, seed=a.seed)
+        glass = glass or LensWater(1, K, (w, h), CameraCfg.weather(a.drops), device=dev, seed=a.seed)
         glass.step(cloud, pos, r[:, 14:18], vel, dt, wind, a.rain)
         far = torch.tensor(cv2.imread(name + ".png", -1).astype(np.float32) / 100, device=dev)[None]
+        if a.sky is not None:
+            x, y = np.meshgrid((np.arange(w) + 0.5 - float(K[0, 2])) / float(K[0, 0]), (np.arange(h) + 0.5 - float(K[1, 2])) / float(K[1, 1]))
+            ray = np.stack([np.ones_like(x), -x, -y], -1) @ quat_to_matrix(r[:, 14:18])[0].cpu().numpy().T
+            u = (np.arctan2(ray[..., 1], ray[..., 0]) / (2 * np.pi) % 1).astype(np.float32) * dome.shape[1]
+            v = (0.5 - np.arctan2(ray[..., 2], np.hypot(ray[..., 0], ray[..., 1])) / np.pi).astype(np.float32) * dome.shape[0]
+            clean = np.where((far[0].cpu().numpy() > 654)[..., None], cv2.remap(dome.copy(), u, v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP), clean)
         rgb = torch.tensor(clean[..., ::-1].copy(), device=dev)[None]
         view = through_spray(rgb, torch.where(far > 654, math.inf, far), pos, r[:, 14:18], K, cloud, vel, glass=glass)
         wet = view.rgb[0].cpu().numpy()[..., ::-1].copy()
@@ -157,6 +171,8 @@ if __name__ == "__main__":
     t.add_argument("--seconds", type=int, default=30)
     f.add_argument("run"), f.add_argument("boat", type=int), f.add_argument("out")
     f.add_argument("--rain", type=float, default=10.0)
+    f.add_argument("--sky", type=float, default=None)
+    f.add_argument("--drops", default="tracked", choices=("tracked", "noise"))
     f.add_argument("--first", type=float, default=12.0)
     f.add_argument("--last", type=float, default=41.0)
     for q in (t, f):

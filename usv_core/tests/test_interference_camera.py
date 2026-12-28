@@ -355,7 +355,7 @@ def test_every_setting_at_its_limits_together(dev):
         kw = {k: top(k, e) for k, e in zip(names, ends)}
         angle = dict(zip(("advancing", "receding"), ((5.0, 1.0), (150.0, 150.0), (150.0, 1.0))[sum(ends) % 3]))
         more = dict(zip(("drag", "veil", "uneven"), (ic.LIMITS[k][e] for k, e in zip(("drag", "veil", "uneven"), ends[1:4]))))
-        cfg = CameraCfg(wiper=float(ends[0]), **kw, **angle, **more)
+        cfg = CameraCfg(wiper=float(ends[0]), drops=(None, "tracked", "noise")[(ends[0] + 2 * ends[1] + ends[4]) % 3], vary=0.5 * ends[2], **kw, **angle, **more)
         for drop, speed in ((14e-6, 60.0), (7.7e-3, 0.0)):
             n = 3
             p = torch.rand(n, 40, 5, generator=g, device="cpu") * torch.tensor([6.0, 4.0, 2.0, 1.0, 1.0]) - torch.tensor([1.0, 2.0, 1.0, 0.0, 0.0])
@@ -372,8 +372,7 @@ def test_every_setting_at_its_limits_together(dev):
             for x in (v.lost, v.wet, glass.volume, glass.place, glass.haze, glass.film):
                 assert bool(torch.isfinite(x).all())
             assert all(bool(((x >= 0) & (x <= 1 + 1e-5)).all()) for x in (v.lost, v.wet)) and bool((glass.volume >= 0).all())
-            on = glass.volume.double().sum(-1) + glass.film.double().sum((1, 2)) * glass.patch
-            assert bool((glass.film >= 0).all()) and bool((1025 * on <= glass.landed * 1.001 + 1e-12).all())
+            assert bool((glass.film >= 0).all()) and bool((glass.water() <= glass.landed * 1.001 + 1e-12).all())
     for name, (lo, hi) in ic.LIMITS.items():
         for bad in (lo - 1e-6, hi * 1.01 + 1e-6, float("nan")):
             if bad != math.inf:
@@ -453,15 +452,84 @@ def under(glass):
 @pytest.mark.parametrize("rate", [10.0, 50.0])
 def test_as_much_glass_is_wet_with_few_slots_as_with_many_and_no_water_is_lost(rate):
     share = []
-    for slots in (12, 32, 128):
-        glass = showers(24, rate, 30.0, (-10.0, 0.0), (3.0, 0.0, 0.0), (0, 10, 0), slots=slots)
-        on = 1025 * (glass.volume.double().sum(-1) + glass.film.double().sum((1, 2)) * glass.patch)
-        assert bool(((on + glass.left) / glass.landed - 1).abs().max() < 2e-3)                          # on the glass or over its edge
+    for slots, drops in ((12, "tracked"), (32, "tracked"), (128, "tracked"), (32, "noise")):
+        glass = showers(24, rate, 30.0, (-10.0, 0.0), (3.0, 0.0, 0.0), (0, 10, 0), slots=slots, drops=drops)
+        assert bool(((glass.water() + glass.left) / glass.landed - 1).abs().max() < 2e-3)               # on the glass or over its edge
         assert float(glass.left.min()) > 0
         share.append(float(under(glass).mean()))
-    assert max(share) < 1.2 * min(share) and 0.2 < share[1] < 0.6
+    assert max(share[:3]) < 1.2 * min(share[:3]) and 0.2 < share[1] < 0.6
     glass.wipe([0])
     assert not bool(glass.wet()[0]) and float(under(glass)[0]) == 0 and bool(glass.wet()[1])
+
+
+WEATHER = {"light rain": (2.0, 99.0, None), "heavy rain": (10.0, 99.0, None), "cloudburst": (50.0, 99.0, None), "a shower, then dry": (10.0, 10.0, None),
+           "splash": (0.0, 0.0, (1e-3, 0.5)), "fine splash": (0.0, 0.0, (5e-4, 0.05)), "much splash": (0.0, 0.0, (5e-4, 2.0)), "both": (10.0, 99.0, (1e-3, 0.5))}
+
+
+@pytest.mark.parametrize("name", WEATHER)
+def test_noise_covers_as_much_as_tracked_drops(name):
+    """One amount of water, two ways to draw it: the same share of the picture within 20 %, 5, 10 and 40 s after the start."""
+    (rate, until, splash), n, got = WEATHER[name], 24, {}
+    puff = splash and cloud([[0.0, 0.0, 0.0, 3.0, splash[1]]], n, splash[0], (-5.0, 0.0, 0.0))
+    none, quat, vel = cloud([[0.0, 0.0, 0.0, 1.0, 0.0]], n), quat_from_euler(torch.zeros(n), torch.full((n,), math.radians(10)), torch.zeros(n)), AHEAD.expand(n, 3)
+    for drops in ("tracked", "noise"):
+        glass = LensWater(n, K, (W, H), CameraCfg.weather(drops), seed=1)
+        for i in range(400):
+            glass.step(puff if puff and i < 3 else none, torch.zeros(n, 3), quat, vel, 0.1, (-10.0, 0.0), rate if i < 10 * until else None)
+            if i + 1 in (50, 100, 400):
+                got[drops, i] = float(under(glass).mean())
+        got[drops, "landed"] = float(glass.landed.mean())
+    for key in (49, 99, 399, "landed"):
+        assert got["noise", key] == pytest.approx(got["tracked", key], rel=0.2), (key, got)
+    assert got["noise", 49] > 0.01
+
+
+def test_noise_stays_put_bends_the_picture_and_differs_from_boat_to_boat():
+    g, n = torch.Generator().manual_seed(5), 12
+    rgb = (torch.rand(1, 3, W // 8, H // 8, generator=g) * 255).repeat_interleave(8, 2).repeat_interleave(8, 3).permute(0, 3, 2, 1).to(torch.uint8).expand(n, -1, -1, -1)
+    glass = showers(n, 2.0, 25.0, (-10.0, 0.0), (3.0, 0.0, 0.0), (0, 10, 0), drops="noise")
+    none, quat = cloud([[0.0, 0.0, 0.0, 1.0, 0.0]], n), quat_from_euler(torch.zeros(n), torch.full((n,), math.radians(10)), torch.zeros(n))
+    draw = lambda: look(none, n, glass=glass, rgb=rgb)
+    first, again = draw(), draw()
+    assert torch.equal(first.rgb, again.rgb) and torch.equal(first.wet, again.wet)
+    for _ in range(30):                                                                                 # 1 s of rain later: the same drops
+        glass.step(none, torch.zeros(n, 3), quat, AHEAD.expand(n, 3), 1 / 30, (-10.0, 0.0), 2.0)
+    later = draw()
+    alike = lambda a, b: torch.stack([torch.corrcoef(torch.stack([x.flatten(), y.flatten()]))[0, 1] for x, y in zip(a, b)])
+    assert float(alike(first.wet, later.wet).min()) > 0.9 and not torch.equal(first.wet, later.wet)
+    assert float(alike(first.wet, first.wet.roll(1, 0)).abs().max()) < 0.4                              # no two boats alike
+    assert float(first.wet.mean((1, 2)).std()) > 0.01 and bool((glass.look.amax(0) - glass.look.amin(0) > 0.2).all())
+    assert float((first.rgb.int() - rgb.int()).abs().float().mean()) > 3                                # where it is wet it shows other places
+    was, volumes = glass.drift.clone(), glass.base()
+    assert float(volumes.amax()) > 2 * float((3 * 1e-10) ** (1 / 3)) or bool((volumes > 1e-3).any())    # a few big ones among them
+    glass.reset([3])
+    assert not bool(glass.wet()[3]) and not torch.equal(glass.drift[3], was[3]) and torch.equal(glass.drift[4], was[4])
+
+
+def test_big_noise_drops_stay_for_seconds_and_now_and_then_slide_down():
+    n = 30
+    glass, last, slides, sits = showers(n, 10.0, 20.0, (-10.0, 0.0), (3.0, 0.0, 0.0), (0, 10, 0), drops="noise"), None, 0, 0
+    none, quat = cloud([[0.0, 0.0, 0.0, 1.0, 0.0]], n), quat_from_euler(torch.zeros(n), torch.full((n,), math.radians(10)), torch.zeros(n))
+    for i in range(300):
+        was, round_ = glass.place.clone(), glass.phase.floor()
+        glass.step(none, torch.zeros(n, 3), quat, AHEAD.expand(n, 3), 1 / 30, (-10.0, 0.0), 10.0)
+        moved = (glass.place - was) * (glass.phase.floor() == round_)[..., None]
+        assert float(moved[..., 1].min()) >= -1e-6 and float(moved[..., 0].abs().max()) < 1e-5          # never up or sideways
+        slides, sits = slides + int((moved[..., 1] > 1e-5).sum()), sits + moved[..., 1].numel()
+    assert 0.005 < slides / sits < 0.3
+
+
+@pytest.mark.parametrize("drops", ["tracked", "noise"])
+def test_the_share_of_covered_glass_can_be_set(drops):
+    """For water that comes from elsewhere, as after a wave."""
+    glass = LensWater(40, K, (W, H), CameraCfg.weather(drops, vary=0.0), seed=1)
+    want = torch.tensor([0.0, 0.05, 0.15, 0.3]).repeat(10)
+    glass.cover(want)
+    got = under(glass).view(10, 4).mean(0)
+    assert torch.allclose(got, want[:4], atol=0.03) and float(got[0]) == 0 and bool((got.diff() > 0).all())
+    glass.cover(0.0, [2])
+    glass.cover(1.0, [0])                                                                               # more than small drops can cover
+    assert not bool(glass.wet()[2]) and 0.25 < float(under(glass)[0]) < 0.45
 
 
 def test_the_pattern_covers_what_its_drops_cover():
