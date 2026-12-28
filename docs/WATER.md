@@ -16,8 +16,9 @@ RTX 4090, 128 x 96 pictures from the boat's camera, waves of 0.87 m and 3.8 s, n
 
 | Whole step | without water | with fast water | with one mesh a boat |
 |---|---|---|---|
-| 2,048 boats, 47 deg wide | 224 ms, 15.2 GB | 240 ms | out of memory (24 GB) |
+| 2,048 boats, 47 deg wide | 224 ms, 15.2 GB | 240 ms | does not work: 376 ms, 21.0 GB, but hundreds of out-of-memory errors and torn water in 1 of 16 pictures |
 | 2,048 boats, 90 deg | 248 ms | 261 ms | not run |
+| 1,792 boats, 47 deg | not run | not run | 336 ms, 19.6 GB: the largest number tried that runs cleanly |
 | 1,536 boats, 47 deg | 189 ms, 12.5 GB | 203 ms | 301 ms, 17.2 GB |
 | 512 boats, 47 deg | 100 ms, 7.6 GB | 107 ms | not run |
 | 512 boats, 90 deg | 102 ms | 109 ms | not run |
@@ -44,9 +45,10 @@ water.reset(env_ids)                                     # at reset: another day
 
 ## How far to trust it
 
-- The water stands where the physics has it: within 2 cm inside 30 m for at least 99.7 % of the pixels (sea states 2 to 5; the rest are rays that brush a crest).
+- The water stands where the physics has it: within 2 cm inside 30 m for at least 99.7 % of the pixels with the 47 degree lens, 99.4 % at 90 degrees (sea states 2 to 5; the rest are rays that brush a crest).
 - It does not flicker more than it should: from frame to frame a small picture changes 0.91 to 1.07 times as much as the same one drawn 4 times finer and averaged, with
   a still camera (4 seas) and on a drive (3 stretches). The worst single boat reads 1.27, in a low swell. On the drive the small pictures are about 5 of 255 darker than the fine ones.
+  **As much change is not the same change:** pixel by pixel, about 7 of the 15 to 18 grey levels by which a small picture changes from frame to frame on a drive are not what the fine picture does, and dotted patterns show.
 - Missing: the hull's mirror image and shadow on the water, the wake, spray, haze, looking into the water. Isaac lights the boat with its own sun, which is not
   the sun in the painted sky. Lines along crests can still look dotted here and there at 640 x 480.
 - Colours were set by eye.
