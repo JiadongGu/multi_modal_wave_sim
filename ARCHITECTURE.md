@@ -263,7 +263,9 @@ Rule: nothing in mdp/ may import `isaaclab.envs` (settings files import mdp befo
 
 Other usv_lab modules: tasks/water_visual.py (one water mesh per env, from usv_core's sea, written into Fabric via
 usdrt), tasks/water_kernel.py (Warp kernel for that on the GPU), tasks/water_look.py (`water_look(waves)`: roughness and
-foam threshold from the wind a sea implies; not connected to the renderer yet), tasks/live_feed.py (feed for scripts/live_view.py),
+foam threshold from the wind a sea implies; used by water_fast.py, not by Isaac's drawn water), tasks/water_fast.py
+(`FastWater(num_envs, FastWaterCfg, device, seed)`: `draw(rgb, depth, pos, quat, K, sea, t)` paints sea and sky into camera pictures
+with one Warp kernel, `reset(ids)` draws new light, colours and roughness; no task calls it yet; docs/WATER.md), tasks/live_feed.py (feed for scripts/live_view.py),
 tasks/timing.py, assets.py (`wigley_usd`), asv.py / asv_mesh.py (the standard boat).
 
 ### 4.4 Scripts (usv_lab/scripts/, run with `./isaaclab.sh -p <repo>/usv_lab/scripts/<x>.py`)
@@ -284,7 +286,7 @@ tasks/timing.py, assets.py (`wigley_usd`), asv.py / asv_mesh.py (the standard bo
 - bench.py (one benchmark row to CSV), sweep.py (grid of bench.py runs).
 
 Tests (usv_lab/tests, no Isaac): test_alongside, test_rewards, test_transit (scripted episodes on stand-in envs:
-good > lazy > wait > crash), test_assets, test_water_kernel (Warp on CPU), test_water_look (foam
+good > lazy > wait > crash), test_assets, test_water_kernel (Warp on CPU), test_water_fast (same), test_water_look (foam
 sampled from SineWaveField vs the whitecap fit), test_asv (drawn shape = physics = what stops spray, within 3 cm; drawn sensors = mounted
 sensors in every registered task, whose settings are made with stand-ins for Isaac).
 
@@ -407,6 +409,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-28: tasks/water_fast.py (`FastWater`): sea and sky for camera training, painted into the boats' pictures from the physics' own waves; a light, a sky and a roughness for each boat, drawn at reset. Off: no task calls it. tests/test_water_fast.py, tools/perception/bench_water.py, docs/WATER.md (the three looks and what they cost).
 - 2026-12-28: Scenarios: scenario.py, weather.py, windage.py, scenarios/, tools/scenario.py, docs/SCENARIOS.md, `with_scenario`. One file says what world a test runs in; wind, gusts, the sea they raise, current, the push on the boat, spray (lidar) and sensors read it. Off without a scenario. `SprayCloud.step(wind=)` also takes a function of place and time; the fetch law moved from water_look.py to weather.py.
 - 2026-12-28: splash.py changes evenly with attitude, depth and speeds. Its fitted corrections used to switch on and off at the edge of the lessons, so that the lower side of a 0.9 m deep hit lost two thirds of its water between 3 and 4 deg of heel; now they fade. Past the hull's slanting sides (`UPRIGHT`) the water a fall alone throws stops growing, against two particle splashes run on to twice the draft. Upright hits under 0.3 m deep: water within 3 % for four in five; heeled and deep hits, and the "planing" hull, move by tens of per cent, so spray (SprayCloud, camera, lidar) is alike, not equal. Cost at 2,048 boats: `beams` x 1.2 (5.2 to 6.2 ms), a whole cloud step under x 1.05 (29 ms).
 - 2026-12-28: rain, wind and heading on the camera's glass (interference_camera.py: `rain=`, `CameraCfg.weather`; off by default, old results bit for bit); tools/perception/lens_wetness.py (table by wind, motion and rain; film of a recording), spray_record.py `--turn`, `--sky`, `--width`, bench_camera_spray.py `rain`; docs/PERCEPTION_SPRAY_CAMERA.md, last section. Bow spray passes beside the ASV's camera: only rain wets it for now.
