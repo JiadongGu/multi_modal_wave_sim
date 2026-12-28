@@ -4,7 +4,7 @@
 
     PYTHONPATH=../multi_modal_wave_sim/usv_core:../multi_modal_wave_sim/usv_lab ./isaaclab.sh -p ../multi_modal_wave_sim/usv_lab/scripts/eval_task.py --task Usv-Float-v0 --policy zero --scenario coastal_breeze --no_camera
 
-It puts 64 boats with their engines off into a coastal breeze and prints how fast and which way the wind pushes them.
+It puts 64 boats with their engines off into a coastal breeze and prints how fast and which way wind and waves carry them.
 
 **Only look** (any computer, from this folder):
 
