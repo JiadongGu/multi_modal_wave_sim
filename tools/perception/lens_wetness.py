@@ -1,6 +1,6 @@
 """How wet the ASV camera's glass gets from rain and splash, by wind, heading and motion.
 
-    PYTHONPATH=usv_core:usv_lab python3 tools/perception/lens_wetness.py table [--boats 32] [--seconds 30] [--seed 3]
+    PYTHONPATH=usv_core:usv_lab python3 tools/perception/lens_wetness.py table [--boats 32] [--seconds 30] [--seed 3] [--drops noise]
     PYTHONPATH=usv_core:usv_lab python3 tools/perception/lens_wetness.py film RUN BOAT OUT.mp4 [--rain 10] [--first 12] [--last 41] [--sky 0.8] [--drops noise]
 
 table: share of the 90 degree picture under water after so many seconds on a glass that was dry, mean over the boats (+- standard error), for wind
@@ -64,7 +64,7 @@ def table(a):
     mount, tilt = torch.tensor(in_body(place)).expand(n, 3), quat_from_euler(zero, zero + math.radians(down), zero)
     K = torch.tensor([[160.0, 0.0, 160.0], [0.0, 160.0, 90.0], [0.0, 0.0, 1.0]])
     rains = {"splash": None, "rain 2": 2.0, "rain 10": 10.0, "both, 2": 2.0, "both, 10": 10.0}
-    print(f"{n} boats, {a.seconds} s, seed {a.seed}; share of the picture under water, %")
+    print(f"{n} boats, {a.seconds} s, seed {a.seed}, drops {a.drops}; share of the picture under water, %")
     print(f"{'boat':26s}{'wind from':>10s}" + "".join(f"{k:>14s}" for k in rains) + "   slams a minute")
     for sea_code, speed, name in ((0, 0.0, "still, flat water"), (0, 3.0, "3 m/s, flat water"), (3, 3.0, "3 m/s, sea state 3"), (4, 3.0, "3 m/s, sea state 4")):
         for off in (0, 45, 90, 135, 180):
@@ -79,7 +79,7 @@ def table(a):
             wind = 12.0 * AT_CAMERA * torch.stack([way.cos(), way.sin()], -1)
             cloud = SprayCloud(hull, n, SprayCfg.light(), dtype=torch.float64, seed=a.seed) if sea else None
             still = SimpleNamespace(pos=torch.zeros(n, 1, 3), vel=torch.zeros(n, 1, 3), radius=torch.zeros(n, 1), drop=torch.full((n, 1), 1e-3), depth=lambda: torch.zeros(n, 1))
-            glass = {k: LensWater(n, K, (320, 180), CameraCfg.weather(), seed=a.seed) for k in rains}
+            glass = {k: LensWater(n, K, (320, 180), CameraCfg.weather(a.drops), seed=a.seed) for k in rains}
             for i in range(round((10 + a.seconds) * 30) if sea else a.seconds * 30):
                 if sea or i == 0:
                     boat.step(lambda s: pilot(s, 1 / 30))
@@ -172,10 +172,10 @@ if __name__ == "__main__":
     f.add_argument("run"), f.add_argument("boat", type=int), f.add_argument("out")
     f.add_argument("--rain", type=float, default=10.0)
     f.add_argument("--sky", type=float, default=None)
-    f.add_argument("--drops", default="tracked", choices=("tracked", "noise"))
     f.add_argument("--first", type=float, default=12.0)
     f.add_argument("--last", type=float, default=41.0)
     for q in (t, f):
         q.add_argument("--seed", type=int, default=3)
+        q.add_argument("--drops", default="tracked", choices=("tracked", "noise"))
     a = p.parse_args()
     {"table": table, "film": film}[a.do](a)

@@ -215,3 +215,42 @@ independent measurement of the light camera gave 19 and 30 ms. The full setting 
 
 **Not checked:** the clip measures of the plan and the road scans on this source; the table of the lidar's false and missed returns; other seas, speeds and headings; whether a detector or a mapper fails the same
 way on it as on real pictures; cost beside a running Isaac environment. No task creates a cloud yet.
+
+## Rain and wind on the camera's glass (28 Dec 2026)
+
+Rain wets the glass by the rule spray already followed: water lands as fast as it flies **into** the glass, seen from the camera, and not at all on a glass turned away from it. Heading, roll,
+pitch, the camera's tilt, the boat's speed and the wind all follow from that; there is no table of cases. `LensWater.step(..., rain=10)` in mm/h, with `CameraCfg.weather("tracked")` for videos or
+`CameraCfg.weather("noise")` for training. Without rain and with the default settings nothing changed, bit for bit. The effect is judged by eye; it was not compared with a real wet lens.
+
+**What does not fit, first.**
+
+- **Bow spray leaves to the sides and passes beside this camera; only rain wets it for now.** "Splash only" is 0 in every row below. @HEIGHTS@
+- At full rain the two kinds of drops differ by up to 20 % in some moments. @SHARES@
+- The noise pattern is drawn on a grid of half the picture's resolution to be cheap: slightly softer than on the full one, same share (0.374 against 0.368), 2 of 255 levels apart on average.
+- `@COST@`
+
+**Share of the picture under water after 30 s on a dry glass**, in %, ASV camera, 90 degrees wide, wind 12 m/s at 10 m (10 at the camera), 32 boats, one seed; drops `tracked` / `noise`. The standard
+error over the boats is 0.7 or less. tools/perception/lens_wetness.py table
+
+| boat | wind from | splash only | rain 2 mm/h | rain 10 mm/h | slams a minute |
+|---|---|---|---|---|---|
+@TABLE@
+
+With splash and rain together the numbers are those of rain alone, because no splash arrives. In numbers against a flat roof in 10 mm/h, boat at 3 m/s: 2.26 times the rain from ahead, 1.71 at
+45 degrees, 0.39 abeam (the boat's own speed alone), 0 from further aft. Without wind the 10 degrees of down-tilt keep the glass of a still boat dry.
+Pitching and rolling in sea states 3 and 4 change the share by 2 points at most.
+
+**How it works.** Drop sizes and fall speeds by the usual formulas, scaled to the rate; 97 drops a second hit the video camera's glass in 10 mm/h from ahead. Drops under 1.5 mm are kept as an amount
+of water per place and drawn as a pattern: a glass that fills with random drops which merge, worked out once. Full is 0.08 mm of water or 37 % covered; then drops start to run. The glass is not full before about 12 s of
+heavy rain from ahead: after 10 s one drop had run, after 40 s 20 to 24. A drop that runs takes the small ones on its way along and leaves a trail of 15 % of them.
+`tracked` follows the larger drops one by one. `noise` follows none: fixed random numbers per boat, a few big drops that sit for seconds and then slide, and size, softness and cover that differ from boat to boat by up to 30 %.
+Both count the same water. Between 12, 32 and 128 kept drops the covered share differs by less than 20 % (measured: 3 %).
+
+**Wind along the glass** pushes the drops, with gravity in the camera's own tilt and roll. The drag is a published fit for wind-driven drops (0.36 on their front); it equals the weight of the largest drop that holds at
+12 m/s. Below that the drops still go down, at a slant. The same source finds that drops hold 1.8 times better against wind than against weight; that is left out, so ours start a little early.
+
+**The look.** A drop now also carries 25 % of the picture's mean light, evenly over the drop: over a dark deck it is a light veil, as in the clip of the dinghy. More of it towards the rim, as first tried, drew a pale ring and read as a soap bubble. Outlines are uneven, and two drops that merged make a longer one.
+Small drops are blurred by the lens: a single sharp sample of the scene per point had left small crosses over the deck.
+
+**Not modelled:** the wind that a glass facing it sends towards its edges, lee behind the boat's own house, a closed sheet of water (waves over the camera: separate work), salt, rain in the air. `LensWater.cover(share)` sets the covered share from outside.
+**Not checked:** a real camera in rain; other seeds of the table; whether a detector fails on it as on real drops. No task uses it yet.

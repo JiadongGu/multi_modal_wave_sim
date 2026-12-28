@@ -92,6 +92,7 @@ BIG = 1.5e-3                                            # [m] rain drops from he
 HEAVY, WIPE, LEAST = 0.3, 1.0, 0.35                     # noise: water the big drops hold / the small ones; part of the glass's height a drop that
                                                         # runs off has wiped, as wide as it is; share of the small ones that always stays: all
                                                         # three set so that it covers what `tracked` does
+COARSE, PARTS = 2, 4                                    # noise, to be cheap: nodes as wide as the opening of the lens / this, looked through by so many parts
 SLIDE = 0.8                                             # noise: a big drop sits for this part of its round, then slides
 TRAIL = 0.15                                            # share of the small drops' water that stays behind one that runs over them
 BLURS = (0.5, 0.75, 1.0, 1.25, 1.5)                     # noise: the pattern is ready for these openings of the lens (x pupil)
@@ -206,7 +207,8 @@ def through_spray(rgb, depth, pos, quat, K, cloud, vel=None, cfg: CameraCfg | No
     spray = torch.where((cloud.radius > 0) & (spray > 0), spray, 0.0)
     damp = glass.wet() if glass is not None else torch.zeros(n, dtype=torch.bool, device=dev)
     frothy = cloud.foam.amax((1, 2)) > 0.02 if getattr(cloud, "foam", None) is not None else torch.zeros_like(damp)
-    busy = (_in_view(cloud.pos - pos[:, None], cloud.radius, spray, quat, lens, h, w) | damp | frothy).nonzero()[:, 0]
+    airy = _in_view(cloud.pos - pos[:, None], cloud.radius, spray, quat, lens, h, w) | frothy
+    busy = airy.nonzero()[:, 0]
     vel = torch.zeros(n, 3, device=dev) if vel is None else vel
     foamy = getattr(cloud, "foam", None) is not None
     lumps = balls(cloud) if len(busy) else None
@@ -229,10 +231,18 @@ def through_spray(rgb, depth, pos, quat, K, cloud, vel=None, cfg: CameraCfg | No
             seen, share = glass._show(seen, ids)
             wet[ids] = share
             touched = touched | (share > 0)
-        new = seen.clamp(0, 1) ** (1 / GAMMA) * 255
-        new = new.round().to(rgb.dtype) if not rgb.is_floating_point() else new.to(rgb.dtype)
-        out[ids] = torch.where(touched[..., None], new, rgb[ids])
+        out[ids] = _paint(seen, touched, rgb[ids])
+    only = (damp & ~airy).nonzero()[:, 0]                                                       # water on the lens and none in the air: most boats in rain
+    for ids in only.split(max(1, 4 * rows)) if len(only) else ():
+        seen, wet[ids] = glass._show((rgb[ids].float() / 255) ** GAMMA, ids)
+        out[ids] = _paint(seen, wet[ids] > 0, rgb[ids])
     return SprayView(out, lost, wet)
+
+
+def _paint(seen, touched, rgb):
+    new = seen.clamp(0, 1) ** (1 / GAMMA) * 255
+    new = new.round().to(rgb.dtype) if not rgb.is_floating_point() else new.to(rgb.dtype)
+    return torch.where(touched[..., None], new, rgb)
 
 
 def _in_view(to, radius, spray, quat, lens, h, w):
@@ -848,13 +858,13 @@ class LensWater:
         m, h, w = scene.shape[:3]
         dev = scene.device
         picture = scene.permute(0, 3, 1, 2)
-        step = max(1, min(8, round(c.pupil / c.glass * min(fx, fy) / 5)))                               # the veil is soft: a coarser grid does
+        step = max(1, min(8, round(c.pupil / c.glass * min(fx, fy) / (COARSE if self.noise else 5))))   # the veil is soft: a coarser grid does
         gw, gh = -(-w // step) + 1, -(-h // step) + 1                                                   # nodes at pixel edges 0, step, 2 step
         low = F.adaptive_avg_pool2d(picture, (max(1, h // 4), max(1, w // 4)))
         b, j = (self.volume[ids] > 0).nonzero(as_tuple=True)
         sums = torch.zeros(m * gh * gw, 4, device=dev)
         around = picture.mean((2, 3))
-        count = 24 if w >= 400 else 8
+        count = 24 if w >= 400 else PARTS if self.noise else 8
         k = torch.arange(count, device=dev) + 0.5
         disc = torch.stack([(k / count).sqrt() * torch.cos(2.39996 * k), (k / count).sqrt() * torch.sin(2.39996 * k)], -1) * c.pupil / 2
         soft = c.pupil / math.sqrt(count)
@@ -870,7 +880,7 @@ class LensWater:
                 q, gx, gy = _boxes(lo[part], hi[part])
                 q = q + part.start
                 ray = torch.stack([(gx * step - cx) / fx, (gy * step - cy) / fy], -1)
-                off = ray[:, None] * c.glass + (disc * self.look[ids[b[q]], 1, None, None] if self.noise else disc) - at[q][:, None]                                    # where each part of the pupil looks through
+                off = ray[:, None] * c.glass + (disc * self.look[ids[b[q]], 1, None, None] if self.noise else disc) - at[q][:, None]     # where each part of the pupil looks
                 inside, bent = self._through(ray, off, a[q], soft, form[q])
                 look = bent * focal + middle
                 uv = (look / torch.tensor([w, h], device=dev) * 2 - 1).clamp(-1, 1)
@@ -891,7 +901,6 @@ class LensWater:
         far = picture.mean((2, 3), keepdim=True)
         seen = seen * (1 - mist[:, None]) + far * mist[:, None]
         return seen.permute(0, 2, 3, 1), 1 - (1 - share) * (1 - mist)
-
 
     def _through(self, ray, off, a, soft, form):
         """Lines of sight `ray` [Q, 2] (tangents), through the glass at off [Q, S, 2] from the middle of a drop of base radius a [Q] -> share of
