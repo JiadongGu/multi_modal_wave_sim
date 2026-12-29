@@ -95,7 +95,7 @@ with launch_simulation(cfg, args):
     around = lambda a: (a + 180.0) % 360.0 - 180.0
     first, total = round(args.warm / dt), round((args.warm + args.seconds) / dt)
     for i in range(total):
-        gone = max(i - first, 0) / max(total - first - 1, 1)
+        gone = min(max(i - first, 0) / max(0.85 * (total - first), 1), 1.0)            # done a little early: the boat lags behind its autopilot
         pilot.heading[:] = -math.radians(args.heading + 360.0 * gone * args.circle)
         with torch.inference_mode():
             env.step(pilot(u.boat_state(), dt))

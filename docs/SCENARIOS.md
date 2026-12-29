@@ -29,7 +29,7 @@ With a scenario, the simulator takes everything about the weather from that file
 |---|---|---|
 | `calm` | Flat water, no wind, nothing in the air: to see what the boat does by itself. | Flat water. |
 | `coastal_breeze` | A working day near the coast: strong breeze from ahead and to the right, short steep waves. | Wind 12.0 m/s (23 knots), from 45 degrees; 8.8 m/s at the boat's side. Waves 0.87 m high, 3.8 s apart: sea state 3. |
-| `rainy_breeze` | The coastal breeze in heavy rain under cloud: for a camera with a wet lens. | Wind 12.0 m/s (23 knots), from 45 degrees; 8.8 m/s at the boat's side. Waves 0.87 m high, 3.8 s apart: sea state 3. Rain 8 mm/h, 100 % of the sky under cloud. |
+| `rainy_breeze` | The coastal breeze in heavy rain under cloud: for a camera with a wet lens. | Wind 12.0 m/s (23 knots), from 45 degrees; 8.8 m/s at the boat's side. Waves 0.87 m high, 3.8 s apart: sea state 3. Rain 8 mm/h, 90 % of the sky under cloud. |
 | `training_mix` | An example for training: each world draws its own wind, side, gusts and fetch from the pairs. | Wind 0.0 to 14.0 m/s (0 to 27 knots), from [-180, 180] degrees; 0.0 to 10.2 m/s at the boat's side. Waves 0.00 to 1.60 m high, 0.0 to 5.4 s apart: sea state 0 to 4. |
 <!-- end ready -->
 

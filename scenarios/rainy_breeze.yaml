@@ -24,7 +24,7 @@ air:                      # what is in the air
   visibility_km: 50       # PLANNED, not simulated yet: [km] how far one can see; under 1 is fog
 
 sky:                      # the light
-  clouds_share: 1         # share of the sky under cloud, 0 to 1
+  clouds_share: 0.9       # share of the sky under cloud, 0 to 1
   sun_height_deg: 30      # [degrees] height of the sun, one for all worlds: 0 horizon, 90 overhead
   sun_from_deg: 0         # [degrees] where the sun stands, one for all worlds, counted like the wind
 
