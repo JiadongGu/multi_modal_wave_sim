@@ -1,0 +1,221 @@
+"""The boat's camera in a scenario (perception/boat_view.py): what the file says reaches the picture, and without a file nothing changes. The env's
+own code runs, on stand-ins for Isaac.     python3 -m pytest usv_lab/tests/test_perception_boat_view.py
+"""
+
+import importlib
+import importlib.util
+import math
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+import torch
+
+pytest.importorskip("warp")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))                              # this copy's usv_lab, not an installed one
+
+from usv_core import quat_from_euler  # noqa: E402
+from usv_core.conventions import body_to_world  # noqa: E402
+from usv_core.scenario import parse, usv_bow  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("test_asv_for_boat_view", Path(__file__).with_name("test_asv.py"))
+_asv = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_asv)
+isaac = _asv.isaac                                       # stand-ins for Isaac Lab; the tasks package imported fresh
+
+W, H = 128, 96
+F = W / 2 / math.tan(math.radians(47 / 2))
+UP = torch.tensor([[0.0, 0.0, 1.0]])
+
+
+@pytest.fixture
+def boats(isaac, monkeypatch):
+    """boats(text of a scenario or None, number) -> an env whose own code made weather, spray and boat_view; the boats stand still at the
+    middle of their plots, 3 m apart from the origin of the scene, and Isaac's picture is a grey wall that reaches 6 m far on its right side."""
+    def make(text, n=3, change=lambda cfg: None):
+        for name in [m for m in sys.modules if m.startswith("usv_lab.perception")]:
+            monkeypatch.delitem(sys.modules, name)
+        s = None if text is None else parse(text)
+        monkeypatch.setenv("USV_BOW", "low" if s is None else usv_bow(s))
+        importlib.import_module("usv_lab.tasks")
+        cfgs, envs = (importlib.import_module(f"usv_lab.tasks.{m}") for m in ("usv_manager_env_cfg", "usv_manager_env"))
+        cfg = cfgs.UsvFloatManagerEnvCfg()
+        if s is not None:
+            cfgs.with_scenario(cfg, s)
+        cfg.scene.num_envs, cfg.lidar = n, None
+        change(cfg)
+        view = importlib.import_module("usv_lab.perception.boat_view")
+        if view.wanted(cfg):
+            view.light_scene(cfg)
+        env = object.__new__(envs.UsvManagerEnv)
+        t = lambda *v: SimpleNamespace(torch=torch.tensor(v).expand(n, -1).clone())
+        body = MagicMock()
+        body.data = SimpleNamespace(root_com_pos_w=t(3.0, 0.0, 0.1), root_link_quat_w=t(0.0, 0.0, 0.0, 1.0), root_com_lin_vel_w=t(0.0, 0.0, 0.0),
+                                    root_com_ang_vel_w=t(0.0, 0.0, 0.0))
+        rgb, depth = torch.full((n, H, W, 3), 90, dtype=torch.uint8), torch.full((n, H, W, 1), math.inf)
+        depth[:, 30:60, 100:] = 6.0
+        K = torch.tensor([[F, 0.0, W / 2], [0.0, F, H / 2], [0.0, 0.0, 1.0]]).expand(n, 3, 3)
+        camera = SimpleNamespace(data=SimpleNamespace(output={"rgb": rgb, "distance_to_image_plane": depth}, intrinsic_matrices=K))
+        env.cfg, env.num_envs, env.device, env.step_dt, env.reset_count, env.water = cfg, n, "cpu", 1 / 30, 0, None
+        env.timer, env.sim = importlib.import_module("usv_lab.tasks.timing").StepTimer(), SimpleNamespace(is_rendering=True)
+        env.scene = MagicMock(env_origins=torch.tensor([3.0, 0.0, 0.0]).expand(n, 3), sensors={"top_cam": camera})
+        env.scene.__getitem__.return_value = body
+        env._init_usv()
+        env.resample_sea(torch.arange(n))
+        return env
+    return make
+
+
+def run(env, seconds):
+    for _ in range(round(seconds / env.step_dt)):
+        env.sim_time += env.step_dt
+        env.update_spray()
+    return env
+
+
+RAIN = "air: {rain_mm_h: 8}\nsky: {clouds_share: 0.9}\nboat: {camera: training}\n"
+
+
+@pytest.mark.parametrize("camera", ["training", "video"])
+def test_rain_from_the_file_wets_the_glass_and_wind_from_behind_leaves_it_dry(boats, camera):
+    text = RAIN.replace("training", camera)
+    small = lambda cfg: vars(cfg.scene.top_cam).update(width=W, height=H)
+    ahead, behind = (run(boats(text + f"wind: {{speed_ms: 12, from_deg: {d}}}", change=small), 4).boat_view for d in (0, 180))
+    assert (ahead.wet.mean((1, 2)) > 0.05).all() and (ahead.rgb != ahead.clean).any()
+    assert behind.wet.max() == 0 and torch.equal(behind.rgb, behind.clean)
+    assert ahead.glass.noise == (camera == "training") and ahead.lost.max() == 0
+    dry = run(boats("wind: {speed_ms: 12}\nboat: {camera: training}"), 0.2).boat_view
+    assert dry.glass is None and dry.rain is None and torch.equal(dry.rgb, dry.clean) and dry.wet.max() == 0
+
+
+def test_the_sun_of_the_file_moves_the_bright_side_and_isaacs_sun_with_it(boats):
+    for side in (-20.0, 20.0):                                                                 # left, right
+        env = boats(f"sky: {{sun_height_deg: 12, sun_from_deg: {side}}}\nboat: {{camera: training}}", 1)
+        light = env.boat_view.clean[0, :, :100].float().mean(-1)                               # the wall is on the right
+        assert (light[:, 50:].amax() > light[:, :28].amax() + 5) == (side > 0) and (light[60:, 50:].mean() > light[60:, :50].mean()) == (side > 0)
+        sun = env.boat_view.water._day().sun.numpy()[0]
+        assert torch.allclose(body_to_world(torch.tensor([env.cfg.scene.sun.init_state.rot]), UP)[0], torch.tensor(sun), atol=1e-6)
+        assert sun[1] * side < 0 and math.degrees(math.asin(sun[2])) == pytest.approx(12)
+    clear, grey, low = (boats(f"sky: {{clouds_share: {c}, sun_height_deg: {h}}}\nboat: {{camera: training}}", 1).cfg.scene for c, h in ((0, 40), (1, 40), (0, 5)))
+    assert grey.sun.spawn.intensity < 0.1 * clear.sun.spawn.intensity and low.sun.spawn.intensity < clear.sun.spawn.intensity
+    assert low.sun.spawn.color[2] < clear.sun.spawn.color[2] < 1                               # redder
+
+
+def test_one_sun_for_the_run_and_a_sky_and_a_rain_for_each_world(boats):
+    text = "air: {rain_mm_h: [2, 9]}\nsky: {clouds_share: [0.5, 1], sun_height_deg: [10, 80], sun_from_deg: [-180, 180]}\nboat: {camera: training}\nrun: {seed: %d}"
+    env, other = boats(text % 1, 6), boats(text % 2, 6)
+    look = env.boat_view.water.look
+    env.resample_sea(torch.tensor([0, 1]))
+    assert look[:, 0].unique().numel() == look[:, 1].unique().numel() == 1 and look[0, 0] != other.boat_view.water.look[0, 0]
+    assert look[:, 2].unique().numel() == 6 and look[:, 2].min() >= 0.5
+    rain = env.boat_view.rain
+    assert rain.unique().numel() == 6 and 2 <= rain.min() and rain.max() <= 9
+
+
+def test_a_reset_of_some_worlds_leaves_the_others_alone(boats):
+    env = run(boats(RAIN + "wind: {speed_ms: 12}", 4), 3)
+    view = env.boat_view
+    before, wet = view.rgb.clone(), view.wet.clone()
+    env.resample_sea(torch.tensor([1, 3]))
+    same = (view.rgb == before).flatten(1).all(1)
+    assert same.tolist() == [True, False, True, False]
+    assert view.wet[[1, 3]].max() == 0 and torch.equal(view.wet[[0, 2]], wet[[0, 2]])
+
+
+def test_the_treadmill_does_not_show(boats):
+    env = run(boats(RAIN + "wind: {speed_ms: 12}"), 3)
+    env.sea_offset[:] = torch.tensor([400.0, -150.0, 0.0])
+    env.boat_view._time = None
+    was = {k: getattr(env.boat_view, k).clone() for k in ("rgb", "clean", "depth", "wet")}
+    env.sea_offset += torch.tensor([9.7, -3.1, 0.0])
+    env.boat.data.root_com_pos_w.torch -= torch.tensor([9.7, -3.1, 0.0])
+    env.boat_view._time = None
+    for k in ("rgb", "clean"):
+        assert ((getattr(env.boat_view, k).int() - was[k].int()).abs() <= 1).float().mean() > 0.999, k
+    assert torch.equal(env.boat_view.wet, was["wet"]) and ((env.boat_view.depth - was["depth"]).nan_to_num().abs() < 0.02).float().mean() > 0.999
+
+
+def test_the_camera_moves_as_the_boat_carries_and_turns_it(boats):
+    env = boats("boat: {camera: training}", 1)
+    d, dt = env.boat.data, 1e-3
+    quat = lambda t: quat_from_euler(torch.tensor([0.1 + 0.3 * t]), torch.tensor([0.05]), torch.tensor([0.8]))
+    d.root_link_quat_w.torch = quat(0.0)
+    d.root_com_ang_vel_w.torch = body_to_world(quat(0.0), torch.tensor([[0.3, 0.0, 0.0]]))                  # rolling at 17 deg/s
+    d.root_com_lin_vel_w.torch = torch.tensor([[3.0, 0.5, -0.2]])
+    pos, turned, vel = env.boat_view.eye()
+    assert torch.allclose(pos - env.boat_state().pos, body_to_world(quat(0.0), torch.tensor([[1.0, 0.0, 1.65]])))
+    down = body_to_world(turned, torch.tensor([[1.0, 0.0, 0.0]]))[0, 2]
+    assert down < -0.1
+    d.root_link_quat_w.torch = quat(dt)
+    assert torch.allclose((env.boat_view.eye()[0] - pos) / dt, vel - torch.tensor([[3.0, 0.5, -0.2]]), atol=2e-3)
+    assert (vel - torch.tensor([[3.0, 0.5, -0.2]])).norm() > 0.4
+
+
+def test_spray_and_glass_see_the_wind_and_the_sea_of_the_env(boats, monkeypatch):
+    env = boats(RAIN + "wind: {speed_ms: 12, from_deg: 40}\nspray: {detail: training}")
+    calls = []
+    step = env.boat_view.glass.step
+    monkeypatch.setattr(env.boat_view.glass, "step", lambda *a: (calls.append(a), step(*a)))
+    run(env, 0.1)
+    cloud, pos, quat, vel, dt, wind, rain = calls[-1]
+    assert len(calls) == 3 and cloud is env.spray and dt == env.step_dt and torch.equal(rain, torch.full((3,), 8.0))
+    assert torch.allclose(wind, env.weather.wind.at(pos[:, None], env.sim_time, 1.55)[:, 0]) and 5 < wind.norm(dim=-1).min()
+    env.boat_view.rgb, env.boat_view.wet
+    env.update_spray()
+    assert len(calls) == 3                                                                     # looking and asking again do not wet it twice
+
+
+def test_spray_in_the_air_is_in_the_picture_and_its_truth_beside_it(boats):
+    env = run(boats("wind: {speed_ms: 10}\nboat: {camera: training}\nspray: {detail: training}"), 0.1)
+    view, cloud = env.boat_view, env.spray
+    assert view.lost.max() == 0 and torch.equal(view.rgb, view.clean)
+    with torch.inference_mode():
+        cloud.pos[1, 0] = view.eye()[0][1] + torch.tensor([3.0, 0.0, -0.4])
+        cloud.radius[1, 0], cloud.mass[1, 0], cloud.drop[1, 0], cloud.age[1, 0] = 0.4, 2.0, 3e-4, 0.3
+        cloud._tick += 1
+    view._time = None
+    assert view.lost[1].max() > 0.2 and view.lost[[0, 2]].max() == 0 and (view.rgb[1] != view.clean[1]).any()
+    assert torch.equal(view.rgb[[0, 2]], view.clean[[0, 2]])
+
+
+def test_objects_stay_and_the_sea_is_in_the_depth(boats):
+    view = boats("wind: {speed_ms: 6}\nboat: {camera: training}").boat_view
+    wall = view.clean[:, 32:40, 102:]
+    assert (wall == 90).all() and (view.depth[:, 32:40, 102:] == 6).all()
+    assert torch.isfinite(view.depth[:, 70:, :90]).all() and torch.isinf(view.depth[:, :10]).all() and view.depth.shape == (3, H, W, 1)
+
+
+def test_off_is_off(boats):
+    lights = lambda c: (c.scene.sun.spawn.intensity, tuple(c.scene.sun.init_state.rot), c.scene.sky.spawn.intensity, tuple(c.scene.backdrop.spawn.visual_material.diffuse_color))
+    plain = boats(None)
+    blind = boats("wind: {speed_ms: 12}\nspray: {detail: training}")
+    seeing = boats("wind: {speed_ms: 12}\nspray: {detail: training}\nboat: {camera: training}")
+    drawn = boats("boat: {camera: training}", change=lambda cfg: vars(cfg).update(draw_water_envs=2))
+    assert plain.boat_view is blind.boat_view is drawn.boat_view is None and seeing.boat_view is not None
+    assert lights(plain.cfg) == lights(blind.cfg) == lights(drawn.cfg) != lights(seeing.cfg)
+    assert lights(plain.cfg)[0] == 3000.0
+    point = torch.tensor([[[2.0, 1.0]]]).expand(3, 1, 2)
+    for env in (blind, seeing):                                                                # the same boats fall on the same bow wave
+        env.boat.data.root_com_lin_vel_w.torch[:] = torch.tensor([3.0, 0.0, -1.5])
+        for i in range(12):
+            env.sim_time += env.step_dt
+            env.boat.data.root_com_pos_w.torch[:] = torch.tensor([3.0 + 0.1 * i, 0.0, 0.6 - 0.05 * i])
+            if env is seeing and i % 2:
+                assert env.boat_view.rgb is not None
+            env.update_spray()
+    assert blind.spray.thrown.sum() > 0
+    for name in ("pos", "vel", "radius", "mass"):
+        assert torch.equal(getattr(blind.spray, name), getattr(seeing.spray, name)), name
+    assert torch.equal(blind.sea.height(point, 1.0), seeing.sea.height(point, 1.0))
+
+
+def test_a_policy_can_have_the_picture(boats):
+    camera_picture = importlib.import_module("usv_lab.mdp.observations").camera_picture
+    env = run(boats(RAIN + "wind: {speed_ms: 9}"), 1)
+    out = camera_picture(env)
+    assert out.shape == (3, 3, 48, 64) and 0 <= out.min() and out.max() <= 1 and out.std() > 0.05
+    assert out[0, 0, 0, 0].item() == pytest.approx(env.boat_view.rgb[0, :2, :2, 0].float().mean().item() / 255, abs=1e-5)
+    with pytest.raises(ValueError, match="boat.camera"):
+        camera_picture(SimpleNamespace(boat_view=None))

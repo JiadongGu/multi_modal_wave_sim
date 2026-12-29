@@ -50,6 +50,13 @@ def felt_wind(env: "UsvManagerEnv") -> torch.Tensor:
     return -torch.stack([c * v[:, 0] + sn * v[:, 1], -sn * v[:, 0] + c * v[:, 1]], -1) / 10.0
 
 
+def camera_picture(env: "UsvManagerEnv", size: tuple[int, int] = (48, 64)) -> torch.Tensor:
+    """[N, 3, rows, columns] what the boat's camera shows in its scenario, averaged down to `size`, 0 to 1. Give it an observation group of its own."""
+    if env.boat_view is None:
+        raise ValueError("camera_picture needs a scenario with `boat.camera: training` or `video`")
+    return torch.nn.functional.adaptive_avg_pool2d(env.boat_view.rgb.permute(0, 3, 1, 2).float() / 255.0, size)
+
+
 def yaw(env: "UsvManagerEnv") -> torch.Tensor:
     """[N] heading [rad] from the orientation (x, y, z, w)."""
     q = env.boat.data.root_link_quat_w.torch
