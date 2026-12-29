@@ -65,6 +65,22 @@ def _uniform(cfg_range, n, gen):
     return cfg_range[0] + (cfg_range[1] - cfg_range[0]) * torch.rand(n, generator=gen)
 
 
+def light_of(height, side, clouds):
+    """The light of days with the sun `height` and `side` degrees up and to the left of +x under a share of clouds, [N] each -> towards the
+    sun, sunlight on a square metre facing it, colours of zenith and horizon, the sky's light on average, [N, 3] each. By eye."""
+    dev = height.device
+    rgb = lambda *v: torch.tensor(v, device=dev)
+    deg, height, side, clouds = height, torch.deg2rad(height), torch.deg2rad(side), clouds[:, None]
+    air = 1 / (torch.sin(height) + 0.15 * (3.885 + deg) ** -1.253)
+    sunlight = 9.0 * torch.exp(-air[:, None] * rgb(0.10, 0.17, 0.32)) * (1 - 0.97 * clouds ** 3)
+    grey = clouds ** 2 * 0.8
+    day = 0.55 + 0.45 * torch.sin(height)[:, None]
+    zenith = day * (rgb(0.09, 0.21, 0.52) * (1 - grey) + rgb(0.42, 0.46, 0.52) * grey)
+    horizon = day * (rgb(0.52, 0.66, 0.86) * (1 - grey) + rgb(0.60, 0.64, 0.68) * grey)
+    sun = torch.stack([torch.cos(height) * torch.cos(side), torch.cos(height) * torch.sin(side), torch.sin(height)], -1)
+    return sun, sunlight, zenith, horizon, 0.55 * zenith + 0.45 * horizon + 0.02 * sunlight
+
+
 # ---------------------------------------------------------------- patterns, made once
 
 def _mips(m: torch.Tensor) -> torch.Tensor:
@@ -496,21 +512,14 @@ class FastWater:
 
     def _day(self) -> Day:
         """Colours of the light from the height of the sun, the clouds and the boat's own numbers (by eye)."""
-        L, dev = self.look, self.device
-        rgb = lambda *v: torch.tensor(v, device=dev)
-        height, side = torch.deg2rad(L[:, 0]), torch.deg2rad(L[:, 1])
-        air = 1 / (torch.sin(height) + 0.15 * (3.885 + L[:, 0]) ** -1.253)
-        sunlight = 9.0 * torch.exp(-air[:, None] * rgb(0.10, 0.17, 0.32)) * (1 - 0.97 * L[:, 2:3] ** 3)
-        grey = L[:, 2:3] ** 2 * 0.8
-        day_ = 0.55 + 0.45 * torch.sin(height)[:, None]
-        zenith = day_ * (rgb(0.09, 0.21, 0.52) * (1 - grey) + rgb(0.42, 0.46, 0.52) * grey)
-        horizon = day_ * (rgb(0.52, 0.66, 0.86) * (1 - grey) + rgb(0.60, 0.64, 0.68) * grey)
+        L = self.look
+        rgb = lambda *v: torch.tensor(v, device=self.device)
+        sun, sunlight, zenith, horizon, ambient = light_of(L[:, 0], L[:, 1], L[:, 2])
         water = (rgb(0.008, 0.030, 0.050) * (1 - L[:, 5:6]) + rgb(0.022, 0.060, 0.052) * L[:, 5:6]) * L[:, 6:7]
         expose = L[:, 3:4] * (1 + L[:, 4:5] * rgb(1.0, 0.0, -1.0))
         d = Day()
-        d.sun = _arr(torch.stack([torch.cos(height) * torch.cos(side), torch.cos(height) * torch.sin(side), torch.sin(height)], -1), wp.vec3)
-        d.sunlight, d.zenith, d.horizon = _arr(sunlight, wp.vec3), _arr(zenith, wp.vec3), _arr(horizon, wp.vec3)
-        d.water, d.ambient = _arr(water, wp.vec3), _arr(0.55 * zenith + 0.45 * horizon + 0.02 * sunlight, wp.vec3)
+        d.sun, d.sunlight, d.zenith, d.horizon = (_arr(v, wp.vec3) for v in (sun, sunlight, zenith, horizon))
+        d.water, d.ambient = _arr(water, wp.vec3), _arr(ambient, wp.vec3)
         d.cloud, d.expose = _arr(L[:, [2, 9, 10]], wp.vec3), _arr(expose, wp.vec3)
         return d
 

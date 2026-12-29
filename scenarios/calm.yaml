@@ -20,13 +20,13 @@ water:                    # the water as a whole
   current_to_deg: 0       # [degrees] where the current goes TO: 0 ahead, 90 right
 
 air:                      # what is in the air
-  rain_mm_h: 0            # PLANNED, not simulated yet: [mm/h] rain: 2 light, 10 heavy, 50 a cloudburst
+  rain_mm_h: 0            # [mm/h] rain: 2 light, 10 heavy. So far only drops on the camera's glass
   visibility_km: 50       # PLANNED, not simulated yet: [km] how far one can see; under 1 is fog
 
 sky:                      # the light
-  clouds_share: 0         # PLANNED, not simulated yet: share of the sky under cloud, 0 to 1
-  sun_height_deg: 30      # PLANNED, not simulated yet: [degrees] height of the sun: 0 horizon, 90 overhead
-  sun_from_deg: 0         # PLANNED, not simulated yet: [degrees] where the sun stands, counted like the wind
+  clouds_share: 0         # share of the sky under cloud, 0 to 1
+  sun_height_deg: 30      # [degrees] height of the sun, one for all worlds: 0 horizon, 90 overhead
+  sun_from_deg: 0         # [degrees] where the sun stands, one for all worlds, counted like the wind
 
 boat:                     # our standard boat, 6 m long, and what it carries
   raised_bow: no          # yes: high bow, as drawn; no: the old low one
