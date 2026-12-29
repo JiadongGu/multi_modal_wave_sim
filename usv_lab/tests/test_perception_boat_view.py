@@ -48,7 +48,7 @@ def boats(isaac, monkeypatch):
         change(cfg)
         view = importlib.import_module("usv_lab.perception.boat_view")
         if view.wanted(cfg):
-            view.light_scene(cfg)
+            view.prepare_scene(cfg)
         env = object.__new__(envs.UsvManagerEnv)
         t = lambda *v: SimpleNamespace(torch=torch.tensor(v).expand(n, -1).clone())
         body = MagicMock()
@@ -198,14 +198,14 @@ def test_objects_stay_and_the_sea_is_in_the_depth(boats):
 
 
 def test_off_is_off(boats):
-    lights = lambda c: (c.scene.sun.spawn.intensity, tuple(c.scene.sun.init_state.rot), c.scene.sky.spawn.intensity, tuple(c.scene.backdrop.spawn.visual_material.diffuse_color))
+    lights = lambda c: (c.scene.top_cam and c.scene.top_cam.update_period, c.scene.sun.spawn.intensity, tuple(c.scene.sun.init_state.rot), c.scene.sky.spawn.intensity, tuple(c.scene.backdrop.spawn.visual_material.diffuse_color))
     plain = boats(None)
     blind = boats("wind: {speed_ms: 12}\nspray: {detail: training}")
-    seeing = boats("wind: {speed_ms: 12}\nspray: {detail: training}\nboat: {camera: training}")
+    seeing = boats("wind: {speed_ms: 12}\nspray: {detail: training}\nboat: {camera: training}\nsky: {sun_from_deg: 40}")
     drawn = boats("boat: {camera: training}", change=lambda cfg: vars(cfg).update(draw_water_envs=2))
     assert plain.boat_view is blind.boat_view is drawn.boat_view is None and seeing.boat_view is not None
-    assert lights(plain.cfg) == lights(blind.cfg) == lights(drawn.cfg) != lights(seeing.cfg)
-    assert lights(plain.cfg)[0] == 3000.0
+    assert lights(plain.cfg) == lights(drawn.cfg) and lights(plain.cfg)[1:] == lights(blind.cfg)[1:] and lights(plain.cfg)[:2] == (1 / 30, 3000.0)
+    assert not set(lights(seeing.cfg)) & set(lights(plain.cfg)) and lights(seeing.cfg)[0] == 0.0
     point = torch.tensor([[[2.0, 1.0]]]).expand(3, 1, 2)
     for env in (blind, seeing):                                                                # the same boats fall on the same bow wave
         env.boat.data.root_com_lin_vel_w.torch[:] = torch.tensor([3.0, 0.0, -1.5])

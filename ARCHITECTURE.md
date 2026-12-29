@@ -177,8 +177,8 @@ Some cross-check against `exts/` when it imports (test_hull, test_damping, test_
   `usv_bow(s)` before importing the tasks. The push acts on the ego only; scripted traffic feels neither wind nor current.
 - The boat's camera in a scenario: `env.boat_view` (perception/boat_view.py `BoatView`; None without a scenario, without `boat.camera`, or when Isaac
   draws water meshes). One chain: Isaac's rgb and depth -> `FastWater` -> spray in the air -> `LensWater`. Gives `rgb`, `clean`, `depth` (sea in it),
-  and the truths `lost`, `wet`; worked out when asked, once a step. The glass is stepped in `env.update_spray`, looked at or not. `light_scene(cfg)`,
-  before the env is built, sets Isaac's floor, sun and dome from the scenario: one sun for all worlds, its light moved to the dome by the share of clouds. `training` camera: `noise` drops and light spray,
+  and the truths `lost`, `wet`; worked out when asked, once a step. The glass is stepped in `env.update_spray`, looked at or not. `prepare_scene(cfg)`,
+  before the env is built, sets Isaac's floor, sun, dome and camera from the scenario: one sun for all worlds, its light moved to the dome by the share of clouds. `training` camera: `noise` drops and light spray,
   `video`: `tracked` and full. The camera's place comes from `boat_state()`: Isaac's `camera.data.pos_w` is still the old place in the first
   picture after a reset, while the picture itself is right.. Observation term `mdp.observations.camera_picture`
   ([N, 3, 48, 64], 0 to 1); no task uses it. Corridor walls, piles and buoys have no bodies, so no camera sees them.

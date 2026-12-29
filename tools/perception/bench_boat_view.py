@@ -1,9 +1,9 @@
 """What the picture chain of the boat's camera (usv_lab/perception/boat_view.py) costs in a step, stage by stage, on the GPU.
 
-    ./isaaclab.sh -p tools/perception/bench_boat_view.py [--boats 2048] [--blocks 3] [--picture FILE.png]
+    ./isaaclab.sh -p tools/perception/bench_boat_view.py [--boats 2048] [--blocks 3] [--wind 12] [--picture FILE.png]
 
 One run of Usv-Float-v0 with the ASV and its training camera, 12 m/s of wind from 45 degrees, heavy rain, no lidar; an autopilot drives the boats at
-3 m/s. Blocks of 60 steps in turn: nobody looks; Isaac's own picture; + sea and sky; + spray in the air (and a dry glass); + rain on the glass.
+3 m/s, within 60 degrees of the wind (--wind: more of it, more spray). Blocks of 60 steps in turn: nobody looks; Isaac's own picture; + sea and sky; + spray in the air (and a dry glass); + rain on the glass.
 Before each block the boats sail on for 4 s, so that spray and glass are as they would be. Then the parts of the full chain, with the GPU waited
 for after each. Run it alone on the card.
 """
@@ -19,6 +19,7 @@ from isaaclab.app import add_launcher_args, launch_simulation
 
 ours = argparse.ArgumentParser(add_help=False)
 ours.add_argument("--boats", type=int, default=2048)
+ours.add_argument("--wind", type=float, default=12.0)
 ours.add_argument("--blocks", type=int, default=3)
 ours.add_argument("--picture", default="", help="save what the first 16 boats see at the end")
 mine, _ = ours.parse_known_args()
@@ -30,7 +31,7 @@ sys.argv = sys.argv[:1]
 
 from usv_core import scenario  # noqa: E402
 
-world = scenario.parse("wind: {speed_ms: 12, from_deg: 45, gust_share: 0.15}\nair: {rain_mm_h: 8}\nsky: {clouds_share: 0.9}\n"
+world = scenario.parse(f"wind: {{speed_ms: {args.wind}, from_deg: 45, gust_share: 0.15}}\nair: {{rain_mm_h: 8}}\nsky: {{clouds_share: 0.9}}\n"
                        "boat: {raised_bow: yes, camera: training, lidar: no}\nspray: {detail: training}\nrun: {length_s: 3600}")
 os.environ["USV_BOW"] = scenario.usv_bow(world)
 
@@ -40,6 +41,7 @@ import torch  # noqa: E402
 import usv_lab.tasks  # noqa: E402,F401
 from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
 from usv_core import Autopilot, AutopilotCfg, cruise_command  # noqa: E402
+from usv_core.interference_camera import _in_view  # noqa: E402
 from usv_lab.tasks.usv_manager_env_cfg import with_scenario  # noqa: E402
 
 cfg, _ = resolve_task_config("Usv-Float-v0", "")
@@ -53,7 +55,7 @@ with launch_simulation(cfg, args):
     u = env.unwrapped
     n, view, cloud, glass, rain = u.num_envs, u.boat_view, u.spray, u.boat_view.glass, u.boat_view.rain
     pilot = Autopilot(n, AutopilotCfg(speed_gain=0.5, speed_integral=0.05, heading_gain=3.0, yaw_rate_gain=1.0), device=u.device)
-    pilot.speed[:], pilot.heading[:] = 3.0, torch.linspace(-math.pi, math.pi, n, device=u.device)
+    pilot.speed[:], pilot.heading[:] = 3.0, -math.radians(45) + torch.linspace(-1, 1, n, device=u.device) * math.radians(60)
     pilot.feedforward[:] = cruise_command(u.geo, cfg.damping, cfg.thruster, 3.0)
     WAYS = {"nobody looks": (None, None, None), "Isaac's own picture": (None, None, None), "+ sea and sky": (None, None, None),
             "+ spray in the air": (cloud, glass, None), "+ rain on the glass": (cloud, glass, rain)}
@@ -71,6 +73,9 @@ with launch_simulation(cfg, args):
         if u.spray is None and WAYS[way][0] is not None:
             with torch.inference_mode():
                 cloud.reset()
+        if WAYS[way][2] is None:
+            with torch.inference_mode():
+                glass.wipe()
         u.spray, view.glass, view.rain = WAYS[way]
         steps(120, way)
         torch.cuda.synchronize()
@@ -102,6 +107,10 @@ with launch_simulation(cfg, args):
     u.timer.enabled = False
     print("VIEW   parts of a full step, ms (95 % under): " + "; ".join(f"{k} {a:.1f} ({b:.1f})" for k, (a, b) in sorted(u.timer.summary().items(), key=lambda v: -v[1][0])), flush=True)
     with torch.inference_mode():
+        view.rgb
+        airy = _in_view(cloud.pos - view.eye()[0][:, None], cloud.radius, cloud.depth(), view.eye()[1], glass.lens, view.lost.shape[1], view.lost.shape[2])
+        print(f"VIEW   {100 * float(airy.float().mean()):.0f} % of the pictures have a puff in view and take the dear way; more than 1 % of the light anywhere is lost in "
+              f"{100 * float((view.lost.amax((1, 2)) > 0.01).float().mean()):.0f} %", flush=True)
         print(f"VIEW   spray hides {100 * float(view.lost.mean()):.2f} % of the light on average, over 1 % in {100 * float((view.lost.mean((1, 2)) > 0.01).float().mean()):.0f} % of the "
               f"pictures; the glass is {100 * float(view.wet.mean()):.0f} % wet, dry for {100 * float((view.wet.amax((1, 2)) == 0).float().mean()):.0f} % of the boats", flush=True)
         if args.picture:

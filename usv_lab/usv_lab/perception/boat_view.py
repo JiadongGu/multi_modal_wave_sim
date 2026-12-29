@@ -19,7 +19,7 @@ sensor last was, and its speed is the boat's plus what the turning adds.
 A stage that needs the light before it is cut to 0-255 (glare) belongs between water and spray, in `_look`: FastWater.paint has the light in
 hand just before `film`, and `through_spray` opens the picture again. Let `draw` give the light out there, and hand it on to both.
 
-One sun: `light_scene`, called before the env is built, puts Isaac's sun where the painted one stands and gives sun and sky the painted
+One sun: `prepare_scene`, called before the env is built, puts Isaac's sun where the painted one stands and gives sun and sky the painted
 strength and colour, so that boats, quays and buoys are lit by the same day; under clouds the share of its light that they hide comes from the
 whole sky instead: weaker shadows, and at full cover none. There is one Isaac sun for all worlds, so the sun is one draw for
 the run, and objects are lit as under the middle of the scenario's clouds; clouds, exposure and colour of the water differ from world to world.
@@ -61,9 +61,10 @@ def sun_of(scenario, seed: int) -> tuple[float, float]:
     return low + (high - low) * u[0], -(first + (last - first) * u[1])
 
 
-def light_scene(cfg) -> None:
-    """Isaac's floor, sun and sky for this scenario, in the settings of an env that is not built yet."""
+def prepare_scene(cfg) -> None:
+    """Isaac's floor, sun, sky and camera for this scenario, in the settings of an env that is not built yet."""
     dark_floor(cfg.scene)
+    cfg.scene.top_cam.update_period = 0.0                                        # a picture whenever asked: at 1/30 s Isaac skips every other one after 64 s (float32)
     height, side = sun_of(cfg.scenario, cfg.sea_seed)
     clouds = sum(span(cfg.scenario.sky.clouds_share)) / 2
     sun, sunlight, _, _, ambient = light_of(torch.tensor([height]), torch.tensor([side]), torch.tensor([clouds]))

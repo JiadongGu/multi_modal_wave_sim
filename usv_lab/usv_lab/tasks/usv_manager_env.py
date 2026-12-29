@@ -39,7 +39,7 @@ from usv_core.weather import Weather
 from usv_core.windage import Windage
 
 from usv_lab.mdp import create_water
-from usv_lab.perception.boat_view import BoatView, light_scene, wanted
+from usv_lab.perception.boat_view import BoatView, prepare_scene, wanted
 
 from .timing import StepTimer
 from .water_look import foam_cover
@@ -52,7 +52,7 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         self.water = None                                    # created just before the simulation first starts
         self.feed = None
         if wanted(cfg):                                      # the boat's camera sees the scenario: one sun for picture and scene
-            light_scene(cfg)
+            prepare_scene(cfg)
         super().__init__(cfg, render_mode, **kwargs)
         self.sim.step = self.timer.wrap(self.sim.step, "physics")
         self.sim.render = self.timer.wrap(self.sim.render, "render")

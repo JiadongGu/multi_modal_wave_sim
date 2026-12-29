@@ -60,5 +60,5 @@ water.reset(env_ids)                                     # at reset: another day
   a still camera (4 seas) and on a drive (3 stretches). The worst single boat reads 1.27, in a low swell. On the drive the small pictures are about 5 of 255 darker than the fine ones.
   **As much change is not the same change:** pixel by pixel, about 7 of the 15 to 18 grey levels by which a small picture changes from frame to frame on a drive are not what the fine picture does, and dotted patterns show.
 - Missing: the hull's mirror image and shadow on the water, the wake, spray, haze, looking into the water. Isaac lights the boat with its own sun, which is not
-  the sun in the painted sky (in a scenario it is: `light_scene`). Lines along crests can still look dotted here and there at 640 x 480.
+  the sun in the painted sky (in a scenario it is: `prepare_scene`). Lines along crests can still look dotted here and there at 640 x 480.
 - Colours were set by eye.
