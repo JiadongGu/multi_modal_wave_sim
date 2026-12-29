@@ -53,6 +53,8 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         self.feed = None
         if wanted(cfg):                                      # the boat's camera sees the scenario: one sun for picture and scene
             prepare_scene(cfg)
+        elif cfg.scenario is not None and getattr(cfg.scene, "top_cam", None) is not None:
+            print("[scenario] Isaac draws the water here (draw_water_envs), so the boat's camera shows neither the scenario's sky nor its rain", flush=True)
         super().__init__(cfg, render_mode, **kwargs)
         self.sim.step = self.timer.wrap(self.sim.step, "physics")
         self.sim.render = self.timer.wrap(self.sim.render, "render")

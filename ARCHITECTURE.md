@@ -176,7 +176,7 @@ Some cross-check against `exts/` when it imports (test_hull, test_damping, test_
   step before the scan, seen by lidar and camera; `update_spray`) and `env.boat_view`. `resample_sea` draws new weather. `boat.raised_bow` is `USV_BOW`: set it from
   `usv_bow(s)` before importing the tasks. The push acts on the ego only; scripted traffic feels neither wind nor current.
 - The boat's camera in a scenario: `env.boat_view` (perception/boat_view.py `BoatView`; None without a scenario, without `boat.camera`, or when Isaac
-  draws water meshes). One chain: Isaac's rgb and depth -> `FastWater` -> spray in the air -> `LensWater`. Gives `rgb`, `clean`, `depth` (sea in it),
+  draws water meshes). `top_cam` only. One chain: Isaac's rgb and depth -> `FastWater` -> spray in the air -> `LensWater`. Gives `rgb`, `clean`, `depth` (sea in it),
   and the truths `lost`, `wet`; worked out when asked, once a step. The glass is stepped in `env.update_spray`, looked at or not. `prepare_scene(cfg)`,
   before the env is built, sets Isaac's floor, sun, dome and camera from the scenario: one sun for all worlds, its light moved to the dome by the share of clouds. `training` camera: `noise` drops and light spray,
   `video`: `tracked` and full. The camera's place comes from `boat_state()`: Isaac's `camera.data.pos_w` is still the old place in the first

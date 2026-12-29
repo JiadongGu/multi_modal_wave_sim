@@ -72,8 +72,6 @@ if args.scenario:
         world = scenario.load(args.scenario)
     except scenario.ScenarioError as e:
         sys.exit(str(e))
-    for line in scenario.notes(world, camera=not args.no_camera):
-        print(f"NOTE {line}", flush=True)
     os.environ["USV_BOW"] = scenario.usv_bow(world)                         # read when the tasks are imported, just below
     args.enable_cameras = getattr(args, "enable_cameras", False) or (world.boat.camera != "off" and not args.no_camera)
 if args.seed is None:
