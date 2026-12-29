@@ -26,6 +26,21 @@ RTX 4090, 128 x 96 pictures from the boat's camera, waves of 0.87 m and 3.8 s, n
 The painting alone, on empty pictures (no boat in view, the dearest case): 13.6 ms for 2,048 boats, 11.3 at 90 deg, 5.5 for 512 boats, 10.0 with 16 waves instead
 of 32, 17 with 48. Half of the 13.6 ms is the search for the place where each ray meets the first crest; about 3.4 is what even a picture of sky alone costs.
 
+**The whole chain of a scenario** (`tools/perception/bench_boat_view.py`, 29 Dec 2026, same card and picture, 47 deg, 12 m/s of wind, 8 mm/h of rain, the ASV with
+its raised bow, no lidar; whole step, 3 blocks each, 18.1 GB):
+
+| 2,048 boats | ms a step | more |
+|---|---|---|
+| nobody asks for the picture (spray and glass off) | 47 | |
+| Isaac's own picture | 239 | 192 |
+| + sea and sky | 261 | 22 |
+| + spray in the air (8 % of the boats had a puff in view) | 310 | 49: 29 for the cloud, the rest the glass, dry, and drawing |
+| + rain on the glass | 327 | 17 |
+
+In 18 m/s of wind (2 blocks; 12 % with a puff in view, 20.6 GB): 48, 242, 268, 322 and 338 ms.
+Three fifths of it is Isaac drawing the boat. The cheapest savings, both estimates: ask for a picture every second step (about 120 ms less a step), and
+step the spray only for boats whose bow comes near the water (up to 29 ms).
+
 ## How to use it
 
 A scenario with a camera has it already (docs/SCENARIOS.md): `env.boat_view.rgb` is this sea and sky with the file's sun, clouds, spray and rain
