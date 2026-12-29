@@ -214,7 +214,7 @@ pictures the camera loses 1.03 and 0.91 times what the lidar loses, light 1.00 a
 independent measurement of the light camera gave 19 and 30 ms. The full setting is for pictures, not for training; at 90 degrees it was not timed.
 
 **Not checked:** the clip measures of the plan and the road scans on this source; the table of the lidar's false and missed returns; other seas, speeds and headings; whether a detector or a mapper fails the same
-way on it as on real pictures; cost beside a running Isaac environment. No task creates a cloud yet.
+way on it as on real pictures; cost beside a running Isaac environment. A scenario creates both and joins them for the boat's camera (usv_lab/perception/boat_view.py).
 
 ## Rain and wind on the camera's glass (28 Dec 2026)
 
