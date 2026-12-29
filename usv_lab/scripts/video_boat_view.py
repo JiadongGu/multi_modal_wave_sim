@@ -4,7 +4,7 @@
         [--task Usv-Float-Obstacles-v0] [--speed 3] [--heading 0] [--warm 5] [--stills 0 4.5] [--seed 11]
 
 One boat on an autopilot: --heading (counted like the wind: 90 is a turn to the right), or with --circle a full turn to the right over the film.
---warm: seconds under way before the film starts. --stills: also save these seconds of it as <out>_<second>.png, the camera's picture alone.
+--warm: seconds under way before the film starts. --stills: also save these seconds of it as <out>_<second>.png, the camera's picture alone, and _clean.png, without spray and drops.
 The scenario's camera has to be `video` or `training`; small pictures are enlarged without smoothing. Both views get the same painted sea; the
 outside view has spray in the air, but no water on its lens.
 """
@@ -127,7 +127,9 @@ with launch_simulation(cfg, args):
                      f"wind {float(wind.norm()):.0f} m/s from {side(around(-math.degrees(math.atan2(-float(wind[1]), -float(wind[0]))) - ahead))}")
         sheet = Image.fromarray(seen).resize(BIG, Image.NEAREST if seen.shape[1] < BIG[0] else Image.BICUBIC)
         if i - first in stills:
-            sheet.save(f"{os.path.splitext(out)[0]}_{stills[i - first]:g}.png")
+            name = f"{os.path.splitext(out)[0]}_{stills[i - first]:g}"
+            sheet.save(f"{name}.png")
+            Image.fromarray(view.clean[0].cpu().numpy()).save(f"{name}_clean.png")
         sheet.paste(Image.fromarray(rgb[0].cpu().numpy()).resize(SMALL, Image.BICUBIC), (BIG[0] - SMALL[0] - 8, 8))
         draw = ImageDraw.Draw(sheet)
         draw.rectangle([0, BIG[1] - 34, *BIG], fill=(0, 0, 0))

@@ -153,7 +153,7 @@ def test_the_camera_moves_as_the_boat_carries_and_turns_it(boats):
     assert (vel - torch.tensor([[3.0, 0.5, -0.2]])).norm() > 0.4
 
 
-def test_spray_and_glass_see_the_wind_and_the_sea_of_the_env(boats, monkeypatch):
+def test_the_glass_gets_the_wind_and_rain_of_the_env_once_a_step(boats, monkeypatch):
     env = boats(RAIN + "wind: {speed_ms: 12, from_deg: 40}\nspray: {detail: training}")
     calls = []
     step = env.boat_view.glass.step
@@ -165,6 +165,8 @@ def test_spray_and_glass_see_the_wind_and_the_sea_of_the_env(boats, monkeypatch)
     env.boat_view.rgb, env.boat_view.wet
     env.update_spray()
     assert len(calls) == 3                                                                     # looking and asking again do not wet it twice
+    first = env.boat_view.clean
+    assert env.boat_view.clean is first and not torch.equal(run(env, env.step_dt).boat_view.clean, first)        # one picture a step, a new one the next
 
 
 def test_spray_in_the_air_is_in_the_picture_and_its_truth_beside_it(boats):
@@ -181,9 +183,14 @@ def test_spray_in_the_air_is_in_the_picture_and_its_truth_beside_it(boats):
 
 
 def test_objects_stay_and_the_sea_is_in_the_depth(boats):
-    view = boats("wind: {speed_ms: 6}\nboat: {camera: training}").boat_view
+    env = run(boats("wind: {speed_ms: 6}\nboat: {camera: training}"), 2)
+    view = env.boat_view
     wall = view.clean[:, 32:40, 102:]
     assert (wall == 90).all() and (view.depth[:, 32:40, 102:] == 6).all()
+    pos, quat, _ = view.eye()                                                                  # where it is drawn is this env's sea, now
+    ray = torch.stack([torch.ones(20), (W / 2 - torch.arange(20) - 0.5) / F, torch.full((20,), (H / 2 - 85.5) / F)], -1)
+    at = pos[:, None] + view.depth[:, 85, :20] * torch.stack([body_to_world(q.expand(20, 4), ray) for q in quat])
+    assert (at[..., 2] - env.sea.height(at[..., :2], env.sim_time)).abs().max() < 0.02
     assert torch.isfinite(view.depth[:, 70:, :90]).all() and torch.isinf(view.depth[:, :10]).all() and view.depth.shape == (3, H, W, 1)
 
 
