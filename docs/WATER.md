@@ -28,7 +28,8 @@ of 32, 17 with 48. Half of the 13.6 ms is the search for the place where each ra
 
 ## How to use it
 
-No task calls it yet. In an env with a camera:
+A scenario with a camera has it already (docs/SCENARIOS.md): `env.boat_view.rgb` is this sea and sky with the file's sun, clouds, spray and rain
+(usv_lab/perception/boat_view.py). Without a scenario no task calls it; by hand, in an env with a camera:
 
 ```python
 from usv_lab.tasks.water_fast import FastWater, dark_floor
@@ -38,6 +39,7 @@ water = FastWater(env.num_envs, device=env.device, seed=0)
 data = env.camera.data                                   # ask again every step: asking is what draws the pictures
 rgb, depth = water.draw(data.output["rgb"].torch, data.output["distance_to_image_plane"].torch,
                         data.pos_w.torch - env.scene.env_origins + env.sea_offset, data.quat_w_world.torch, K, env.sea, env.sim_time)
+                                                         # in the picture right after a reset pos_w is still the old place: up to 11 m off
 water.reset(env_ids)                                     # at reset: another day for these boats
 ```
 
@@ -58,5 +60,5 @@ water.reset(env_ids)                                     # at reset: another day
   a still camera (4 seas) and on a drive (3 stretches). The worst single boat reads 1.27, in a low swell. On the drive the small pictures are about 5 of 255 darker than the fine ones.
   **As much change is not the same change:** pixel by pixel, about 7 of the 15 to 18 grey levels by which a small picture changes from frame to frame on a drive are not what the fine picture does, and dotted patterns show.
 - Missing: the hull's mirror image and shadow on the water, the wake, spray, haze, looking into the water. Isaac lights the boat with its own sun, which is not
-  the sun in the painted sky. Lines along crests can still look dotted here and there at 640 x 480.
+  the sun in the painted sky (in a scenario it is: `light_scene`). Lines along crests can still look dotted here and there at 640 x 480.
 - Colours were set by eye.
