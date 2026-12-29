@@ -448,7 +448,7 @@ def paint(
         f = 0.02 + 0.98 * graze * graze * graze * graze * graze
         h2 = half[2] * half[2]
         glint = 0.7 * f * wp.exp(-(ex * ex + ey * ey) / spread) / (3.1416 * spread * 4.0 * h2 * h2 * wp.max(run * sigma * area, 0.02))
-        sea = sea + light * (glint / (1.0 + 3.0 * glint))                                                    # a camera's white has an end
+        sea = sea + light * (glint / (1.0 + 3.0 * glint) * (1.0 - day.cloud[e][0]))                          # a camera's white has an end; clouds hide the sun as in the sky
 
     # ---- 4. foam
     limit = rough[e][2]

@@ -20,12 +20,14 @@ A stage that needs the light before it is cut to 0-255 (glare) belongs between w
 hand just before `film`, and `through_spray` opens the picture again. Let `draw` give the light out there, and hand it on to both.
 
 One sun: `light_scene`, called before the env is built, puts Isaac's sun where the painted one stands and gives sun and sky the painted
-strength and colour, so that boats, quays and buoys are lit by the same day. There is one Isaac sun for all worlds, so the sun is one draw for
+strength and colour, so that boats, quays and buoys are lit by the same day; under clouds the share of its light that they hide comes from the
+whole sky instead: weaker shadows, and at full cover none. There is one Isaac sun for all worlds, so the sun is one draw for
 the run, and objects are lit as under the middle of the scenario's clouds; clouds, exposure and colour of the water differ from world to world.
 """
 
 from __future__ import annotations
 
+import math
 from types import SimpleNamespace
 from typing import NamedTuple
 
@@ -63,8 +65,10 @@ def light_scene(cfg) -> None:
     """Isaac's floor, sun and sky for this scenario, in the settings of an env that is not built yet."""
     dark_floor(cfg.scene)
     height, side = sun_of(cfg.scenario, cfg.sea_seed)
-    _, sunlight, _, _, ambient = light_of(torch.tensor([height]), torch.tensor([side]), torch.tensor([sum(span(cfg.scenario.sky.clouds_share)) / 2]))
-    for lamp, light, unit in ((cfg.scene.sun, sunlight[0], SUN), (cfg.scene.sky, ambient[0], SKY)):
+    clouds = sum(span(cfg.scenario.sky.clouds_share)) / 2
+    sun, sunlight, _, _, ambient = light_of(torch.tensor([height]), torch.tensor([side]), torch.tensor([clouds]))
+    around = ambient + clouds * sunlight * sun[:, 2:] / math.pi                                  # what the clouds take from the sun comes from the whole sky
+    for lamp, light, unit in ((cfg.scene.sun, ((1 - clouds) * sunlight + 1e-3)[0], SUN), (cfg.scene.sky, around[0], SKY)):
         strength = float(light.max())
         lamp.spawn.intensity, lamp.spawn.color = unit * strength, tuple((light / strength).tolist())
     lean, turn = torch.deg2rad(torch.tensor([90.0 - height, side], dtype=torch.float64)) / 2     # it shines along its -Z: lean it, then turn it

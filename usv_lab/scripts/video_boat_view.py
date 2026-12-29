@@ -43,7 +43,7 @@ except scenario.ScenarioError as e:
 if world.boat.camera == "off":
     sys.exit(f"{args.scenario}: this boat has no camera. Set boat.camera to video")
 os.environ["USV_BOW"] = scenario.usv_bow(world)                  # read when the tasks are imported, just below
-os.environ.setdefault("USV_HULL_VISUAL", "asv_full")             # the detailed boat: few are drawn here
+os.environ.setdefault("USV_HULL_VISUAL", "asv_full")             # the detailed boat: only one is drawn here
 
 import gymnasium as gym  # noqa: E402
 import torch  # noqa: E402
@@ -58,7 +58,7 @@ from usv_lab.tasks.usv_manager_env_cfg import with_scenario  # noqa: E402
 
 BIG, SMALL = (1280, 720), (400, 226)
 cfg, _ = resolve_task_config(args.task, "")
-cfg.scene.num_envs = 2                                           # the second is not shown: one boat alone in wind stops with a CUDA error (windage.py)
+cfg.scene.num_envs = 1
 cfg = with_scenario(cfg, world)
 cfg.episode_length_s = args.warm + args.seconds + 10.0           # one episode, whatever is touched
 for name in ("hit_obstacle", "hit_traffic"):
@@ -81,7 +81,7 @@ with launch_simulation(cfg, args):
     env.reset()
     u = env.unwrapped
     dev, dt, view, shot = u.device, u.step_dt, u.boat_view, u.scene["shot"]
-    pilot = Autopilot(2, AutopilotCfg(speed_gain=0.5, speed_integral=0.05, heading_gain=3.0, yaw_rate_gain=1.0), device=dev)
+    pilot = Autopilot(1, AutopilotCfg(speed_gain=0.5, speed_integral=0.05, heading_gain=3.0, yaw_rate_gain=1.0), device=dev)
     pilot.speed[:] = args.speed
     pilot.feedforward[:] = cruise_command(u.geo, cfg.damping, cfg.thruster, args.speed)
     font = ImageFont.load_default(22)
@@ -119,7 +119,7 @@ with launch_simulation(cfg, args):
             if u.spray is not None:
                 rgb = through_spray(rgb, far, pos, quat, K, u.spray).rgb
             wind = None if u.weather.wind is None else u.weather.wind.at(pos[:, None], u.sim_time, 10.0)[0, 0]
-        ahead = -math.degrees(float(yaw[0]))                                       # like the wind: to the right of where it started
+        ahead = -math.degrees(float(yaw))                                          # like the wind: to the right of where it started
         words = [f"rain {float(view.rain[0]):.0f} mm/h" if view.rain is not None else "no rain",
                  f"sun {float(view.water.look[0, 0]):.0f}° up, {side(around(-float(view.water.look[0, 1]) - ahead))}",
                  f"clouds {100 * float(view.water.look[0, 2]):.0f} %", f"heading {ahead % 360:.0f}°", f"glass {100 * float(view.wet[0].mean()):.0f} % wet"]

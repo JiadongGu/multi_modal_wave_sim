@@ -99,6 +99,9 @@ def test_the_sun_of_the_file_moves_the_bright_side_and_isaacs_sun_with_it(boats)
         assert torch.allclose(body_to_world(torch.tensor([env.cfg.scene.sun.init_state.rot]), UP)[0], torch.tensor(sun), atol=1e-6)
         assert sun[1] * side < 0 and math.degrees(math.asin(sun[2])) == pytest.approx(12)
     clear, grey, low = (boats(f"sky: {{clouds_share: {c}, sun_height_deg: {h}}}\nboat: {{camera: training}}", 1).cfg.scene for c, h in ((0, 40), (1, 40), (0, 5)))
+    path = [boats(f"sky: {{clouds_share: {c}, sun_height_deg: 12}}\nboat: {{camera: training}}", 1).boat_view.clean[0, 45:90, :100].float().mean((0, 2)) for c in (0, 0.9)]
+    clear_path, grey_path = (p[50:78].mean() - p[:28].mean() for p in path)                    # the sun mirrored in the water ahead
+    assert clear_path > 20 and grey_path < 0.25 * clear_path
     assert grey.sun.spawn.intensity < 0.1 * clear.sun.spawn.intensity and low.sun.spawn.intensity < clear.sun.spawn.intensity
     assert low.sun.spawn.color[2] < clear.sun.spawn.color[2] < 1                               # redder
 
