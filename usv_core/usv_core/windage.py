@@ -51,8 +51,9 @@ class Windage(HullModel):
     and on a graphics card the number of operations is the cost."""
 
     def __init__(self, geometry: HullGeometry, wind, cfg: WindageCfg | None = None) -> None:
-        """wind: weather.Wind, or anything with `at(points, t, height)`."""
-        self.cfg, self.wind, self.com = cfg or WindageCfg(), wind, geometry.cfg.com
+        """wind: weather.Wind, or anything with `at(points, t, height)`. cfg None: the areas of the hull's model, if it has one
+        (hull_mesh.py), or our ASV's."""
+        self.cfg, self.wind, self.com = cfg or getattr(geometry.cfg, "windage", None) or WindageCfg(), wind, geometry.cfg.com
 
     def _felt(self, state, t, height):
         """(air moving past the boat, ahead + i left; heading, cos + i sin), [N] each."""

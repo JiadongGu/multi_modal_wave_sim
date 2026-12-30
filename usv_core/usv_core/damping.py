@@ -75,13 +75,14 @@ def derived_coefficients(geometry: HullGeometry, cfg: DampingCfg) -> tuple[list[
     c = geometry.cfg
     lx, ly, lz = c.length, c.beam, c.draft + c.freeboard
     rho, cd = c.density, cfg.drag_coefficient
-    areas = (ly * lz, lx * lz, lx * ly)
+    wide, roll = getattr(c, "drag_widths", (ly, ly))             # of a hull from a model: without the gap between two hulls
+    areas = (wide * lz, lx * lz, lx * wide)
     quad = [0.5 * rho * cd[i] * areas[i] for i in range(3)]
     if c.shape == "planing":     # ahead: skin friction of the bottom wet at rest (ITTC 1957, at Froude 1, water at 15 C)
         wet = geometry.waterplane_area / math.cos(math.radians(c.deadrise))
         quad[0] = 0.5 * rho * wet * 0.075 / (math.log10(math.sqrt(c.gravity * lx) * lx / 1.14e-6) - 2) ** 2
     cd_rot = max(cd[1], cd[2])
-    quad += [rho * cd_rot / 64.0 * v for v in (lx * ly**4, ly * lx**4, lz * lx**4)]
+    quad += [rho * cd_rot / 64.0 * v for v in (lx * roll**4, wide * lx**4, lz * lx**4)]
     if cfg.quadratic is not None:
         quad = list(cfg.quadratic)
     lin = list(cfg.linear) if cfg.linear is not None else [cfg.linear_fraction * q for q in quad]

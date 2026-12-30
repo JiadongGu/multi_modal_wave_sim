@@ -58,6 +58,7 @@ class HullCfg:
 
     shape      "wigley": y = (B/2)(1 - (2x/L)^2)(1 + a2 (2x/L)^2)(1 - (z/T)^2) below the waterline,
                wall-sided above it; "box": rectangular; "wedge": a V bottom all along (drop tests);
+               "mesh": cut from a 3D model (hull_mesh.py makes these);
                "planing": a V bottom of constant deadrise with vertical sides, a cut-off stern and a rounded bow: the
                models of Fridsma (1969, Davidson Laboratory report 1275, fig. 1)
     a2         fuller ends for a Wigley hull: 0.2 for the models Journee tested (his report's eq. in section 2)
@@ -79,7 +80,7 @@ class HullCfg:
                rule-of-thumb ship values, used only for the inertia handed to the physics engine
     """
 
-    shape: Literal["wigley", "box", "wedge", "planing"] = "wigley"
+    shape: Literal["wigley", "box", "wedge", "planing", "mesh"] = "wigley"
     length: float = 6.10
     beam: float = 2.72
     draft: float = 0.60
@@ -140,6 +141,9 @@ class HullGeometry:
 
     def __init__(self, cfg: HullCfg, device: torch.device | str = "cpu", dtype: torch.dtype = torch.float64):
         self.cfg = cfg
+        if cfg.shape == "mesh":
+            self._from_table(device, dtype)
+            return
         nx, ny = cfg.columns
         L, B, T, s = cfg.length, cfg.beam, cfg.draft, cfg.integration_samples
 
@@ -191,6 +195,17 @@ class HullGeometry:
             (ys[keep] * volume[keep]).sum().item() / self.volume,
             -(volume[keep] ** 2 / area[keep]).sum().item() / (2 * self.volume),
         )
+
+    def _from_table(self, device, dtype) -> None:
+        """Columns already cut from a model (hull_mesh.py); those wholly over or under the still water are in no water plane."""
+        x, y, area, bottom, top = torch.tensor(self.cfg.table, dtype=torch.float64).T
+        volume = area * (top.clamp(max=0.0) - bottom).clamp_min(0.0)
+        self.area, self.xy, self.bottom, self.top = (v.to(device, dtype) for v in (area, torch.stack([x, y], -1), bottom, top))
+        self._rise = top - self.cfg.freeboard
+        self.volume = volume.sum().item()
+        self.waterplane_area = area[(bottom < 0) & (top > 0)].sum().item()
+        self.mass = self.cfg.density * self.volume
+        self.center_of_buoyancy = tuple((v * volume).sum().item() / self.volume for v in (x, y, (top.clamp(max=0.0) + bottom) / 2))
 
     @property
     def num_columns(self) -> int:

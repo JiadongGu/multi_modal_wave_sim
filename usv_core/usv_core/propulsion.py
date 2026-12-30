@@ -84,7 +84,7 @@ class ThrusterCfg:
     """
 
     max_thrust: float = 1000.0
-    positions: tuple[tuple[float, float, float], tuple[float, float, float]] | None = None
+    positions: tuple[tuple[float, float, float], ...] | None = None
     steer_max: float = 0.61
     differential: float = 0.3
     ventilate: bool = True
@@ -98,13 +98,18 @@ class TwinThruster(HullModel):
             (-0.42 * c.length, +0.22 * c.beam, -0.55 * c.draft),
             (-0.42 * c.length, -0.22 * c.beam, -0.55 * c.draft),
         )
-        self.screws = torch.tensor(pos, dtype=torch.float64) - torch.tensor(c.com, dtype=torch.float64)  # [2, 3] from CoM
+        self.screws = torch.tensor(pos, dtype=torch.float64) - torch.tensor(c.com, dtype=torch.float64)  # [S, 3] from CoM
+        self._side = torch.sign(torch.tensor(pos, dtype=torch.float64)[:, 1])           # +1 port, -1 starboard, 0 in the middle
+        self._thrust = 2 * self.cfg.max_thrust / len(pos)                               # per screw [N]
 
     def commands(self, actions: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """(per-screw command [N, 2] port/starboard in [-1, 1], steer angle [N]) from (surge, turn)."""
+        """(per-screw command [N, S] in [-1, 1], steer angle [N]) from (surge, turn)."""
         surge, turn = actions[:, 0].clamp(-1, 1), actions[:, 1].clamp(-1, 1)
         d = self.cfg.differential
-        cmd = torch.stack([surge - d * turn, surge + d * turn], -1)
+        cache = self.__dict__.setdefault("_side_cache", {})
+        if (surge.device, surge.dtype) not in cache:
+            cache[(surge.device, surge.dtype)] = self._side.to(surge)
+        cmd = surge[:, None] - (d * turn)[:, None] * cache[(surge.device, surge.dtype)]
         cmd = cmd / cmd.abs().amax(-1, keepdim=True).clamp_min(1.0)
         return cmd, turn * self.cfg.steer_max
 
@@ -112,11 +117,11 @@ class TwinThruster(HullModel):
         dev, dtype, n = state.device, state.pos.dtype, state.num_envs
         if ctx.actions is None:
             return Wrench.zeros(n, dev, dtype)
-        cmd, steer = self.commands(ctx.actions.to(dev, dtype))                         # [N, 2], [N]
+        cmd, steer = self.commands(ctx.actions.to(dev, dtype))                         # [N, S], [N]
         cache = self.__dict__.setdefault("_screw_cache", {})                            # moved to the device once
         if (dev, dtype) not in cache:
             cache[(dev, dtype)] = self.screws.to(dev, dtype)
-        screws = cache[(dev, dtype)].expand(n, -1, -1)                                   # [N, 2, 3] body, from CoM
+        screws = cache[(dev, dtype)].expand(n, -1, -1)                                   # [N, S, 3] body, from CoM
 
         if self.cfg.ventilate and ctx.sea is not None:
             world = state.pos[:, None, :] + body_to_world(state.quat, screws)
@@ -124,9 +129,9 @@ class TwinThruster(HullModel):
 
         # Axial part follows the signed command (astern is astern); the side part follows its magnitude,
         # since the leg points the same way whichever way the screw turns.
-        T = self.cfg.max_thrust
+        T = self._thrust
         fx = T * cmd * torch.cos(steer)[:, None]
         fy = -T * cmd.abs() * torch.sin(steer)[:, None]
-        force_b = torch.stack([fx, fy, torch.zeros_like(fx)], -1)                       # [N, 2, 3]
+        force_b = torch.stack([fx, fy, torch.zeros_like(fx)], -1)                       # [N, S, 3]
         torque_b = torch.cross(screws, force_b, dim=-1)
         return Wrench(body_to_world(state.quat, force_b.sum(1)), body_to_world(state.quat, torque_b.sum(1)))
