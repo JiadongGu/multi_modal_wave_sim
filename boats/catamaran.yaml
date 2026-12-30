@@ -31,3 +31,5 @@ motion:                                  # how it moves; left alone, rules of th
   realistic: no                          # yes: the water moves with the hull, slams, waves it makes
   raised_bow: no                         # yes: high bow, as drawn. Only for built_in
   top_speed_ms: rule                     # [m/s] with full push, if you know it: sets the drag; rule: drag of 0.05
+  force_model: none                      # a trained force model for this boat, a .pt file with its .json
+  force_mode: add                        # add: on top of our forces; replace: instead of them

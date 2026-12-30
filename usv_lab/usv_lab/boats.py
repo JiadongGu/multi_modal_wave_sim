@@ -37,7 +37,7 @@ def with_boat(cfg, name):
     boat = load(name)
     made = build(boat)
     cfg.boat, cfg.thruster, cfg.damping = str(name), made.thruster, made.damping
-    cfg.added_mass = made.added_mass or cfg.added_mass
+    cfg.added_mass, cfg.rom = made.added_mass or cfg.added_mass, made.rom or cfg.rom
     if made.model is None:                                             # built_in: only its bow can differ from today's
         cfg.hull = dataclasses.replace(HULL, bow_freeboard=BOW if boat["motion.raised_bow"] or RAISED_BOW else None)
     else:

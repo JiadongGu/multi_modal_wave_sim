@@ -27,6 +27,7 @@ from .hull import ColumnBuoyancy, HullCfg, HullGeometry
 from .hull_mesh import UNITS, Floating, Model, ModelError, float_hull
 from .model import Composite, ModelContext
 from .propulsion import ThrusterCfg, TwinThruster
+from .rom import RomCfg, TorchModel
 from .scenario import PLANNED, Row, _nearest, _num, _quoted
 from .traffic import quat_from_euler
 from .windage import WindageCfg
@@ -72,9 +73,13 @@ TABLE = {r.name: r for r in [
     Row("motion.raised_bow", False, "yes: high bow, as drawn. Only for built_in", "forces of the water"),
     Row("motion.top_speed_ms", "rule", "with full push, if you know it: sets the drag; rule: drag of 0.05", "drag", "m/s", 0.1, 30.0, ("rule",),
         more="The rule is a stand-in, not a measurement: 0.05 on the front of the box round the hull."),
+    Row("motion.force_model", "none", "a trained force model for this boat, a .pt file with its .json", "forces of the water", words=("none",),
+        more="docs/ROM_INTERFACE.md says how to make one."),
+    Row("motion.force_mode", "add", "add: on top of our forces; replace: instead of them", "forces of the water", words=("add", "replace"),
+        more="Replace switches off our buoyancy, drag and motion.realistic; push and wind stay ours."),
 ]}
 PLACES = {"weight.centre", "weight.turning", "propellers.at", "sensors.camera", "sensors.lidar", "sensors.imu"}
-FILES = {"model.file", "model.floats_on"}
+FILES = {"model.file", "model.floats_on", "motion.force_model"}
 
 
 class BoatError(ModelError):
@@ -267,12 +272,13 @@ class Built:
     up: tuple[float, float, float] = (0.0, 0.0, 0.0)     # zero of the hull's frame in the frame of the file's places
     drawn_origin: tuple[float, float, float] = (0.0, 0.0, 0.0)      # and in the frame of the drawn Model
     notes: tuple = ()
+    rom: RomCfg | None = None
 
 
 def build(b: Boat) -> Built:
     """Raises BoatError if there is no boat in it. The model is cut once for each version of the files."""
     stamp = lambda k: None if b[k] in ("built_in", "same") or not b.path(k).exists() else b.path(k).stat().st_mtime_ns
-    return _build(b, repr(b.values), str(b.folder), stamp("model.file"), stamp("model.floats_on"))
+    return replace(_build(b, repr(b.values), str(b.folder), *map(stamp, ("model.file", "model.floats_on"))), rom=_force_model(b))
 
 
 @lru_cache(maxsize=16)
@@ -336,6 +342,23 @@ def _build(b: Boat, *version) -> Built:
         raise BoatError(["motion.realistic: the bottom of this hull is nearly flat. Its slams would come out far too hard, so leave this at no."], b.name)
     return Built(hull, damping, thruster, AddedMassCfg() if b["motion.realistic"] else None, sensors, model, floating, tuple(map(float, up)),
                  drawn_origin, tuple(notes))
+
+
+def _force_model(b: Boat) -> RomCfg | None:
+    if b["motion.force_model"] == "none":
+        return None
+    path = b.path("motion.force_model")
+    for p, what in ((path, "the network"), (path.with_suffix(".json"), "its description")):
+        if not p.exists():
+            raise BoatError([f"motion.force_model: {what}, {p.name}, is not there. It takes a .pt and a .json of one name (docs/ROM_INTERFACE.md)."], b.name)
+    try:                                                                                     # once, on a boat at rest
+        still = torch.zeros(1, 3)
+        w = TorchModel(path, 1).wrench(BodyState(still, torch.tensor([[0.0, 0.0, 0.0, 1.0]]), still, still), ModelContext(0.0, 1 / 120, None, torch.zeros(1, 2)))
+        if w.force.shape != (1, 3) or w.torque.shape != (1, 3) or not torch.isfinite(torch.cat([w.force, w.torque])).all():
+            raise ValueError("it does not give six numbers")
+    except Exception as e:
+        raise BoatError([f"motion.force_model: {path.name} does not run: {str(e).strip().splitlines()[-1] if str(e).strip() else type(e).__name__}."], b.name) from None
+    return RomCfg(str(path), b["motion.force_mode"])
 
 
 def _hull_place(at, up) -> tuple[float, float, float]:
@@ -507,6 +530,11 @@ def check(b: Boat) -> tuple[str, bool]:
               f"  top speed      {m.top_speed:.1f} m/s with {count} x {2 * made.thruster.max_thrust / count:.0f} N"
               + (" (drag 0.05, a stand-in)" if b["motion.top_speed_ms"] == "rule" else ", as given")
               + (f"; faster than this drag is good for (Froude {m.froude:.1f})" if m.froude > 0.4 else "")]
+    if made.rom is not None:
+        name = Path(made.rom.path).name
+        look.insert(0, f"{name} replaces our buoyancy, drag and realistic motion; push and wind stay ours. Every number above on floating, "
+                    "righting, swings and top speed is from our forces, not from it." if made.rom.mode == "replace" else
+                    f"{name} adds its forces to ours. The numbers above are without it.")
     if look:
         lines += ["", "LOOK AT", *(f"  - {t}" for t in look)]
     return "\n".join(lines + ["", "HOW FAR TO TRUST IT", *(f"  - {t}" for t in trust(made))]), not bad
