@@ -62,6 +62,7 @@ ours.add_argument("--traffic_level", type=int, default=None,
 ours.add_argument("--treadmill", action="store_true",
                   help="keep the treadmill (off in the viewer: it shifts each world back ~10 m every few seconds, which a "
                        "free camera shows as everything jumping)")
+ours.add_argument("--boat", default=None, help="a boat of boats/ or a boat file (docs/BOATS.md); default: our ASV")
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
 add_launcher_args(parser)
@@ -81,6 +82,7 @@ import torch  # noqa: E402
 
 import usv_lab.tasks  # noqa: E402,F401
 from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
+from usv_lab.boats import policy_note, with_boat  # noqa: E402
 
 launcher_argv, sys.argv = sys.argv, sys.argv[:1]
 cfg, agent_cfg = resolve_task_config(args.task, "skrl_cfg_entry_point")
@@ -121,6 +123,7 @@ if getattr(cfg, "curriculum", None) is not None:
 if args.sea_state is not None:
     from usv_core import sea_state
     cfg.sea = sea_state(args.sea_state)
+cfg = with_boat(cfg, args.boat)
 if world is not None:
     from usv_lab.tasks.usv_manager_env_cfg import with_scenario
     own = cfg.scene.top_cam
@@ -294,6 +297,8 @@ with launch_simulation(cfg, args):
             ckpt = newest_checkpoint()
             if ckpt and ckpt != loaded:
                 runner.agent.load(ckpt)
+                if policy_note(cfg, os.path.dirname(os.path.dirname(ckpt))):
+                    print(policy_note(cfg, os.path.dirname(os.path.dirname(ckpt))), flush=True)
                 runner.agent.enable_training_mode(False, apply_to_models=True)
                 loaded = ckpt
                 print(f"WATCH {args.task}: playing {ckpt}", flush=True)

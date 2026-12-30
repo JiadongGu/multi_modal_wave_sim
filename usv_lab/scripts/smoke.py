@@ -18,6 +18,7 @@ ours.add_argument("--sea", choices=["waves", "flat"], default="waves")
 ours.add_argument("--throttle", type=float, default=0.0)
 ours.add_argument("--debug", action="store_true")
 ours.add_argument("--seed", type=int, default=None, help="fixed seed (parity runs)")
+ours.add_argument("--boat", default=None, help="a boat of boats/ or a boat file (docs/BOATS.md); default: our ASV")
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
 add_launcher_args(parser)
@@ -31,11 +32,13 @@ import torch  # noqa: E402
 
 import usv_lab.tasks  # noqa: E402,F401
 from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
+from usv_lab.boats import with_boat  # noqa: E402
 
 TASK = args.task
 launcher_argv, sys.argv = sys.argv, sys.argv[:1]   # Hydra (config loader) reads argv too; give it none
 cfg, _ = resolve_task_config(TASK, "")
 sys.argv = launcher_argv
+cfg = with_boat(cfg, args.boat)
 cfg.scene.num_envs = args.num_envs
 if args.seed is not None:
     cfg.seed = args.seed

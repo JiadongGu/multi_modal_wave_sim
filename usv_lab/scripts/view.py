@@ -24,6 +24,7 @@ ours.add_argument("--view_res", type=int, nargs=2, default=(320, 240), help="boa
 ours.add_argument("--no_water", action="store_true", help="do not draw each boat's sea")
 ours.add_argument("--feed", action="store_true", help="write the live feed for live_view.py")
 ours.add_argument("--feed_sensors", action="store_true", help="feed also shows camera and lidar")
+ours.add_argument("--boat", default=None, help="a boat of boats/ or a boat file (docs/BOATS.md); default: our ASV")
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
 add_launcher_args(parser)
@@ -37,11 +38,13 @@ import torch  # noqa: E402
 
 import usv_lab.tasks  # noqa: E402,F401
 from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
+from usv_lab.boats import with_boat  # noqa: E402
 
 TASK = args.task
 launcher_argv, sys.argv = sys.argv, sys.argv[:1]   # Hydra (config loader) reads argv too; give it none
 cfg, _ = resolve_task_config(TASK, "")
 sys.argv = launcher_argv
+cfg = with_boat(cfg, args.boat)
 cfg.scene.num_envs = args.num_envs
 cfg.live_feed = args.feed or args.feed_sensors
 cfg.live_feed_sensors = args.feed_sensors

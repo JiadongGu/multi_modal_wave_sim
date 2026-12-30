@@ -48,13 +48,13 @@ class ModelError(ValueError):
 # ---- files
 
 def read(path) -> tuple[np.ndarray, dict]:
-    """(triangles [M, 3, 3] as they stand in the file, what the file says of itself: unit [m], up)."""
+    """(triangles [M, 3, 3] as they stand in the file, what the file says of itself: unit [m], up, colour [M, 3])."""
     path = Path(path)
     if not path.exists():
         raise ModelError(f"there is no file {path}.")
     kind, says = path.suffix.lower(), {}
     if kind == ".obj":
-        tri = _obj(path)
+        tri, says = _obj(path)
     elif kind == ".stl":
         tri = _stl(path)
     elif kind in (".usd", ".usda", ".usdc", ".usdz"):
@@ -68,8 +68,8 @@ def read(path) -> tuple[np.ndarray, dict]:
     return tri, says
 
 
-def _obj(path) -> np.ndarray:
-    v, f = [], []
+def _obj(path) -> tuple[np.ndarray, dict]:
+    v, f, paints, now, paint = [], [], {}, (0.55, 0.57, 0.6), []
     try:
         for line in path.read_text(errors="replace").replace("\\\n", " ").splitlines():
             w = line.split()
@@ -79,7 +79,17 @@ def _obj(path) -> np.ndarray:
                 k = [int(c.split("/")[0]) for c in w[1:]]
                 k = [i - 1 if i > 0 else len(v) + i for i in k]
                 f += [(k[0], b, c) for b, c in zip(k[1:], k[2:])]
-        return np.array(v, float).reshape(-1, 3)[np.array(f, int).reshape(-1, 3)]
+                paint += [now] * (len(k) - 2)
+            elif w and w[0] == "mtllib" and (path.parent / " ".join(w[1:])).exists():
+                name = None
+                for m in map(str.split, (path.parent / " ".join(w[1:])).read_text(errors="replace").splitlines()):
+                    if m and m[0] == "newmtl":
+                        name = " ".join(m[1:])
+                    elif m and m[0] == "Kd":
+                        paints[name] = tuple(map(float, m[1:4]))
+            elif w and w[0] == "usemtl":
+                now = paints.get(" ".join(w[1:]), (0.55, 0.57, 0.6))
+        return np.array(v, float).reshape(-1, 3)[np.array(f, int).reshape(-1, 3)], {"colour": np.array(paint)}
     except (ValueError, IndexError) as e:
         raise ModelError(f"{path.name}: this OBJ file cannot be read ({e}). Save the model again.") from None
 
@@ -390,8 +400,10 @@ def float_hull(model: Model, mass: float, com=None, turning=None, drawn: Model |
     wet = plan & (bottom < level) & (top > level)
     if not wet.any():
         raise ModelError("the whole boat is under water. Look at the mass and the unit.")
-    ahead, left = np.flatnonzero(wet.any(1)), np.flatnonzero(wet.any(0))
-    L, B = float(np.ptp(ahead) + 1) * step[0], float(np.ptp(left) + 1) * step[1]
+    ahead = np.flatnonzero(wet.any(1))
+    ahead = max(np.split(ahead, np.flatnonzero(np.diff(ahead) > 1) + 1), key=len)             # the hull, not a motor's leg behind it
+    left = np.flatnonzero(wet[ahead].any(0))
+    L, B = float((np.ptp(ahead) + 1) * step[0]), float((np.ptp(left) + 1) * step[1])
     origin = np.array([(x[ahead[0]] + x[ahead[-1]]) / 2, (y[left[0]] + y[left[-1]]) / 2, level])
     X, Y = np.meshgrid(x - origin[0], y - origin[1], indexing="ij")
 
@@ -413,7 +425,7 @@ def float_hull(model: Model, mass: float, com=None, turning=None, drawn: Model |
     pick = np.linspace(ahead[0], ahead[-1], 41).round().astype(int)
     stations = [(float(at), float(wet[i].sum() * step[1]), float(deck[i])) for at, i in zip(np.linspace(-L / 2, L / 2, 41), pick)]
     middle = (abs(X) < 0.15 * L) & wet
-    seen = wet.any(0)
+    seen = lines.any(0)
     widths = float(seen.sum() * step[1]), float((32 * (abs(y - origin[1])[seen] ** 3).sum() * step[1]) ** 0.25)
     off = np.zeros(3) if drawn is None else model.shift - drawn.shift
     side, front = ((drawn or model).shadow(k, level - off[2]) for k in (0, 1))
