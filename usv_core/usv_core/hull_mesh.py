@@ -24,6 +24,10 @@ Needs numpy only.
 from __future__ import annotations
 
 import math
+import os
+import subprocess
+import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -33,6 +37,7 @@ from .hull import HullCfg
 from .windage import WindageCfg
 
 UNITS = {"m": 1.0, "cm": 0.01, "mm": 0.001, "inch": 0.0254, "foot": 0.3048}
+PHYSICS = "RigidBodyAPI", "CollisionAPI", "ArticulationRootAPI", "MassAPI", "Joint"        # in a USD file
 FINE = 512, 256                              # lines along and across
 HOLE = 0.01                                  # more of the plan than this missing from the bottom: refused
 
@@ -48,7 +53,7 @@ class ModelError(ValueError):
 # ---- files
 
 def read(path) -> tuple[np.ndarray, dict]:
-    """(triangles [M, 3, 3] as they stand in the file, what the file says of itself: unit [m], up, colour [M, 3])."""
+    """(triangles [M, 3, 3] as they stand in the file, what the file says of itself: unit [m], colour [M, 3])."""
     path = Path(path)
     if not path.exists():
         raise ModelError(f"there is no file {path}.")
@@ -107,19 +112,34 @@ def _stl(path) -> np.ndarray:
 
 
 def _usd(path) -> tuple[np.ndarray, dict]:
-    try:
-        from pxr import Usd, UsdGeom
-    except ImportError:
-        raise ModelError(f"{path.name}: USD can only be read where the package pxr is, as in Isaac's Python. Use that, or save the model "
-                         "as OBJ or STL.") from None
-    try:
-        stage = Usd.Stage.Open(str(path))
-    except Exception as e:                                                                   # pxr's own error, with its reasons on several lines
-        raise ModelError(f"{path.name}: this USD file cannot be opened ({' '.join(str(e).split())[-160:]}).") from None
-    places, out = UsdGeom.XformCache(), [np.zeros((0, 3, 3))]
+    """In a process of its own: the package pxr must not be loaded before Isaac has started, or Isaac finds two of them and stops."""
+    with tempfile.TemporaryDirectory() as tmp:
+        out, home = Path(tmp) / "model.npz", str(Path(__file__).resolve().parents[1])
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [home, os.environ.get("PYTHONPATH")]))}
+        run = subprocess.run([sys.executable, "-c", "import sys; from usv_core.hull_mesh import _usd_here; _usd_here(*sys.argv[1:])",
+                              str(path), str(out)], env=env, capture_output=True, text=True)
+        if run.returncode or not out.exists():
+            why = " ".join((run.stderr or run.stdout).split())[-160:]
+            if "No module named 'pxr'" in why:
+                raise ModelError(f"{path.name}: USD can only be read where the package pxr is, as in Isaac's Python. Use that, or save the "
+                                 "model as OBJ or STL.")
+            raise ModelError(f"{path.name}: this USD file cannot be read ({why}).")
+        with np.load(out) as f:
+            return f["tri"], {"unit": float(f["unit"]), "plain": bool(f["plain"])}
+
+
+def _usd_here(path: str, out: str) -> None:
+    """What `_usd` runs: triangles and unit; plain: all under the default prim and nothing in it for a physics engine."""
+    from pxr import Usd, UsdGeom
+
+    stage = Usd.Stage.Open(path)
+    root, places, tris = stage.GetDefaultPrim(), UsdGeom.XformCache(), [np.zeros((0, 3, 3))]
+    plain = bool(root) and root.GetParent() == stage.GetPseudoRoot()
     for prim in stage.Traverse(Usd.TraverseInstanceProxies()):
+        plain &= not any(w in s for s in (*map(str, prim.GetAppliedSchemas()), str(prim.GetTypeName())) for w in PHYSICS)
         if not prim.IsA(UsdGeom.Mesh):
             continue
+        plain &= bool(root) and prim.GetPath().HasPrefix(root.GetPath())
         mesh, drawn = UsdGeom.Mesh(prim), UsdGeom.Imageable(prim)
         if drawn.ComputeVisibility() == "invisible" or drawn.ComputePurpose() in ("guide", "proxy"):
             continue
@@ -130,8 +150,8 @@ def _usd(path) -> tuple[np.ndarray, dict]:
         first = np.repeat(np.cumsum(n) - n, n - 2)                                           # each face as a fan about its first corner
         step = np.arange(len(first)) - np.repeat(np.cumsum(n - 2) - (n - 2), n - 2) + 1
         t = p[np.stack([k[first], k[first + step], k[first + step + 1]], 1)]
-        out.append(t[:, ::-1] if mesh.GetOrientationAttr().Get() == "leftHanded" else t)
-    return np.concatenate(out), {"unit": UsdGeom.GetStageMetersPerUnit(stage), "up": str(UsdGeom.GetStageUpAxis(stage)).lower()}
+        tris.append(t[:, ::-1] if mesh.GetOrientationAttr().Get() == "leftHanded" else t)
+    np.savez(out, tri=np.concatenate(tris), unit=UsdGeom.GetStageMetersPerUnit(stage), plain=plain)
 
 
 # ---- lines through triangles

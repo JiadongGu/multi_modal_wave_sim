@@ -124,6 +124,13 @@ def test_a_known_top_speed_sets_the_drag():
     assert made.damping.drag_coefficient[1:] == (1.0, 1.0)
 
 
+def test_high_sides_are_told():
+    """The drag rule counts the whole height of the sides: the drawn ASV, 0.56 m high for 0.40, loses 7 % of its top speed by that."""
+    said = bf.check(bf.load("catamaran"))[0]
+    assert "High sides: 63 % of the hull's height is over the water, 40 % of our ASV's" in said and "about 27 % too low" in said
+    assert "High sides" not in bf.check(bf.load("asv"))[0] and "High sides" not in bf.check(text(motion__top_speed_ms=3.0))[0]
+
+
 def test_the_wind_meets_the_boat_of_the_model():
     made = bf.build(bf.load("catamaran"))
     g = HullGeometry(made.hull)

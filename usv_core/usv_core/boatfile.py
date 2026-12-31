@@ -36,6 +36,7 @@ FOLDER = Path(__file__).resolve().parents[2] / "boats"
 AXES = ("x", "-x", "y", "-y", "z", "-z")
 ASV = HullCfg(com=(0.0, 0.0, -0.1))                 # the hull of `file: built_in`, as in usv_lab/asv.py (a test compares them)
 ASV_BOW = 0.97
+ASV_SHARE = ASV.freeboard / (ASV.draft + ASV.freeboard)
 
 GROUPS = {
     "model": "the 3D model, and how it stands in its file",
@@ -503,6 +504,11 @@ def check(b: Boat) -> tuple[str, bool]:
             look.append(f"Water comes over its edge {f.edge:.2f} m over the water line. That is little.")
         if f.hollow > 0.05 * f.water_plane:
             look.append(f"{f.hollow:.2g} m^2 of it are open (cockpit, open boat). They count as dry for ever, however much water comes in.")
+        tall = math.sqrt((h.draft + h.freeboard) * (1 - ASV_SHARE) / h.draft) - 1
+        if tall > 0.03 and b["motion.top_speed_ms"] == "rule":
+            look.append(f"High sides: {100 * h.freeboard / (h.draft + h.freeboard):.0f} % of the hull's height is over the water, {100 * ASV_SHARE:.0f} % of our ASV's. The "
+                        f"drag rule counts the whole height as if it were in the water, so this top speed is about {100 * tall:.0f} % too low next to our ASV's, "
+                        "and drag sideways and in turns is too high. Give motion.top_speed_ms if you know it.")
         if max(f.lost) > 0.1:
             look.append(f"The columns are coarse for this shape: {100 * max(f.lost):.0f} % of what rights it is lost.")
     model = "worked out from the model" if f is not None else "of our ASV's hull formula"

@@ -106,9 +106,6 @@ def policy_note(cfg, run) -> str | None:
 
 # ---- the picture
 
-PHYSICS = ("RigidBodyAPI", "CollisionAPI", "ArticulationRootAPI", "Joint", "MassAPI")
-
-
 def boat_usd(made, source) -> str:
     """The drawn model about the centre of mass as a USD file (written once, kept by its content), and its path. A USD model is taken in as
     it is, with its materials, unless it has physics of its own; others as one mesh with a colour for each face."""
@@ -117,7 +114,7 @@ def boat_usd(made, source) -> str:
     model = made.model
     shift = model.shift - np.array(made.drawn_origin) - np.array(made.hull.com)
     tri = model.tri - np.array(made.drawn_origin) - np.array(made.hull.com)
-    inside = _reference(Path(source), model.turn, shift) or _mesh(tri, model.says.get("colour"))
+    inside = _reference(Path(source), model.turn, shift) if model.says.get("plain") else _mesh(tri, model.says.get("colour"))
     text = f'''#usda 1.0
 (
     defaultPrim = "Boat"
@@ -141,19 +138,7 @@ def Xform "Boat" (
     return str(path)
 
 
-def _reference(source: Path, turn, shift) -> str | None:
-    if not source.suffix.lower().startswith(".usd"):
-        return None
-    from pxr import Usd, UsdGeom
-
-    stage = Usd.Stage.Open(str(source))
-    root = stage.GetDefaultPrim()
-    if not root or root.GetParent() != stage.GetPseudoRoot():
-        return None
-    for p in stage.Traverse(Usd.TraverseInstanceProxies()):
-        outside = p.IsA(UsdGeom.Mesh) and not p.GetPath().HasPrefix(root.GetPath())
-        if outside or any(w in s for s in (*map(str, p.GetAppliedSchemas()), str(p.GetTypeName())) for w in PHYSICS):
-            return None
+def _reference(source: Path, turn, shift) -> str:
     rows = ", ".join(f"({a:.9g}, {b:.9g}, {c:.9g}, {w})" for (a, b, c), w in zip([*turn, shift], (0, 0, 0, 1)))
     return f'''    def Xform "drawn"
     {{

@@ -5,6 +5,7 @@
 
 import math
 import struct
+import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -177,6 +178,64 @@ def test_every_file_unit_and_axis_gives_the_same_boat(tmp_path):
         assert model.faults() == []
         np.testing.assert_allclose(np.array(got.hull.table), np.array(want.hull.table), atol=2e-3, err_msg=name)
         np.testing.assert_allclose(model.tri @ np.eye(3), Model.of(t).tri, atol=1e-5)
+
+
+def as_usd(path, t, inside=""):
+    """Centimetres, y up, scaled by 2 in an Xform; `inside`: more text in its root prim."""
+    t = np.stack([t[..., 0], t[..., 2], -t[..., 1]], -1) * 50
+    row = lambda v: ", ".join(map(str, v))
+    path.write_text(f'''#usda 1.0
+(
+    defaultPrim = "Boat"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+def Xform "Boat"
+{{
+    {inside}
+    def Xform "body"
+    {{
+        double3 xformOp:scale = (2, 2, 2)
+        uniform token[] xformOpOrder = ["xformOp:scale"]
+        def Mesh "skin"
+        {{
+            int[] faceVertexCounts = [{row([3] * len(t))}]
+            int[] faceVertexIndices = [{row(range(3 * len(t)))}]
+            point3f[] points = [{row("({:.5f}, {:.5f}, {:.5f})".format(*p) for p in t.reshape(-1, 3))}]
+        }}
+        def Mesh "helper"
+        {{
+            uniform token purpose = "guide"
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+            point3f[] points = [(0, 0, 0), (900, 0, 0), (0, 900, 0)]
+        }}
+    }}
+}}
+''')
+
+
+def has_pxr():
+    return subprocess.run([sys.executable, "-c", "import pxr"], capture_output=True).returncode == 0
+
+
+def test_usd_is_read_in_a_process_of_its_own(tmp_path):
+    """pxr in the process that starts Isaac breaks Isaac: its renderer finds two of them (31 Dec 2026)."""
+    as_usd(tmp_path / "a.usda", wigley(stations=41, rows=8))
+    before = "pxr" in sys.modules
+    if not has_pxr():
+        with pytest.raises(ModelError, match="as in Isaac's Python"):
+            Model.load(tmp_path / "a.usda", "cm", up="y")
+        pytest.skip("no pxr here: the reading itself was not tested")
+    m = Model.load(tmp_path / "a.usda", "cm", up="y")
+    np.testing.assert_allclose(m.tri, Model.of(wigley(stations=41, rows=8)).tri, atol=1e-5)
+    assert m.says["plain"] and m.faults() == [] and ("pxr" in sys.modules) == before
+    assert "its unit is cm" in Model.load(tmp_path / "a.usda", "m", up="y").faults()[0]
+    as_usd(tmp_path / "b.usda", wigley(stations=11, rows=4), 'def PhysicsFixedJoint "j" {\n    }')
+    assert not Model.load(tmp_path / "b.usda", "cm", up="y").says["plain"]
+    (tmp_path / "c.usda").write_text("#usda 1.0\nnonsense")
+    with pytest.raises(ModelError, match="cannot be read"):
+        Model.load(tmp_path / "c.usda")
 
 
 def test_each_line_meets_a_closed_surface_an_even_number_of_times():

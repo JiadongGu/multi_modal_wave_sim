@@ -26,6 +26,7 @@ isaac = _asv.isaac                                       # stand-ins for Isaac L
 from usv_lab import asv, assets, boats  # noqa: E402
 
 CAT = boatfile.build(boatfile.load("catamaran"))
+CAT_FILE = boatfile.load("catamaran").path("model.file")
 
 
 @pytest.fixture
@@ -147,6 +148,23 @@ def test_the_drawn_model_floats_where_the_physics_does(tasks):
     faces = len(re.search(r"faceVertexCounts = \[(.*?)\]", text).group(1).split(","))
     assert faces == len(CAT.model.tri) == text.split("displayColor")[1].split("]")[0].count("(") and "nan" not in text
     assert HullGeometry(cfg.hull).mass == cfg.scene.boat.spawn.mass_props.mass
+
+
+def test_a_usd_model_is_taken_in_as_it_is(tasks, tmp_path, monkeypatch):
+    """With its materials, by reference, turned and moved to where the physics has it; one with physics of its own as a plain mesh."""
+    from usv_core import hull_mesh
+
+    read = hull_mesh.read
+    for plain in (True, False):                                        # what reading USD would say; the reading is tested in test_hull_mesh.py
+        monkeypatch.setattr(hull_mesh, "read", lambda p: (read(boatfile.load("catamaran").path("model.file"))[0], {"unit": 1.0, "plain": plain}))
+        (tmp_path / f"m{plain}.usda").write_text("#usda 1.0")
+        cfg = boats.with_boat(tasks["Usv-Float-v0"](), own(tmp_path, model__file=str(tmp_path / f"m{plain}.usda")))
+        text = Path(cfg.scene.boat.spawn.usd_path).read_text()
+        assert (f"references = @{(tmp_path / f'm{plain}.usda').resolve()}@" in text) == plain == ("def Mesh" not in text)
+        if plain:
+            rows = np.array([list(map(float, r.split(","))) for r in re.findall(r"\(([^()]*)\)", text.split("transform = (")[1].split("\n")[0])])
+            moved = np.c_[read(CAT_FILE)[0].reshape(-1, 3), np.ones(3 * len(CAT.model.tri))] @ rows
+            np.testing.assert_allclose(moved[:, :3], CAT.model.tri.reshape(-1, 3) - np.array(CAT.up) - CAT.hull.com, atol=1e-6)
 
 
 def test_a_policy_from_another_boat_is_named(tasks, tmp_path):
