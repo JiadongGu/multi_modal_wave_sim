@@ -44,6 +44,13 @@ from there. How much lands, stays and leaves is alike for the two ways to draw i
             Size, softness and cover differ from boat to boat (`vary`). Nothing is searched or merged; what weight and wind together move goes,
             the largest first, and wipes small ones. Over 20 % more cover than `tracked` in 13-18 m/s from 30-60 deg off the bow in heavy rain
             and on a full glass when the wind turns (up to 1.65 x); see docs/PERCEPTION_SPRAY_CAMERA.md
+A hit renews the glass where it lands (`renew`, with `drops` only). A hit is, for each cell of 2.5 mm, FLOOD = 0.02 mm of the spray's water within
+AT_ONCE = 0.1 s, or the splat of one drop from BIG up, of rain too: half as wide as it spreads, drop x We^(1/4) / 2. Such a cell is under a sheet of
+water at once, through which the scene swims; it breaks up along a net of threads within SHEET = 0.5 s (a splat 0.1 s), and what shows then are
+other drops: another part of the pattern, the large ones elsewhere in what was hit. Cells that were not hit keep theirs. No water is won or lost, and
+once the sheet is gone as much is covered as without. Which cells: a random field per burst (0.4 to 1.6 x the mean, some 2 cm from one shred to the
+next), so a weak hit takes a part of the glass and a strong one all of it. Random numbers hang on the boat and its own steps alone. All by eye.
+Rain of 50 mm/h renews a glass within some 10 s, 2 mm/h within minutes.
 Wind on the drops (`drag`): drag 1/2 rho C S a^2 u^2 on the front S a^2 of a cap, together with gravity along the glass. C = 0.36: from [1], whose
 fitted force for wind-driven drops is 0.125 rho u^2 x width x height at 51 deg. It equals the weight of the largest drop that holds at 12 m/s.
 Light (`veil`): a curved drop also gathers light from all around: a share of the picture's mean light, the sun not counted. By eye.
@@ -57,8 +64,8 @@ Read, the parts used: [1] White & Schmucker 2020, arXiv 2009.04059. [2] Le Grand
 water is our extrapolation). From memory, not looked up: the rain formulas. Seen quoted only: Raindrop Clarity, 2407.16957 (drops are blurred when the background is sharp).
 NOT modelled: sparkle of the spray in the sun, rainbows; the clear sheet at the hull before it breaks; drops turning the scene upside down in
 the air; blur by the boat's own turning; splashing on the glass, salt left behind and washed off; water falling from the rim; a housing that air
-and mist flow around, so also the wind that a glass facing it sends to its edges, and lee behind the boat's own house; a sheet of water on the
-glass; pinning against wind that is 1.8 times that against weight [1]; what lies outside the picture (the edge is repeated). Without
+and mist flow around, so also the wind that a glass facing it sends to its edges, and lee behind the boat's own house; how a sheet of water on
+the glass flows (it only breaks up); drops pushed ahead of a hit; pinning against wind that is 1.8 times that against weight [1]; what lies outside the picture (the edge is repeated). Without
 CameraCfg.weather: also wind pushing drops, uneven outlines, light from all around. Rain in the air: interference_air.py.
 """
 

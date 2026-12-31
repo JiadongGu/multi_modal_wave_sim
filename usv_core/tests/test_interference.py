@@ -599,6 +599,26 @@ def test_the_pieces_of_a_puff_are_the_same_until_it_lands_and_hold_its_water():
     assert torch.equal(c.kind[on], kind[on])
 
 
+def test_a_plume_leaves_where_it_is_set_or_where_the_formula_throws():
+    """The middle of the water that leaves, boat lengths ahead of midship, against the setting, and with plume=None against splash.py's own water."""
+    got = {}
+    for plume in (SprayCfg.plume, None):
+        place, mass = [], []
+        for i, (c, keel) in enumerate(fall(256, plume=plume, gather=0.02)):
+            new = (c.mass > 0) & (c.age <= 1 / 60 + 1e-6)
+            place.append((c.pos[..., 0] - c.vel[..., 0] * c.age - 3.0 * i / 60)[new] / HULL.length)
+            mass.append(c.mass[new])
+        place, order = torch.cat(place).sort()
+        got[plume] = float(place[torch.searchsorted(torch.cat(mass)[order].cumsum(0), sum(m.sum() for m in mass) / 2)])
+    given = c._flew.sum((0, 2)).cumsum(0) / c._flew.sum()                                      # by place, stern to stem
+    k = int(torch.searchsorted(given, 0.5))
+    x = torch.cat([c.shape.x[:1], c.shape.x])                                                  # a place's water lies from the one behind it up to it
+    before = given[k - 1]
+    formula = float(x[k] + (0.5 - before) / (given[k] - before) * (x[k + 1] - x[k])) / HULL.length
+    assert abs(got[SprayCfg.plume] - 0.27) < 0.05                                              # 0.22 to 0.38, less the quarter that washes aft
+    assert abs(got[None] - formula) < 0.05 and abs(got[SprayCfg.plume] - formula) > 0.1, (got, formula)
+
+
 def test_settings_of_the_beams_are_checked():
     for bad in (dict(source="hose"), dict(lumps=1), dict(stream=0.0), dict(foam=-1.0), dict(specks=0), dict(scale=(0.0, 3.0)), dict(stretch=0.5)):
         with pytest.raises(ValueError):
