@@ -67,7 +67,8 @@ Close to the camera (from 13 m on in a picture 1280 wide, wholly from 3 m) foam 
 
 **Light first.** `water.light(...)` gives the light itself (half floats, 1 about white, the sun in the ten thousands) and `water.develop(light)` the picture;
 `draw` is both. `BoatView` puts spray and drops between them. The sun's path is made of sparks: a pixel looks one facet of its water up in the finest
-ripples, so a few pixels are bright and the rest dark, with the light of the smooth formula on average (test). Set by eye against 14 photos and 9 clips, then
+ripples, so a few pixels are bright and the rest dark, with the light of the smooth formula on average (test). One spark lasts less than a picture at 30 a second
+(likeness of single pixels from one to the next 0.2; patches of 10 pixels are steady): look at this before a policy is shown the path picture by picture. Set by eye against 14 photos and 9 clips, then
 measured beside one photo (sun 14 deg, choppy water), share of the path's core at 240 or more of 255:
 
 | | under the horizon | middle | at the boat | pure white, of all water |
