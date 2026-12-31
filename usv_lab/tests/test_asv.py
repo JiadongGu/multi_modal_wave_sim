@@ -186,7 +186,7 @@ def isaac(monkeypatch):
     gym = types.ModuleType("gymnasium")
     gym.register = lambda id, kwargs, **_: registered.setdefault(id, kwargs["env_cfg_entry_point"])
     monkeypatch.setitem(sys.modules, "gymnasium", gym)
-    for k in ("USV_HULL_VISUAL", "USV_BOW"):
+    for k in ("USV_HULL_VISUAL", "USV_BOW", "USV_BOAT"):
         monkeypatch.delenv(k, raising=False)
     ours = lambda: [m for m in sys.modules if m.startswith(("usv_lab.tasks", "usv_lab.mdp"))]
     for name in ours():
