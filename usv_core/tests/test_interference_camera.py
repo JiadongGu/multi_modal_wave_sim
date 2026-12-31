@@ -224,8 +224,9 @@ def test_white_water_leaves_what_stands_higher_than_the_deck_alone_if_the_sea_is
     at = eye[0] + ray * wall[..., None] - state.pos[0]
     house = (at[..., 0].abs() < 1.0) & (at[..., 2] + state.pos[0, 2] < 0.8) & (at[..., 2] + state.pos[0, 2] > -0.2)
     rgb, far = torch.full((1, H, W, 3), 60, dtype=torch.uint8), torch.where(house, wall, water)[None]
+    rgb[torch.isinf(far)] = 200                                                                # the light of the white water is the sky's
     guessed, known = (through_spray(rgb, far, eye, turn, K, c, sea=m).rgb[0] for m in (None, ~house[None]))
-    assert house.sum() > 100 and (guessed[house] != 60).any() and (known[house] == 60).all()
+    assert house.sum() > 100 and (guessed[house].float().mean(-1) > 100).float().mean() > 0.05 and (known[house] == 60).all()
     beside = ~house & torch.isfinite(water) & ((eye[0] + ray * water[..., None] - state.pos[0])[..., :2].abs().amax(-1) < 6)
     assert (known[beside].float().mean(-1) > 100).float().mean() > 0.8                         # the sea round it is white all the same
 
