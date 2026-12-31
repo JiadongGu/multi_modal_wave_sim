@@ -90,7 +90,7 @@ def test_one_variable_switches_every_task(tasks, monkeypatch):
         boats.with_boat(cfg, "asv")
 
 
-def test_boat_and_scenario_in_either_order(tasks):
+def test_boat_and_scenario_in_either_order(tasks, capsys):
     from usv_lab.tasks.usv_manager_env_cfg import with_scenario
 
     s = parse("boat: {camera: training, lidar: yes}\nwind: {speed_ms: 6}")
@@ -101,8 +101,9 @@ def test_boat_and_scenario_in_either_order(tasks):
     make = lambda: boats.with_boat(tasks["Usv-Float-v0"](), "catamaran")
     with pytest.raises(ValueError, match="the splash is made for the bow of our ASV"):
         with_scenario(make(), parse("wind: {speed_ms: 6}\nspray: {detail: training}"))
-    with pytest.raises(ValueError, match="its own bow"):
-        with_scenario(make(), parse("boat: {raised_bow: yes}"))
+    assert with_scenario(make(), parse("boat: {raised_bow: yes}")).hull is CAT.hull and "catamaran keeps its own bow" in capsys.readouterr().out
+    with pytest.raises(ValueError, match="the boat asv has the low bow"):
+        with_scenario(boats.with_boat(tasks["Usv-Float-v0"](), "asv"), parse("boat: {raised_bow: yes}"))
 
 
 def own(tmp_path, **changes):

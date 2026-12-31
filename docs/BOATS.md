@@ -42,6 +42,8 @@ The tasks run with our standard boat, a 6 m unmanned surface vehicle, unless a b
 
    `--boat` is in smoke.py, view.py, snapshot.py, watch_policy.py and eval_task.py. In code: `cfg = with_boat(cfg, "my_boat")` from `usv_lab.boats`.
 
+A scenario (docs/SCENARIOS.md) works with any boat, as long as it has `spray: detail: off`. Its `raised_bow` is about our ASV only.
+
 `boats/asv.yaml` is our standard boat, to compare with. `boats/catamaran.yaml` is an imported one: 5 m, two hulls, made by `boats/make_catamaran.py`.
 
 ## What can go wrong

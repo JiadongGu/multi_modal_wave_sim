@@ -63,10 +63,11 @@ def place_sensors(cfg) -> None:
     ours, s = made.model is None, cfg.scenario
     if s is not None:
         bow = cfg.hull.bow_freeboard is not None
-        if s.boat.raised_bow != bow:
-            raise ValueError(f"boat.raised_bow: the scenario says {'yes' if s.boat.raised_bow else 'no'}, the boat {boat.name} has "
-                             f"{'the raised' if bow else 'the low' if ours else 'its own'} bow. Make the scenario fit"
-                             + (", or motion.raised_bow in the boat file." if ours else ": raised_bow: no."))
+        if ours and s.boat.raised_bow != bow:
+            raise ValueError(f"boat.raised_bow: the scenario says {'yes' if s.boat.raised_bow else 'no'}, the boat {boat.name} has the "
+                             f"{'raised' if bow else 'low'} bow. Make the scenario fit, or motion.raised_bow in the boat file.")
+        if not ours and s.boat.raised_bow:
+            print(f"[boat] boat.raised_bow of the scenario is for our ASV: {boat.name} keeps its own bow.", flush=True)
         if s.spray.detail != "off" and not ours:
             raise ValueError(f"spray.detail: the splash is made for the bow of our ASV and cannot be had for {boat.name}. Set it to off.")
         if s.boat.camera != "off" and cfg.scene.top_cam is not None and "camera" not in at:
