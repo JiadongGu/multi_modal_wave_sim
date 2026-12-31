@@ -37,6 +37,10 @@ its raised bow, no lidar; whole step, 3 blocks each, 18.1 GB):
 | + spray in the air (8 % of the boats had a puff in view) | 310 | 49: 29 for the cloud, the rest the glass, dry, and drawing |
 | + rain on the glass | 327 | 17 |
 
+**With the sun 14 deg ahead, half cloud, 3 km of haze and falling rain** (31 Dec 2026, glare, haze and rain drawn; 2 blocks each, within 1 %), against the code before
+them in the same weather: Isaac's picture 239 (241), + sea and sky 267 (262), + spray 319 (311), + rain on the glass 340 ms (327): 12.6 ms more a step, 14.4 if
+counted from the step nobody looks at. The chain alone, without Isaac: 50 ms (43): falling rain 3, sea and sky 3 more, meter and film 3. 18.5 GB (18.1).
+
 In 18 m/s of wind (2 blocks; 12 % with a puff in view, 20.6 GB): 48, 242, 268, 322 and 338 ms.
 Three fifths of it is Isaac drawing the boat. The cheapest savings, both estimates: ask for a picture every second step (about 120 ms less a step), and
 step the spray only for boats whose bow comes near the water (up to 29 ms).
