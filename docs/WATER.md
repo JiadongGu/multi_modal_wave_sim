@@ -73,7 +73,7 @@ measured beside one photo (sun 14 deg, choppy water), share of the path's core a
 |---|---|---|---|---|
 | photo | 28 % | 19 | 13 | 0.6 % |
 | before (a smooth band) | 88 | 77 | 20 | 5.4 |
-| now, 6 moments, 8 and 12 m/s of wind | 19 to 23 | 10 to 16 | 7 to 13 | 1.1 to 1.2 |
+| now, 6 moments, 8 and 12 m/s of wind | 18 to 20 | 9 to 15 | 6 to 12 | 0.9 to 1.2 |
 
 So ours is a little less full than that one photo; its pure white is inside what 14 photos show (0 to 1.3 %).
 
