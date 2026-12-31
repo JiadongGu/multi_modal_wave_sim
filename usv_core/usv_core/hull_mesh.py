@@ -331,12 +331,12 @@ class Model:
         shape = f"{L:.3g} m long, {B:.3g} m wide, {H:.3g} m high"
         if min(L, B, H) < 1e-6 * max(L, B, H):
             return [f"the model is flat ({shape}). It has to be the surface of a whole boat."]
-        if not 0.2 <= L <= 400:
-            fits = " or ".join(u for u, s in UNITS.items() if 1 <= L * s / unit <= 60)
-            return [f"in this unit the boat is {shape}: the model is in another unit." + (f" Try {fits}." if fits else "")]
         if not math.isclose(self.says.get("unit", unit), unit, rel_tol=0.01):
             own = next((u for u, s in UNITS.items() if math.isclose(s, self.says["unit"], rel_tol=0.01)), f"{self.says['unit']:g} m")
             return [f"the file says of itself that its unit is {own}. Write that as `unit`, or correct the file."]
+        if not 0.2 <= L <= 400:
+            fits = " or ".join(u for u, s in UNITS.items() if 1 <= L * s / unit <= 60)
+            return [f"in this unit the boat is {shape}: the model is in another unit." + (f" Try {fits}." if fits else "")]
         if B > L:
             return [f"the boat is wider than long ({shape}). Give `ahead` another axis, or `up`."]
         Z, U = self._cut()
