@@ -81,6 +81,17 @@ def test_with_scenario_sets_what_the_file_says(task):
     assert with_scenario(cfg, s, camera=False).scene.top_cam is None
 
 
+def test_rain_without_a_camera_is_said(task, capsys):
+    cfg, with_scenario = task("Usv-Float-v0")
+    s = parse("air: {rain_mm_h: 5}\nsky: {clouds_share: 1}\nboat: {camera: training}")
+    with_scenario(cfg, s, camera=False)
+    assert "no camera, so nothing will show the rain" in capsys.readouterr().out
+    with_scenario(cfg, s)
+    assert "drops on the camera's glass" in capsys.readouterr().out
+    with_scenario(cfg, parse("wind: {speed_ms: 5}"))
+    assert capsys.readouterr().out == ""
+
+
 def test_sensors_follow_the_file(task):
     cfg, with_scenario = task("Usv-HoldCourse-v0")
     assert cfg.lidar is None

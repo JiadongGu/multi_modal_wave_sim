@@ -19,7 +19,7 @@ from isaaclab.visualizers import VisualizerCfg
 from isaaclab_physx.physics import PhysxCfg
 
 from usv_core import ActuatorCfg, AddedMassCfg, AutopilotCfg, DampingCfg, HullCfg, LidarCfg, RomCfg, SeaCfg, ThrusterCfg
-from usv_core.scenario import usv_bow
+from usv_core.scenario import notes, usv_bow
 
 from usv_lab import mdp
 from usv_lab.asv import SENSORS, in_body
@@ -186,6 +186,8 @@ def with_scenario(cfg: UsvFloatManagerEnvCfg, s, camera: bool = True) -> UsvFloa
     if camera and s.boat.camera == "video" and cfg.scene.num_envs > MOST_VIDEO_CAMERAS:
         raise ValueError(f"boat.camera: the video camera is for at most {MOST_VIDEO_CAMERAS} boats, not {cfg.scene.num_envs}. "
                          "Fewer boats, `camera: training`, or --no_camera for a test that does not look through it")
+    for line in notes(s, camera):
+        print(f"[scenario] {line}", flush=True)
     cfg.scenario = s
     cfg.seed = cfg.sea_seed = s.run.seed
     cfg.reset_yaw = (0.0, 0.0)                                   # the scenario's angles count from the way the boat points at the start

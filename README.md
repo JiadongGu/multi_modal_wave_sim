@@ -3,7 +3,8 @@
 A simulator for many small boats in waves at once, on one graphics card, and tasks to train and test their drivers. The physics
 (`usv_core`) is plain PyTorch; the scenes, sensors and training (`usv_lab`) run on NVIDIA Isaac Lab 3.0.
 
-**Scenarios.** One short file says what world a test runs in: wind, waves, current, what the boat carries, spray. Ready-made ones are in
+**Scenarios.** One short file says what world a test runs in: wind, waves, current, rain, clouds and sun, what the boat carries, spray. The boat's camera
+shows that world (`env.boat_view`). Ready-made ones are in
 `scenarios/`; [docs/SCENARIOS.md](docs/SCENARIOS.md) says how to run, write and check one. `python tools/scenario.py list | show NAME |
 check FILE | explain SETTING | schema` works on any computer. A setting marked PLANNED is not simulated yet, and a file that uses it is refused.
 

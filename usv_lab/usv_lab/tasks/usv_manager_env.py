@@ -39,6 +39,7 @@ from usv_core.weather import Weather
 from usv_core.windage import Windage
 
 from usv_lab.mdp import create_water
+from usv_lab.perception.boat_view import BoatView, keep, prepare_scene, put_back, wanted
 
 from .timing import StepTimer
 from .water_look import foam_cover
@@ -50,6 +51,10 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         self.reset_count = 0
         self.water = None                                    # created just before the simulation first starts
         self.feed = None
+        if wanted(cfg):                                      # the boat's camera sees the scenario: one sun for picture and scene
+            prepare_scene(cfg)
+        elif cfg.scenario is not None and getattr(cfg.scene, "top_cam", None) is not None:
+            print("[scenario] Isaac draws the water here (draw_water_envs), so the boat's camera shows neither the scenario's sky nor its rain", flush=True)
         super().__init__(cfg, render_mode, **kwargs)
         self.sim.step = self.timer.wrap(self.sim.step, "physics")
         self.sim.render = self.timer.wrap(self.sim.render, "render")
@@ -154,6 +159,7 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         if self.weather is not None and cfg.scenario.spray.detail != "off":
             detail = SprayCfg() if cfg.scenario.spray.detail == "video" else SprayCfg.light()
             self.spray = SprayCloud(cfg.hull, self.num_envs, detail, device=dev, seed=cfg.sea_seed)
+        self._spray_time, self._unlooked = None, None
         self.sim_time = 0.0
         self._down = torch.tensor([0.0, 0.0, -1.0], device=dev).expand(self.num_envs, 3)
         h = cfg.hull
@@ -185,6 +191,7 @@ class UsvManagerEnv(ManagerBasedRLEnv):
             groups.append(self._init_tanker())
         # one treadmill offset per world, shared by every vessel in it (sea_offset is the same tensor)
         self.fleet = Fleet(self.num_envs, groups, device=dev)
+        self.boat_view = BoatView(self) if wanted(cfg) else None         # what the boat's camera shows
         if self.water is not None:
             self.water.bind_fabric()
 
@@ -269,11 +276,17 @@ class UsvManagerEnv(ManagerBasedRLEnv):
     def resample_sea(self, env_ids: torch.Tensor) -> None:
         """New seas for env_ids. With a sea-state curriculum (mdp.sea_state_levels sets env.sea_level [N] and
         env.sea_level_cfgs {level: SeaCfg}), each world's new sea is drawn from its own level. With a scenario: new weather,
-        and the spray of these worlds is gone."""
+        the spray of these worlds is gone and the glass of their cameras dry."""
         if self.weather is not None:
             self.weather.resample(env_ids)
-            if self.spray is not None:
-                self.spray.reset(env_ids)
+            with torch.inference_mode():                             # as when they were last written
+                if self._unlooked is not None and self._spray_time == self.sim_time:
+                    put_back(self._unlooked)                         # a picture was asked for before this reset: as if nobody had looked
+                    self._spray_time = self._unlooked = None
+                if self.spray is not None:
+                    self.spray.reset(env_ids)
+                if self.boat_view is not None:
+                    self.boat_view.reset(env_ids)
             return
         level = getattr(self, "sea_level", None)
         if level is None or not hasattr(self.sea, "cfg"):
@@ -286,6 +299,22 @@ class UsvManagerEnv(ManagerBasedRLEnv):
                 self.sea.resample(env_ids[level[env_ids] == lv])
         finally:
             self.sea.cfg = base
+
+    def update_spray(self, looking: bool = False) -> None:
+        """Spray, and the water on the camera's glass, up to now: at the start of a step, for its scan, or when a picture is asked for before
+        that (`looking`). Nothing moves in between, so it is the same spray, and a second call at the same time does nothing. If a reset comes
+        in between, `resample_sea` takes the look back: spray, its random numbers and the scans are the same whether anybody looks or not."""
+        if self.sim_time == self._spray_time:
+            return
+        self._unlooked = keep(self.spray, self.boat_view.glass) if looking else None
+        self._spray_time = self.sim_time
+        if self.spray is not None:
+            wind = None if self.weather.wind is None else self.weather.wind.at
+            with self.timer("spray"), torch.inference_mode():
+                self.spray.step(self.boat_state(), self.sea, self.sim_time, self.step_dt, wind)
+        if self.boat_view is not None:
+            with self.timer("glass"):
+                self.boat_view.step()
 
     def traffic_gap(self) -> torch.Tensor:
         """[N] smallest gap between the ego's footprint and any traffic hull [m]; below 0 they touch."""
@@ -497,10 +526,7 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         return out
 
     def step(self, action):
-        if self.spray is not None:                                   # up to now, so the scan of this step sees it
-            wind = None if self.weather.wind is None else self.weather.wind.at
-            with self.timer("spray"), torch.inference_mode():
-                self.spray.step(self.boat_state(), self.sea, self.sim_time, self.step_dt, wind)
+        self.update_spray()                                          # up to now, so the scan of this step sees it
         obs, rew, terminated, truncated, extras = super().step(action)
         # one world whose physics blew up must not poison the whole PPO batch with NaN (guard.py; 7-8 Dec)
         from .guard import sanitize_step

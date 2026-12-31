@@ -81,10 +81,10 @@ def main(argv=None) -> int:
                 print(f"{n:<18}{s.about}\n{'':<18}{sc.summary(s)}")
         elif a.what == "show":
             s = sc.load(a.name)
-            print(f"{sc.to_yaml(s)}\n# It adds up to: {sc.summary(s)}")
+            print("\n".join([f"{sc.to_yaml(s)}\n# It adds up to: {sc.summary(s)}", *(f"# Note: {n}" for n in sc.notes(s))]))
         elif a.what == "check":
             s = sc.load(a.name)
-            print(f"{a.name}: fine. {sc.summary(s)}")
+            print("\n".join([f"{a.name}: fine. {sc.summary(s)}", *(f"  Note: {n}" for n in sc.notes(s))]))
         elif a.what == "explain":
             return explain(a.name)
         elif a.what == "schema":

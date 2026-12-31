@@ -214,7 +214,7 @@ pictures the camera loses 1.03 and 0.91 times what the lidar loses, light 1.00 a
 independent measurement of the light camera gave 19 and 30 ms. The full setting is for pictures, not for training; at 90 degrees it was not timed.
 
 **Not checked:** the clip measures of the plan and the road scans on this source; the table of the lidar's false and missed returns; other seas, speeds and headings; whether a detector or a mapper fails the same
-way on it as on real pictures; cost beside a running Isaac environment. No task creates a cloud yet.
+way on it as on real pictures; cost beside a running Isaac environment. A scenario creates both and joins them for the boat's camera (usv_lab/perception/boat_view.py).
 
 ## Rain and wind on the camera's glass (28 Dec 2026)
 
@@ -283,4 +283,4 @@ Both count the same water. Between 12, 32 and 128 kept drops the covered share d
 Small drops are blurred by the lens: a single sharp sample of the scene per point had left small crosses over the deck.
 
 **Not modelled:** the wind that a glass facing it sends towards its edges, lee behind the boat's own house, a closed sheet of water (waves over the camera: separate work), salt, rain in the air. `LensWater.cover(share)` sets the covered share from outside.
-**Not checked:** a real camera in rain; other seeds of the table; whether a detector fails on it as on real drops. No task uses it yet.
+**Not checked:** a real camera in rain; other seeds of the table; whether a detector fails on it as on real drops. A scenario with rain and a camera uses it.

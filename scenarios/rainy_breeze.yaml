@@ -1,0 +1,43 @@
+# What world this test runs in. One value, or [low, high]: one draw for each world.
+# More: docs/SCENARIOS.md. After a change: python tools/scenario.py check FILE
+
+about: "The coastal breeze in heavy rain under cloud: for a camera with a wet lens."
+
+wind:                     # comes first: waves, gusts and flying spray follow from it
+  speed_ms: 12            # [m/s] mean wind 10 m above the water (12 = 23 knots)
+  from_deg: 45            # [degrees] where it comes from: 0 ahead, 90 right, 180 behind, -90 left
+  gust_share: 0.15        # how gusty: 0 steady, 0.12 open sea, 0.2 rough coast
+
+sea:                      # the waves; left alone, the ones this wind raises
+  fetch_km: 20            # [km] open water the wind has crossed: 5-50 at a coast, 100+ at sea
+  height_m: from_wind     # [m] height of the larger waves; from_wind: worked out
+  period_s: from_wind     # [s] time between two larger waves; from_wind: worked out
+  from_deg: with_wind     # [degrees] where the waves come from; with_wind: as the wind
+  swell: no               # yes: old waves from far away, whatever the wind
+
+water:                    # the water as a whole
+  current_ms: 0           # [m/s] steady current that carries boat and waves along
+  current_to_deg: 0       # [degrees] where the current goes TO: 0 ahead, 90 right
+
+air:                      # what is in the air
+  rain_mm_h: 8            # [mm/h] rain: 2 light, 10 heavy. So far only drops on the camera's glass
+  visibility_km: 50       # PLANNED, not simulated yet: [km] how far one can see; under 1 is fog
+
+sky:                      # the light
+  clouds_share: 0.9       # share of the sky under cloud, 0 to 1
+  sun_height_deg: 30      # [degrees] height of the sun, one for all worlds: 0 horizon, 90 overhead
+  sun_from_deg: 0         # [degrees] where the sun stands, one for all worlds, counted like the wind
+
+boat:                     # our standard boat, 6 m long, and what it carries
+  raised_bow: yes         # yes: high bow, as drawn; no: the old low one
+  camera: video           # off, training (small pictures) or video (1280 x 720)
+  lidar: yes              # laser scanner that measures distances
+  wind_sensor: no         # yes: the policy also gets the wind the boat feels
+
+spray:                    # what flies when the bow hits a wave
+  detail: video           # water thrown up by the bow: off, training or video
+
+run:                      # the test itself
+  length_s: 60            # [s] length of one run; task: as long as the task takes
+  seed: 11                # same number, same wind and waves again
+  weather_changes: no     # PLANNED, not simulated yet: yes: wind and waves change during a run
