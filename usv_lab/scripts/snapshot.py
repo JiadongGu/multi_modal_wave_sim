@@ -22,6 +22,7 @@ ours.add_argument("--seconds", type=float, default=4.0)
 ours.add_argument("--res", type=int, nargs=2, default=[1280, 720])
 ours.add_argument("--flat", action="store_true")
 ours.add_argument("--out", default=os.path.expanduser("~/shots/shot.png"))
+ours.add_argument("--boat", default=None, help="a boat of boats/ or a boat file (docs/BOATS.md); default: our ASV")
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
 add_launcher_args(parser)
@@ -37,10 +38,12 @@ import isaaclab.sim as sim_utils  # noqa: E402
 import usv_lab.tasks  # noqa: E402,F401
 from isaaclab.sensors import CameraCfg, save_images_to_file  # noqa: E402
 from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
+from usv_lab.boats import with_boat  # noqa: E402
 
 launcher_argv, sys.argv = sys.argv, sys.argv[:1]
 cfg, _ = resolve_task_config(args.task, "")
 sys.argv = launcher_argv
+cfg = with_boat(cfg, args.boat)
 cfg.scene.num_envs = 2
 cfg.reset_yaw = (0.0, 0.0)
 cfg.draw_water_envs = 2

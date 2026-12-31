@@ -64,10 +64,15 @@ TRAFFIC = HullCfg(
 )
 
 
+def looking(down: float, left: float) -> tuple[float, float, float, float]:
+    """Quaternion (x, y, z, w) of a camera that looks ahead, tilted down, then turned to port [degrees]."""
+    d, h = math.radians(down) / 2, math.radians(left) / 2
+    return (-math.sin(h) * math.sin(d), math.cos(h) * math.sin(d), math.sin(h) * math.cos(d), math.cos(h) * math.cos(d))
+
+
 def boat_camera(name: str = "camera", video: bool = False) -> CameraCfg:
     """A camera of the boat (a name in usv_lab.asv.SENSORS): small for training, or for videos 1280 x 720, 90 degrees wide."""
     place, down, heading = SENSORS[name]
-    d, h = math.radians(down) / 2, math.radians(heading) / 2
     lens = {"focal_length": 20.955 / 2, "horizontal_aperture": 20.955} if video else {}               # default lens: ~47 deg
     return CameraCfg(
         prim_path="{ENV_REGEX_NS}/Boat/" + {"camera": "top_cam", "aft_camera": "aft_cam"}[name],
@@ -79,8 +84,7 @@ def boat_camera(name: str = "camera", video: bool = False) -> CameraCfg:
         spawn=sim_utils.PinholeCameraCfg(clipping_range=(0.1, 200.0), **lens),
         offset=CameraCfg.OffsetCfg(
             pos=in_body(place),
-            # (x, y, z, w): tilted down, then turned to port
-            rot=(-math.sin(h) * math.sin(d), math.cos(h) * math.sin(d), math.sin(h) * math.cos(d), math.cos(h) * math.cos(d)),
+            rot=looking(down, heading),
             convention="world",                                      # +X forward, +Z up
         ),
     )

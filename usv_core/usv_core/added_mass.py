@@ -38,6 +38,7 @@ At speed            U in U d(m v)/dx stops growing at Froude 0.4 (3.1 m/s for th
 Cut-off stern       ("planing" hulls) the flow leaves its edge at any speed, so it gets no momentum back there: the end
                     term of Salvesen, Tuck & Faltinsen.
 Planing             `AddedMassCfg(planing=PlaningCfg())`: planing.py. Only for "planing" hulls.
+Two hulls           (from a model, hull_mesh.py) each makes its own water and waves; what they do to each other is left out.
 Left out            added mass in surge, sway, roll and yaw, and full diffraction.
 
 It remembers the lagged wave force, so call it once per physics step, and reset() boats that restart.
@@ -164,13 +165,14 @@ class AddedMass(HullModel):
         edges = np.linspace(-1, 1, n + 1)
         x, dx = (edges[1:] + edges[:-1]) / 2, L / n
         wedge, planing = c.shape == "wedge", c.shape == "planing"
-        b = (c.chine if planing else c.breadth)(x * L / 2) * np.ones(n)
+        hulls = getattr(c, "hulls", 1)                                            # side by side: each for itself, all pushing together
+        b = (c.chine if planing else c.breadth)(x * L / 2) * np.ones(n) / hulls
         # 3D: share of the strip's water kept at x, p + r x^2, with p and r such that an ellipsoid (b^2 ~ 1 - x^2) gets
         # both its heave and its pitch added mass right. A wedge is a 2D section: all of it.
-        heave, pitch = (1.0, 1.0) if wedge else ellipsoid_ratios(L, c.beam, T)
+        heave, pitch = (1.0, 1.0) if wedge else ellipsoid_ratios(L, c.drag_widths[0] / hulls if c.shape == "mesh" else c.beam, T)
         r = (pitch - heave) * 35 / 8
         keep = np.maximum(heave - r / 5 + r * x * x, 0.0)
-        m = rho * math.pi / 8 * b**2 * keep * dx
+        m = rho * math.pi / 8 * b**2 * keep * dx * hulls
 
         # waves, at the frequency the boat heaves with, the water it carries included
         u = np.cos(np.linspace(0, math.pi / 2, 25))                                              # depth / T, keel first
@@ -187,7 +189,7 @@ class AddedMass(HullModel):
             else:
                 for width in set(np.round(b, 9)):
                     done[width] = section_coefficients(width / 2 * half, -u * T, omega, rho, c.gravity)
-            slow, waves = (np.array([done[w][i] for w in (range(n) if planing else np.round(b, 9))]) * dx for i in (0, 1))
+            slow, waves = (np.array([done[w][i] for w in (range(n) if planing else np.round(b, 9))]) * dx * hulls for i in (0, 1))
             slow = slow * keep
             last, omega = omega, math.sqrt(stiffness / (self.mass + slow.sum()))
             if abs(omega / last - 1) < 1e-4:
@@ -200,10 +202,12 @@ class AddedMass(HullModel):
         self.heave_period, self.wave_number = 2 * math.pi / omega, omega * omega / c.gravity
         deadrise = np.arctan((2 if wedge else 1) * T / b)                                        # at the keel
         ends = np.r_[0.0, (slow[1:] + slow[:-1]) / 2, 0.0]
+        if c.shape == "mesh":                                                                    # a stern cut off, wholly or partly
+            ends[0] = slow[0] * min(float(c.breadth(-L / 2)) / hulls / max(b[0], 1e-9), 1.0) ** 2
         self.full = 0.5 if wedge else 2 / 3                                                      # section area / (b T)
         self._k = {"x": x * L / 2 - c.com[0], "m": m, "slow": slow, "dslow": np.diff(ends) / dx,
-                   "waves": waves * (1 + (omega * lag) ** 2), "lag": lag, "lift": rho * c.gravity * b * dx,
-                   "gamma": pile_up(deadrise), "plate": rho / 2 * b * dx,
+                   "waves": waves * (1 + (omega * lag) ** 2), "lag": lag, "lift": rho * c.gravity * b * dx * hulls,
+                   "gamma": pile_up(deadrise), "plate": rho / 2 * b * dx * hulls,
                    "deck": T + c.freeboard + np.asarray(c.bow_rise(torch.as_tensor(x * L / 2))) * np.ones(n)}
         self._k["point"] = np.stack([self._k["x"], 0 * x, 0 * x - self.full * T - c.com[2]], -1)  # where the water is asked
         self._keel = -T * (1 - self.full)                                                        # the keel below that point

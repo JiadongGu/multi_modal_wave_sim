@@ -1,0 +1,35 @@
+# A boat for the simulator. More: docs/BOATS.md. After a change: python tools/boat.py check FILE
+
+about: "Our standard boat: 6 m, one hull, two propellers that swivel."
+
+model:                                   # the 3D model, and how it stands in its file
+  file: built_in                         # OBJ, STL or USD, beside this file; built_in: our standard ASV
+  unit: m                                # m, cm, mm, inch or foot
+  ahead: x                               # axis of the model that points ahead: x, -x, y, -y, z or -z
+  up: z                                  # axis of the model that points up
+  floats_on: same                        # another, simple model of the hull alone; same: the one above
+
+weight:
+  mass_kg: 4535                          # [kg] ready to go, everything aboard
+  centre: [0, 0, 0.5]                    # [m] its middle [ahead, left, up]; from_model: that of the volume
+  turning: rule                          # [m] radii of gyration [roll, pitch, yaw]; rule: 0.35 beam, 0.25 length
+
+propellers:
+  at: [[-2.562, 0.5984, 0.27], [-2.562, -0.5984, 0.27]] # [m] a place for each; rule: two, as our ASV has them
+  push_n: 1000                           # [N] most that one of them can push
+  swivel_deg: 35                         # [degrees] how far they turn to steer; 0: fixed, it steers by unequal push
+  rudder: no                             # PLANNED, not simulated yet: a rudder behind them
+
+sensors:                                 # places: [ahead of the middle of the hull, left of the middle, over its lowest point], in metres
+  camera: [1, 0, 2.15]                   # [m] place of the camera
+  camera_down_deg: 10                    # [degrees] how far it looks down
+  camera_left_deg: 0                     # [degrees] how far it looks left of ahead; 180: astern
+  lidar: [0, 0, 2]                       # [m] place of the laser scanner; its level beams start there
+  imu: [0, 0, 1]                         # [m] place of the motion sensor
+
+motion:                                  # how it moves; left alone, rules of thumb
+  realistic: no                          # yes: the water moves with the hull, slams, waves it makes
+  raised_bow: no                         # yes: high bow, as drawn. Only for built_in
+  top_speed_ms: rule                     # [m/s] with full push, if you know it: sets the drag; rule: drag of 0.05
+  force_model: none                      # a trained force model for this boat, a .pt file with its .json
+  force_mode: add                        # add: on top of our forces; replace: instead of them

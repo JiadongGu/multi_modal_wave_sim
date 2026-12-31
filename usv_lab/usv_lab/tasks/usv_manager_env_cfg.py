@@ -6,6 +6,7 @@ Scene and hull come from usv_env_cfg.py. A task is this file with other observat
 from __future__ import annotations
 
 import math
+import os
 
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.managers import EventTermCfg as EventTerm
@@ -23,6 +24,7 @@ from usv_core.scenario import notes, usv_bow
 
 from usv_lab import mdp
 from usv_lab.asv import SENSORS, in_body
+from usv_lab.boats import place_sensors, with_boat
 from usv_lab.mdp.observations import felt_wind
 from .usv_env_cfg import DECK_Z, HULL, RAISED_BOW, TANKER, TRAFFIC, UsvSceneCfg, boat_camera
 
@@ -133,6 +135,8 @@ class UsvFloatManagerEnvCfg(ManagerBasedRLEnvCfg):
     # a usv_core.scenario.Scenario: wind, sea, current and spray come from it, not from `sea`. None: no wind, as always.
     # Set it with `with_scenario` below, which also sets the boat, its sensors, the length and the seed.
     scenario: object | None = None
+    # the boat file this task runs with (usv_lab/boats.py), or None: our standard ASV. Set it with `with_boat` or USV_BOAT.
+    boat: str | None = None
     # a trained reduced-order model (usv_core/rom.py), or None. mode: add | replace | cost_only
     rom: RomCfg | None = None
     # a second vessel (tasks set this together with scene.tanker), or None
@@ -169,6 +173,7 @@ class UsvFloatManagerEnvCfg(ManagerBasedRLEnvCfg):
 
     def __post_init__(self):
         self.sim.default_visualizer_cfg = VisualizerCfg(eye=(-230.0, -230.0, 170.0), lookat=(0.0, 0.0, 0.0))
+        with_boat(self, os.environ.get("USV_BOAT") or None)
 
 
 MOST_VIDEO_CAMERAS = 16                  # 1280 x 720 each
@@ -179,7 +184,7 @@ def with_scenario(cfg: UsvFloatManagerEnvCfg, s, camera: bool = True) -> UsvFloa
 
     The bow is chosen when usv_env_cfg.py is imported, so set os.environ["USV_BOW"] = usv_bow(s) before importing usv_lab.tasks.
     camera=False leaves the scenario's camera out, for tests that do not look through it."""
-    if s.boat.raised_bow != RAISED_BOW:
+    if cfg.boat is None and s.boat.raised_bow != RAISED_BOW:
         raise ValueError(f"the scenario wants the {usv_bow(s)} bow: set USV_BOW={usv_bow(s)} before usv_lab.tasks is imported")
     if getattr(cfg, "corridor", None) is not None and not s.boat.lidar:
         raise ValueError("boat.lidar: this task steers by its lidar, so the scenario cannot leave it out")
@@ -204,4 +209,6 @@ def with_scenario(cfg: UsvFloatManagerEnvCfg, s, camera: bool = True) -> UsvFloa
         for name in ("policy", "critic"):
             if getattr(cfg.observations, name, None) is not None:
                 getattr(cfg.observations, name).wind = ObsTerm(func=felt_wind)                      # 2, last
+    if cfg.boat is not None:
+        place_sensors(cfg)
     return cfg

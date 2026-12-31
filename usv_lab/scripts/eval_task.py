@@ -56,6 +56,7 @@ ours.add_argument("--lidar_height", type=float, default=None, help="lidar height
 ours.add_argument("--lidar_water", choices=["solid", "angle"], default=None, help="beams that meet water: all return "
                   "(solid, every result before 19 Dec 2026) or by angle and foam, as real ones do (angle)")
 ours.add_argument("--vop_wave_k", type=float, default=None, help="--policy vo: wave-aware map margin k (k sqrt(Hs))")
+ours.add_argument("--boat", default=None, help="a boat of boats/ or a boat file (docs/BOATS.md); default: our ASV")
 mine, rest = ours.parse_known_args()
 parser = argparse.ArgumentParser(parents=[ours])
 add_launcher_args(parser)
@@ -82,6 +83,7 @@ import torch  # noqa: E402
 
 import usv_lab.tasks  # noqa: E402,F401
 from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
+from usv_lab.boats import policy_note, with_boat  # noqa: E402
 
 EXPERIMENT = {"Usv-HoldCourse-v0": "usv_hold_course", "Usv-StationKeep-v0": "usv_station_keep",
               "Usv-Waypoints-v0": "usv_waypoints", "Usv-PathFollow-v0": "usv_path_follow", "Usv-Refuel-v0": "usv_refuel",
@@ -108,6 +110,7 @@ for name in ("done", "left_station"):                      # keep every boat in 
 if args.sea_state is not None:
     from usv_core import sea_state
     cfg.sea = sea_state(args.sea_state, period="wind") if args.wind else sea_state(args.sea_state)
+cfg = with_boat(cfg, args.boat)
 if world is not None:
     from usv_lab.tasks.usv_manager_env_cfg import with_scenario
     cfg = with_scenario(cfg, world, camera=not args.no_camera)
@@ -159,6 +162,8 @@ with launch_simulation(cfg, args):
                 else max(ckpts, key=lambda p: int(os.path.basename(p)[6:-3])))
         print(f"EVAL checkpoint {ckpt}", flush=True)
         runner.agent.load(ckpt)
+        if policy_note(cfg, run):
+            print(policy_note(cfg, run), flush=True)
         runner.agent.enable_training_mode(False, apply_to_models=True)
         obs, _ = wrapped.reset()
         states = wrapped.state()
