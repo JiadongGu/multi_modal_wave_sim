@@ -7,4 +7,7 @@ A simulator for many small boats in waves at once, on one graphics card, and tas
 `scenarios/`; [docs/SCENARIOS.md](docs/SCENARIOS.md) says how to run, write and check one. `python tools/scenario.py list | show NAME |
 check FILE | explain SETTING | schema` works on any computer. A setting marked PLANNED is not simulated yet, and a file that uses it is refused.
 
+**Boats.** One short file says what boat the tasks run with. [docs/BOATS.md](docs/BOATS.md) says how to import your own from a 3D model (OBJ, STL,
+USD) in ten minutes, what can go wrong and what to trust. `python tools/boat.py list | show NAME | check NAME` works on any computer.
+
 How it is built: [ARCHITECTURE.md](ARCHITECTURE.md). How changes are made: [docs/TEAM.md](docs/TEAM.md).

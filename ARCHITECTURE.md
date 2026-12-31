@@ -27,7 +27,9 @@ PLAN.md                Tim's asks as a checklist, sections A-G
 DECISIONS.md           settled choices (date, decision, why, rejected)
 README.md              what this is, for newcomers; points to docs/SCENARIOS.md
 scenarios/             one YAML file per scenario: what world a test runs in (docs/SCENARIOS.md)
+boats/                 one YAML file per boat, asv.yaml (ours) and catamaran.yaml (imported; make_catamaran.py writes its model)
 docs/
+  BOATS.md             how to import a boat from a 3D model, what can go wrong, what to trust; its table is written by tools/boat.py refresh
   SCENARIOS.md         how to run, write and check a scenario; its tables are written by tools/scenario.py refresh
   HARNESS_PLAN.md      task-harness design (layers, D1-D5, phases P0-P5) + T1/T2 result tables
   ISAAC_TEST_PLAN.md   GPU checks by section (A-J); check_* / bench_core* scripts print against it
@@ -45,6 +47,7 @@ usv_lab/               pip package `usv_lab` (dep: usv_core); entry point `isaac
   usv_lab/assets.py    Wigley visual hull USD, generated from the hull formula (with the raised bow, if set); V-bottomed `planing` hulls too
   usv_lab/asv.py       our standard boat: SENSORS (the one table of sensor places), `AsvHull` (HullCfg + the outline spray meets), `asv_usd(full)`
   usv_lab/asv_mesh.py  its drawn shape, made from numbers: parts, materials, USD text (light and full); by hand: tools/make_asv.py
+  usv_lab/boats.py     another boat in a task: `with_boat(cfg, name)`, its sensors, its drawn model as USD, `policy_note`
   scripts/             eval, viewer, residual training, checks (check_*), diagnostics (diag_*), benchmarks
   tests/               Mac tests with stand-in envs (no Isaac)
 exts/mmws.wave_sim/    LEGACY Isaac Sim extension (spectra, FFT/flat/wake fields, pressure buoyancy, damping,
@@ -54,6 +57,7 @@ tools/
   dashboard/           server.py (read-only page on :8770), doctor.py (setup check), static/, tests
   lab/                 health.py, netwatch.py, postmortem.py, watch.sh, install_user.sh, admin_hardening.sh, tests
   team/                team.py (work orders, gate, verdict, merge), sectors.json (one owner per file), tests
+  boat.py              list, show, check boats; refresh the generated comments and table. No Isaac, no GPU
   scenario.py          list, show, check, explain scenarios; JSON Schema; refresh the generated comments and tables. No Isaac, no GPU
   wandb_sync.py        mirrors lab skrl runs to W&B from the Mac
   analysis/            drift_vs_velocity.py (Mac: wave drift vs held velocity, SS3-5) + drift_summary_*.csv;
@@ -117,10 +121,12 @@ Every tensor has a leading batch dim N (one row per env). `__init__.py` re-expor
 | weather.py | `Weather(scenario, num_worlds)` (`sea`, `wind`, `resample(ids)`), `Wind` (`at(points, t, height)`), `fetch_sea`, `wind_speed`, `period_of`, `profile` | Wind first, sea from it (JONSWAP fetch law, both ways); log profile; gusts: 8 sines of 30-600 m carried by the wind; its own random numbers, so the sea's stay as they are |
 | windage.py | `WindageCfg`, `Windage(geometry, wind)` (`felt`, `wrench`) | Wind push, heel and turning moment on the drawn ASV: Blendermann 1994, row "speed boat"; only in the `Composite` when the scenario has wind |
 | hull.py | `HullCfg`, `HullGeometry`, `ColumnBuoyancy` (`slanted=True`, used with added mass: full volume at any tilt) | Hull as vertical columns (shape `wigley`, `box`, `wedge` for drop tests, or `planing`: V bottom of constant deadrise, cut-off stern, rounded bow, drawn by assets.py; `chine`, `keel_rise`, `breadth` give its lines; `a2`: fuller Wigley ends as in Journee's models, not drawn by assets.py); mass from displacement; inertia from gyration radii; buoyancy + wave-slope force per column. `HullCfg.bow_freeboard` (default None: flat deck) raises the deck from midship to the stem; reserve buoyancy only, mass and drag unchanged |
+| hull_mesh.py | `Model` (`load`, `solid`, `faults`, `shadow`), `float_hull` -> `Floating`, `MeshHull`, `ModelError` | A hull from an OBJ, STL or USD model, one or more hulls side by side: lines up through the model give bottom and deck, bisection the draft for a mass, a grid of cells the columns (shape `mesh`, `HullGeometry` reads its table). Also water line, areas for the wind, drag widths without the gap between hulls. Open cockpits count as dry; a bottom with holes, a wrong unit or axis is refused with a sentence. Numpy only |
+| boatfile.py | `TABLE`, `Boat`, `load`, `parse`, `to_yaml`, `build` -> `Built`, `measure` -> `Found`, `check`, `trust`, `BoatError` | A boat file and what follows from it: hull, drag, propellers, sensor places, force model. Places in a file count from the middle of the hull and its lowest point; the water line is worked out. `check` floats, tilts and swings the boat with the tasks' own physics |
 | damping.py | `DampingCfg`, `derived_coefficients`, `HydroDamping` | Linear + quadratic body-frame damping relative to the water, scaled by wet fraction; coefficients from the bounding box; step-stable form tau = -k nu / (1 + k dt / m). A `planing` hull's surge drag is skin friction (ITTC 1957) instead of the box |
 | added_mass.py | `AddedMassCfg`, `AddedMass`, `without_heave_pitch`, `section_coefficients`, `pile_up`, `ellipsoid_ratios` | Off by default. Wraps the other force models and adds heave and pitch added mass, radiation damping (2D sources per section at the hull's heave frequency, with one time lag), slams (momentum theory with pile-up, entering only) and the fading of wave pressure with depth; solves (M + A) a = forces and returns the wrench that gives an engine with mass M that acceleration. Replaces damping.py's heave and pitch drag. Keeps memory: one call per physics step. `AddedMassCfg(planing=PlaningCfg())` adds planing.py |
 | planing.py | `PlaningCfg`, `PlaningLift`, `savitsky` | Off by default, `planing` hulls only, used by `AddedMass`. Savitsky's lift from the wet length and the angle of the water, at his centre of pressure; the buoyancy lost behind a dry stern (from speed / sqrt(g x stern depth) 2.5); the steady part of the strip-theory momentum taken out, its unsteady part kept. Blended in between volume Froude 0.85 and 1.0. **Calm water only:** trim within 20 % of Fridsma's towing tank in 95 of 110 points, rise in 39, drag up to half too low on average (62 % for the worst hull); the blend speeds were chosen on the same tank data. Slams in waves are unproven (a blind comparison with footage failed), motions overdamped above Froude 1 |
-| propulsion.py | `ActuatorCfg`, `Actuators`, `ThrusterCfg`, `TwinThruster` | (surge, turn) in [-1, 1] with lag/rate limit; two swivelling stern screws + small differential; no thrust when a screw is out of water |
+| propulsion.py | `ActuatorCfg`, `Actuators`, `ThrusterCfg`, `TwinThruster` | (surge, turn) in [-1, 1] with lag/rate limit; two swivelling stern screws (or any number, `positions`, sharing 2 x `max_thrust`) + small differential; no thrust when a screw is out of water |
 | model.py | `ModelContext`, `HullModel`, `ZeroModel`, `Composite` | The force-model socket; `Composite` sums named parts |
 | rom.py | `RomSpec`, `RomCfg`, `TorchModel`, `make_stand_in`, `parse_size`, `ring` | TorchScript ROM (`.pt` + `.json` spec) as a HullModel; modes add / replace / cost_only; optional history |
 | adapters.py | `ConventionAdapter`, `flu_to_frd`, `split6`, `join6`, `torque_about_com`, `body_velocity_inputs` | Wrap a model written in Fossen FRD / 6-vector tau |
@@ -174,6 +180,10 @@ Some cross-check against `exts/` when it imports (test_hull, test_damping, test_
   builds `env.weather` (its sea is `env.sea`), `env.windage` (a part of the force `Composite`) and `env.spray` (a `SprayCloud`, stepped once per policy
   step before the scan, seen by the lidar; camera pictures do not show it). `resample_sea` draws new weather. `boat.raised_bow` is `USV_BOW`: set it from
   `usv_bow(s)` before importing the tasks. The push acts on the ego only; scripted traffic feels neither wind nor current.
+- Boat: `cfg.boat` (None: our ASV, every number as before). `with_boat(cfg, name)` in boats.py, `--boat NAME` in smoke, view, snapshot, eval_task and
+  watch_policy, or the variable `USV_BOAT` (read when a task's settings are made, so it works in every script) set hull, body, mass, inertia, drag,
+  propellers, drawn model, sensor places and `cfg.rom` from a boat file. `boats/asv.yaml` gives today's boat bit for bit. `with_scenario` works
+  before or after it; spray is refused for imported boats (interference.py has the side of the Wigley hull written in).
 - Scene `UsvSceneCfg` (tasks/usv_env_cfg.py): ego hull `HULL` (Wigley 6.10 x 2.72 m, draft 0.60, freeboard 0.40,
   columns 8x4), `TANKER`, `TRAFFIC` hulls; IMU at the deck; `top_cam` 128x96 rgb + depth; dome + sun; backdrop.
   Hull bodies have no collision shape. The ego is drawn as our standard ASV (asv.py). `USV_HULL_VISUAL=asv|asv_full|wigley|box`
@@ -409,6 +419,7 @@ choices and rejected alternatives not stated elsewhere in this file.
 
 ## 11. Change log
 
+- 2026-12-31: Boat files and model import: hull_mesh.py, boatfile.py, usv_lab/boats.py (`with_boat`, `USV_BOAT`, `--boat`), boats/, tools/boat.py, docs/BOATS.md. `HullCfg` shape `mesh`; `TwinThruster` takes any number of screws; `HydroDamping` leaves out the gap between two hulls; `AddedMass` takes two hulls, each for itself, and a cut-off stern of a model; `Windage` takes the areas of the hull's own model. `boat_camera`'s angles are in `looking(down, left)`. Without a boat file every number is as before.
 - 2026-12-28: tasks/water_fast.py (`FastWater`): sea and sky for camera training, painted into the boats' pictures from the physics' own waves; a light, a sky and a roughness for each boat, drawn at reset. Off: no task calls it. tests/test_water_fast.py, tools/perception/bench_water.py, docs/WATER.md (the three looks and what they cost).
 - 2026-12-28: Scenarios: scenario.py, weather.py, windage.py, scenarios/, tools/scenario.py, docs/SCENARIOS.md, `with_scenario`. One file says what world a test runs in; wind, gusts, the sea they raise, current, the push on the boat, spray (lidar) and sensors read it. Off without a scenario. `SprayCloud.step(wind=)` also takes a function of place and time; the fetch law moved from water_look.py to weather.py.
 - 2026-12-28: splash.py changes evenly with attitude, depth and speeds. Its fitted corrections used to switch on and off at the edge of the lessons, so that the lower side of a 0.9 m deep hit lost two thirds of its water between 3 and 4 deg of heel; now they fade. Past the hull's slanting sides (`UPRIGHT`) the water a fall alone throws stops growing, against two particle splashes run on to twice the draft. Upright hits under 0.3 m deep: water within 3 % for four in five; heeled and deep hits, and the "planing" hull, move by tens of per cent, so spray (SprayCloud, camera, lidar) is alike, not equal. Cost at 2,048 boats: `beams` x 1.2 (5.2 to 6.2 ms), a whole cloud step under x 1.05 (29 ms).

@@ -18,6 +18,11 @@ One short file says what world a test runs in: wind, waves, current, what the bo
 check FILE | explain SETTING | schema` works on any computer. A setting marked PLANNED is not simulated yet, and a file that uses it is refused.
 New weather setting: a row in `TABLE` (usv_core/usv_core/scenario.py), the code that reads it, `python tools/scenario.py refresh`.
 
+## Boats
+`boats/NAME.yaml` says what boat the tasks run with: 3D model, weight, propellers, sensors; docs/BOATS.md says how to import one.
+`python tools/boat.py list | show NAME | check NAME`. In a task: `--boat NAME`, `USV_BOAT=NAME`, or `with_boat(cfg, NAME)` (usv_lab/usv_lab/boats.py).
+New boat setting: a row in `TABLE` (usv_core/usv_core/boatfile.py), the code that reads it, `python tools/boat.py refresh`.
+
 ## Context files
 - ARCHITECTURE.md: living map of structure, functionality, conventions. Read before changing code.
 - PROGRESS.md: current state. Read first when resuming.

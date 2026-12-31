@@ -61,6 +61,8 @@ Nobody can see from a model which end is the bow or whether it is upside down. L
 
 - **Good:** draft, trim, how it rights itself up to about 30 degrees. They come from the shape and the weight. Our ASV, imported from its own
   mesh, has the draft, volume and stiffness of its formula within 1 %, and its motion over 60 s in sea state 3 within 3 %.
+  Imported as it is drawn, with its higher deck, it is 4 % slower: the drag counts the height of the sides. For a model with much above the
+  deck, give a simple model of the hull as `model.floats_on`.
 - **Fair:** the times it takes to swing up and down, roll and pitch. They also need the radii of gyration, a rule of thumb unless you give them.
 - **Weak:** top speed and drag. The drag ahead is a stand-in, not a measurement. If you know the top speed, give `motion.top_speed_ms`.
 - **Not checked for your boat:** the water that moves with the hull, the waves it makes, slams (`motion.realistic`). They were compared with tank tests

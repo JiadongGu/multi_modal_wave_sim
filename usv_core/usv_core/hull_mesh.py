@@ -112,9 +112,10 @@ def _usd(path) -> tuple[np.ndarray, dict]:
     except ImportError:
         raise ModelError(f"{path.name}: USD can only be read where the package pxr is, as in Isaac's Python. Use that, or save the model "
                          "as OBJ or STL.") from None
-    stage = Usd.Stage.Open(str(path))
-    if stage is None:
-        raise ModelError(f"{path.name}: this USD file cannot be opened.")
+    try:
+        stage = Usd.Stage.Open(str(path))
+    except Exception as e:                                                                   # pxr's own error, with its reasons on several lines
+        raise ModelError(f"{path.name}: this USD file cannot be opened ({' '.join(str(e).split())[-160:]}).") from None
     places, out = UsdGeom.XformCache(), [np.zeros((0, 3, 3))]
     for prim in stage.Traverse(Usd.TraverseInstanceProxies()):
         if not prim.IsA(UsdGeom.Mesh):
