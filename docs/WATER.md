@@ -43,7 +43,7 @@ step the spray only for boats whose bow comes near the water (up to 29 ms).
 
 ## How to use it
 
-A scenario with a camera has it already (docs/SCENARIOS.md): `env.boat_view.rgb` is this sea and sky with the file's sun, clouds, spray and rain
+A scenario with a camera has it already (docs/SCENARIOS.md): `env.boat_view.rgb` is this sea and sky with the file's sun, haze, clouds, spray and rain
 (usv_lab/perception/boat_view.py). Without a scenario no task calls it; by hand, in an env with a camera:
 
 ```python
@@ -60,6 +60,20 @@ water.reset(env_ids)                                     # at reset: another day
 
 `FastWaterCfg` holds the ranges a day is drawn from: height and side of the sun, clouds, exposure, warmth, colour of the water, roughness, foam.
 
+**Light first.** `water.light(...)` gives the light itself (half floats, 1 about white, the sun in the ten thousands) and `water.develop(light)` the picture;
+`draw` is both. `BoatView` puts spray and drops between them. The sun's path is made of sparks: a pixel looks one facet of its water up in the finest
+ripples, so a few pixels are bright and the rest dark, with the light of the smooth formula on average (test). Set by eye against 14 photos and 9 clips, then
+measured beside one photo (sun 14 deg, choppy water), share of the path's core at 240 or more of 255:
+
+| | under the horizon | middle | at the boat | pure white, of all water |
+|---|---|---|---|---|
+| photo | 28 % | 19 | 13 | 0.6 % |
+| before (a smooth band) | 88 | 77 | 20 | 5.4 |
+| now, 6 moments, 8 and 12 m/s of wind | 19 to 23 | 10 to 16 | 7 to 13 | 1.1 to 1.2 |
+
+Pictures 128 wide show the path nearly solid, as the fine one does when it is averaged to that size (12 to 30 % brighter on average in four cases).
+`water.sight` (km) and `water.rain` (mm/h), one number for each boat, set the haze: usv_core/interference_air.py has the laws.
+
 ## How far to trust it
 
 - The water stands where the physics has it: share of the pixels nearer than 30 m that are within 2 cm of the sea's true height (160 boats a sea state):
@@ -74,6 +88,6 @@ water.reset(env_ids)                                     # at reset: another day
 - It does not flicker more than it should: from frame to frame a small picture changes 0.91 to 1.07 times as much as the same one drawn 4 times finer and averaged, with
   a still camera (4 seas) and on a drive (3 stretches). The worst single boat reads 1.27, in a low swell. On the drive the small pictures are about 5 of 255 darker than the fine ones.
   **As much change is not the same change:** pixel by pixel, about 7 of the 15 to 18 grey levels by which a small picture changes from frame to frame on a drive are not what the fine picture does, and dotted patterns show.
-- Missing: the hull's mirror image and shadow on the water, the wake, spray, haze, looking into the water. Isaac lights the boat with its own sun, which is not
+- Missing: the hull's mirror image and shadow on the water, the wake, looking into the water. Isaac lights the boat with its own sun, which is not
   the sun in the painted sky (in a scenario it is: `prepare_scene`). Lines along crests can still look dotted here and there at 640 x 480.
 - Colours were set by eye.

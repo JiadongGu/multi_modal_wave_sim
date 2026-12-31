@@ -27,10 +27,10 @@ Effects, not a renderer. For each pixel:
    remembered from frame to frame. A fixed lace pattern wears it away.
 5. The air: light from d metres away keeps exp(-fade d) (usv_core/interference_air.py) and gets the light of the sky at the horizon there, brighter
    towards the sun, for the rest. The haze is a layer (`_layer`), so the sky and the sun are seen through more of it the lower one looks. The 50 km of
-   a clear day are in the painted sky already. Rain also makes the water rough and dull, and covers a share of each pixel with drops (`drops`).
+   a clear day are in the painted sky already. Rain also makes the water rough and dull, with rings of drops within some 10 m, and covers a share of each pixel with drops (`drops`).
 The sky is one formula (horizon to zenith, glow round the sun, a layer of clouds); the sea mirrors the same one, blurred.
 
-Not in it: the hull's mirror image and shadow on the water, looking into the water, wakes, spray, rings of rain drops. Isaac lights the boats
+Not in it: the hull's mirror image and shadow on the water, looking into the water, wakes, spray. Isaac lights the boats
 with its own sun, not with this one. An object's outline keeps a trace of the floor Isaac drew behind it: `dark_floor(cfg.scene)`.
 """
 
@@ -43,6 +43,7 @@ import torch
 import warp as wp
 
 from usv_core.interference_air import extinction, rain_extinction
+from usv_core.interference_camera import rain_drops
 
 from .water_look import water_look
 
@@ -54,6 +55,7 @@ RIPPLE_WAVES = (0.12, 2.4)                                  # [m] their lengths
 LACE_N, LACE_M = 512, 9.3                                   # pattern of foam
 CLOUD_N = 512
 CLEAR = 50.0                                                # [km] visibility of the day as painted
+POCK = 0.06                                                 # [m] squares of the sea in which one rain drop at a time makes a ring
 SHOWER = 1500.0                                             # [m] of rain on the way to a low sun, at most: by eye
 SHARP = 0.30                                                # share of the roughness that a spark's own facet has
 FINE, SMOOTH = 0.00068, 0.75                                # [rad] a pixel up to which sparks stay apart (1280 across 47 deg), and how fast more even beyond
@@ -270,6 +272,7 @@ class Day:
     glow: wp.array(dtype=wp.vec3)                   # and beside the sun, more
     air: wp.array(dtype=wp.vec4)                    # light lost per metre, depth of the haze overhead, metres to the horizon, how much brighter overhead
     drop: wp.array(dtype=wp.vec3)                   # light of falling drops
+    drop_rate: wp.array(dtype=float)                # share of the squares of POCK that show a ring
     unexpose: wp.array(dtype=wp.vec3)               # 1 / exposure, for what Isaac has drawn
 
 
@@ -362,7 +365,7 @@ def paint(
     lace_at: wp.array(dtype=wp.vec2),               # [N] place of the camera on the foam's tile
     day: Day,
     back: wp.array(dtype=float),                    # unfilm
-    drops: wp.array(dtype=float, ndim=3), raining: bool,                                             # share of the pixel behind falling drops
+    drops: wp.array(dtype=float, ndim=3), raining: bool, now: float,                                 # share of the pixel behind falling drops
     facets: wp.vec2,                                # standard deviation of the ripples' slopes between the cells
     ripples: wp.array(dtype=wp.vec3), lace: wp.array(dtype=float), clouds: wp.array(dtype=float),
     march: int, steps: int,
@@ -517,6 +520,22 @@ def paint(
         lost += fine * fine * wp.max(m[2] - m[0] * m[0] - m[1] * m[1], 0.0)
     else:
         lost += fine * fine
+
+    if raining and wide < 0.006:                    # rings of rain drops, close by: one in each square of POCK that is hit in this turn
+        gu = u * RIPPLE_M / POCK
+        gv = v * RIPPLE_M / POCK
+        dice = wp.rand_init(17 + e, int(wp.floor(gu)) * 5419 + int(wp.floor(gv)))
+        age = wp.randf(dice) + now / 0.25
+        dice = wp.rand_init(int(age), int(wp.floor(gu)) * 7919 + int(wp.floor(gv)))
+        age -= wp.floor(age)
+        if wp.randf(dice) < day.drop_rate[e]:
+            px = (gu - wp.floor(gu) - 0.3 - 0.4 * wp.randf(dice)) * POCK
+            py = (gv - wp.floor(gv) - 0.3 - 0.4 * wp.randf(dice)) * POCK
+            away = wp.max(wp.sqrt(px * px + py * py), 1.0e-4)
+            band = (away - 0.35 * POCK * age) / 0.004
+            push = 0.8 * (1.0 - age) * band * wp.exp(-band * band) / away
+            sx += push * (px * r[0] - py * r[1])
+            sy += push * (px * r[1] + py * r[0])
 
     # ---- 3. light
     sigma = wp.sqrt(0.5 * lost)
@@ -683,6 +702,8 @@ class FastWater:
         d.air, d.drop, d.unexpose = _arr(air, wp.vec4), _arr(ambient, wp.vec3), _arr(1 / self.expose(), wp.vec3)
         d.sun, d.sunlight, d.zenith, d.horizon = (_arr(v, wp.vec3) for v in (sun, sunlight, zenith, horizon))
         d.water, d.ambient = _arr(water, wp.vec3), _arr(ambient, wp.vec3)
+        size, fall, many = rain_drops(self.rain)                                                 # drops over 1 mm on each square in a quarter of a second
+        d.drop_rate = _arr(-torch.expm1(-(many * fall)[:, size > 1e-3].sum(-1) * POCK ** 2 * 0.25))
         d.cloud = _arr(L[:, [2, 9, 10]], wp.vec3)
         return d
 
@@ -745,7 +766,7 @@ class FastWater:
                 wp.from_torch(rgb[..., :3].contiguous(), dtype=wp.vec3ub), wp.from_torch(depth.reshape(n, h, w).float().contiguous()),
                 _arr(pos[:, 2]), _arr(ahead, wp.vec3), _arr(left / K[0, 0], wp.vec3), _arr(up / K[1, 1], wp.vec3),
                 wp.vec2(float(K[0, 2]), float(K[1, 2])), waves, turns, bounds, rough, tile, lace_at, self._day(pos[:, 2]), wp.from_torch(self._back),
-                wp.from_torch(far if drops is None else drops.float().contiguous()), drops is not None, self._facets,
+                wp.from_torch(far if drops is None else drops.float().contiguous()), drops is not None, float(t) % 1000.0, self._facets,
                 wp.from_torch(self._ripples.at(float(t)), dtype=wp.vec3), wp.from_torch(self._lace), wp.from_torch(self._clouds),
                 march, STEPS, wp.from_torch(out, dtype=wp.vec3h), wp.from_torch(far)])
         return out, far.reshape(depth.shape)

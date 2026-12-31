@@ -57,17 +57,21 @@ that is for training.
     wind speed, fetch  ->  height and length of the waves  ->  how the boat moves, where its bow hits  ->  spray  ->  what lidar and camera see
     wind speed, gusts  ->  push on the boat  ->  drift, heading
     wind speed, gusts  ->  where the spray flies, how hard the rain hits the camera's glass
-    clouds, sun  ->  light on sea, sky, boats and buoys in the camera's picture
+    clouds, sun  ->  light on sea, sky, boats and buoys in the camera's picture  ->  glare: the sun's path on the water, bright drops on the glass
+    visibility, rain  ->  haze: what is far away turns grey, the sun and its glare fade
 
 - **Wind comes first.** "Fetch" is the open water the wind has crossed. 12 m/s over 20 km makes waves of about 0.9 m; over 200 km, 2.7 m.
 - **Two settings cannot contradict each other.** Waves of 3 m under a light breeze are refused, unless you say `swell: yes`: old waves that came
   from far away.
 - **A gust is a place, not a moment.** It travels with the wind and reaches bow, spray and stern one after the other.
 - **The wind slows down near the water.** At the boat's side it is about three quarters of the speed in the file, which counts at 10 m.
-- **The boat's camera shows the file's world**: its sea and sky, spray in the air, rain and splash on the glass (`env.boat_view.rgb`; what it
-  would show through clean air and glass is `clean`). Rain on the glass depends on the way the boat points: wind and rain from ahead wet it, from
+- **The boat's camera shows the file's world**: its sea and sky, the sun, haze, falling rain, spray, water on the glass (`env.boat_view.rgb`;
+  without spray and water on the glass: `clean`; how much each took from every pixel: `haze`, `drops`, `lost`, `wet`). Rain on the glass depends on the way the boat points: wind and rain from ahead wet it, from
   behind they leave it dry. `python usv_lab/scripts/video_boat_view.py --scenario rainy_breeze --circle` makes a film of it (run it as the test at the top).
-- **Rain is only half there.** It wets the camera's glass. It does not yet draw streaks in the air, disturb the lidar or change the sea.
+- **Glare depends on where the boat points.** A sun under about 35 degrees ahead lays a path of sparks on the water, narrow when it is calm, wide in wind,
+  and turns the drops on a wet lens near it white; turned 75 degrees away, all of it is gone (`low_sun`). A wet lens needs rain, and rain needs clouds: a
+  sun shower is `rain_mm_h: 3` under `clouds_share: 0.5`.
+- **The lidar sees neither haze nor rain yet.** In fog it still measures as in clear air, which a real one does not.
 - **Harbour walls, piles and buoys of the corridor tasks are not in the picture**: they exist for lidar and collisions only. Boats are.
 - **PLANNED means: not simulated yet.** A file that sets such a setting to anything but its default is refused. So if a run started, everything
   its file says was really there, except what `check` notes.
