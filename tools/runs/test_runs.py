@@ -293,7 +293,7 @@ def test_slots_run_jobs_side_by_side_within_the_world_cap(tmp_path):
     job = lambda name, n: {"name": name, "kind": "check", "script": "usv_lab/scripts/fake.py",
                            "args": ["--sleep", "--num_envs", str(n)], "timeout_s": 3}
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", USV_QUEUE_GAP="0", USV_ALLOW_NO_HEALTH="1", USV_KILL_GRACE="1",
-               USV_SLOT_STAGGER="0")
+               USV_SLOT_STAGGER="0", USV_MIN_FREE_GPU_MB="0")              # whatever other programs hold on the real card
     base = [sys.executable, str(HERE / "runq.py"), "run"]
     small = tmp_path / "small.json"
     small.write_text(json.dumps([job("a", 10), job("b", 10), job("c", 10)]))
