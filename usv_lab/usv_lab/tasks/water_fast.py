@@ -42,7 +42,7 @@ from dataclasses import dataclass
 import torch
 import warp as wp
 
-from usv_core.interference_air import extinction
+from usv_core.interference_air import extinction, rain_extinction
 
 from .water_look import water_look
 
@@ -54,6 +54,7 @@ RIPPLE_WAVES = (0.12, 2.4)                                  # [m] their lengths
 LACE_N, LACE_M = 512, 9.3                                   # pattern of foam
 CLOUD_N = 512
 CLEAR = 50.0                                                # [km] visibility of the day as painted
+SHOWER = 1500.0                                             # [m] of rain on the way to a low sun, at most: by eye
 SHARP = 0.30                                                # share of the roughness that a spark's own facet has
 FINE, SMOOTH = 0.00068, 0.75                                # [rad] a pixel up to which sparks stay apart (1280 across 47 deg), and how fast more even beyond
 GLOW = 0.9                                                  # light of the sky beside the sun, over the sky's own, for sunlight of 7: by eye
@@ -108,12 +109,14 @@ def _layer(visibility):
 
 def through_haze(visibility, rain):
     """How often light from straight above is caught, over a clear day: optical depth [N] of the haze and rain over a boat."""
-    return extinction(visibility) * _layer(visibility) - extinction(CLEAR) * 1000.0 + 1000.0 * (extinction(visibility, rain) - extinction(visibility))
+    return extinction(visibility) * _layer(visibility) - extinction(CLEAR) * 1000.0 + 1000.0 * rain_extinction(rain)
 
 
 def direct_share(height, visibility, rain):
-    """Share of the sunlight that comes straight from the sun, `height` degrees up, through haze and rain [N]."""
-    return torch.exp(-through_haze(visibility, rain) / torch.sin(torch.deg2rad(height)).clamp_min(0.05))
+    """Share of the sunlight that comes straight from the sun, `height` degrees up, through haze and rain [N]. A shower is SHOWER wide: a low sun
+    shines in from beside it, and gets through a light one."""
+    way = 1 / torch.sin(torch.deg2rad(height)).clamp_min(0.05)
+    return torch.exp(-through_haze(visibility, torch.zeros_like(rain)) * way - rain_extinction(rain) * (1000.0 * way).clamp(max=SHOWER))
 
 
 def unfilm():

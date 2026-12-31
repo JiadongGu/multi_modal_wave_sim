@@ -101,17 +101,18 @@ def falling(rain, wind, vel, quat, K, depth, height, exposure: float = 1 / 300, 
     room = (w / fx + 2 * margin) * (h / fy + 2 * margin) / 3
     mean = many * room * near ** 3                                                                  # drops of each size in view
     scale = (0.8 * most / mean.sum(-1).clamp_min(1e-9)).clamp(max=1.0) ** (1 / 3)                   # too many: only the nearer ones
-    count = torch.poisson(mean.sum(-1) * scale ** 3, generator=gen).clamp(max=most)
+    count = (mean.sum(-1) * scale ** 3 + torch.rand(n, device=dev, generator=gen)).floor().clamp(max=most)
+    dice, shake = torch.rand(n, most, 4, device=dev, generator=gen), torch.randn(n, most, 3, device=dev, generator=gen)        # as many for every boat, whatever it needs
     if not bool((count > 0).any()):
         return out
-    kind = torch.multinomial(mean + 1e-12, most, replacement=True, generator=gen)
     b, j = (torch.arange(most, device=dev) < count[:, None]).nonzero(as_tuple=True)
-    kind, u = kind[b, j], torch.rand(len(b), 3, device=dev, generator=gen)
+    share = (mean / mean.sum(-1, keepdim=True).clamp_min(1e-12)).cumsum(-1)
+    kind, u = torch.searchsorted(share, dice[..., 3].contiguous()).clamp(max=len(size) - 1)[b, j], dice[b, j]
     z = (near[kind] * scale[b]) * u[:, 0] ** (1 / 3)
     at = torch.stack([-cx / fx - margin + u[:, 1] * (w / fx + 2 * margin), -cy / fy - margin + u[:, 2] * (h / fy + 2 * margin)], -1)
     turn = quat_to_matrix(quat.float())
     axes = torch.stack([-turn[..., 1], -turn[..., 2], turn[..., 0]], -1)                            # world from camera: right, down, ahead
-    move = (wind - vel).float()[b] + SHAKE * torch.randn(len(b), 3, device=dev, generator=gen)
+    move = (wind - vel).float()[b] + SHAKE * shake[b, j]
     move[:, 2] -= fall[kind]
     move = (move[:, None] @ axes[b])[:, 0] * exposure
     middle = torch.cat([at * z[:, None], z[:, None]], -1)
@@ -124,6 +125,7 @@ def falling(rain, wind, vel, quat, K, depth, height, exposure: float = 1 / 300, 
     wide = (looks ** 2 + (f * pupil / z) ** 2 / 2 + 0.7 ** 2).sqrt()                                # the drop, out of focus, and the pixel
     b, first, last, wide, looks, z = (v[ok].contiguous() for v in (b.int(), first, last, wide, looks, z))
     if len(b):
+        wp.init()
         cuda = dev.type == "cuda"
         far = torch.where(depth > 0, depth, math.inf).reshape(n, h, w).float().contiguous()
         with wp.ScopedStream(wp.stream_from_torch(dev) if cuda else None):

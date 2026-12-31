@@ -70,7 +70,12 @@ def test_a_nearer_object_stays_and_one_under_water_is_hidden():
     board[:, 20:80, 30:60] = 0.9 * far[:, 20:80, 30:60].clamp(max=150.0)                      # before the water, or before the sky
     board[:, 40:80, 70:100] = 1.1 * far[:, 40:80, 70:100]                                     # behind the water
     out, seen = water.draw(rgb, board, pos, quat, K, sea, t)
-    assert torch.equal(out[:, 20:80, 30:60], rgb[:, 20:80, 30:60]) and torch.equal(seen[:, 20:80, 30:60], board[:, 20:80, 30:60])
+    off = (out[:, 20:80, 30:60].int() - rgb[:, 20:80, 30:60].int()).abs()
+    assert off.max() <= 16 and off.float().mean() < 1.5                                       # up to 150 m of clear air before colours no thing has
+    near = depth.clone()
+    near[:, 20:80, 30:60] = 1.0                                                               # the water is at least 1.5 m off
+    off = (water.draw(rgb, near, pos, quat, K, sea, t)[0][:, 20:80, 30:60].int() - rgb[:, 20:80, 30:60].int()).abs()
+    assert off.max() <= 4 and (off == 0).float().mean() > 0.98 and torch.equal(seen[:, 20:80, 30:60], board[:, 20:80, 30:60])
     rest = torch.ones(H, W, dtype=torch.bool)
     rest[20:80, 30:60] = False
     assert torch.equal(out[:, rest], clean[:, rest]) and torch.equal(seen[:, rest], far[:, rest])
@@ -142,6 +147,118 @@ def test_a_small_picture_changes_no_more_than_the_same_one_drawn_finer():
         seen[k] = [torch.nn.functional.avg_pool2d(water.draw(*empty, pos, quat, lens, sea, 5.0 + i / 30)[0].float().mean(-1), k) for i in range(3)]
     change = {k: (v[1] - v[0]).abs().mean() + (v[2] - v[1]).abs().mean() for k, v in seen.items()}
     assert change[1] < 1.15 * change[4] and (seen[1][0] - seen[4][0]).abs().mean() < 12.0
+
+
+CLEAR = dict(clouds=(0.0, 0.0), light=(1.0, 1.0), warmth=(0.0, 0.0), depth_tone=(0.0, 0.0), murk=(1.0, 1.0), roughness=(1.0, 1.0), foam=(1.0, 1.0))
+
+
+def towards(sun, wind=8.0, turn=0.0, **cfg):
+    """What a camera sees that looks `turn` deg beside a sun `sun` deg up, on a windy sea: (water, function of its light)."""
+    sea = SineWaveField(SeaCfg(hs=(0.05 * wind,) * 2, tp=(2.8, 2.8)), 1, seed=3)
+    empty = torch.zeros(1, H, W, 3, dtype=torch.uint8), torch.full((1, H, W), math.inf)
+    water = FastWater(1, FastWaterCfg(sun_height=(sun, sun), sun_from=(turn, turn), **{**CLEAR, **cfg}))
+    pos, quat = torch.tensor([[0.0, 0.0, 1.6]]), quat_from_euler(torch.zeros(1), torch.tensor([DOWN]), torch.zeros(1))
+    return water, lambda t=5.0, **kw: water.light(*empty, pos, quat, K, sea, t, **kw)
+
+
+def test_the_picture_of_isaac_comes_back_from_light_as_it_was():
+    """All of it bit for bit but for the dark side of glowing colours, 255 beside 0, which half floats miss by a few steps."""
+    every = torch.stack(torch.meshgrid(*[torch.arange(0, 256, 5)] * 3, indexing="ij"), -1).reshape(1, 52, -1, 3).to(torch.uint8)
+    dull = every.amin(-1).float() > 0.25 * every.amax(-1).float()
+    d, h, w = torch.full((1, *every.shape[1:3]), 0.5), *every.shape[1:3]
+    pos, quat = torch.tensor([[0.0, 0.0, 5.0]]), quat_from_euler(*torch.zeros(3, 1))
+    lens = [[1e5, 0.0, w / 2], [0.0, 1e5, h / 2], [0.0, 0.0, 1.0]]
+    for seed in range(3):                                                                     # other exposures and tints
+        water = FastWater(1, seed=seed)
+        off = (water.draw(every, d, pos, quat, lens, FlatWater(1), 0.0)[0].int() - every.int()).abs().amax(-1)
+        assert dull.float().mean() > 0.4 and off[dull].max() <= 1 and (off[dull] == 0).float().mean() > 0.99 and off.max() <= 5
+
+
+def test_the_path_of_the_sun_is_sparks_with_the_light_of_the_smooth_one(monkeypatch):
+    from usv_lab.tasks import water_fast
+    water, look = towards(14.0)
+    path = lambda L: L[0, 40:, 50:78].float().mean(-1)                                         # under the horizon, towards the sun
+    sparks = torch.stack([path(look(5.0 + 1.3 * i)[0]) for i in range(12)])
+    monkeypatch.setattr(water_fast, "SHARP", 1.0)                                              # nothing is looked up: the smooth formula
+    fresh = water_fast.wp.get_module(water_fast.__name__)
+    fresh.mark_modified()
+    try:
+        smooth = torch.stack([path(look(5.0 + 1.3 * i)[0]) for i in range(12)])
+    finally:
+        monkeypatch.undo()
+        fresh.mark_modified()
+    assert abs(float(sparks.mean() / smooth.mean()) - 1) < 0.08
+    assert float(smooth.mean()) > 0.5 and float((sparks - smooth).std()) > 0.1 * float(smooth.mean())
+
+
+def test_the_glare_ends_when_the_boat_turns_away_and_is_wide_in_wind():
+    def white(turn, sun=14.0, wind=8.0):
+        L = towards(sun, wind, turn)[1]()[0][0, 40:].float().mean(-1)
+        return float((L > 1.0).float().mean())
+    assert white(0) > 0.08 and white(75) < 0.004 and white(180) < 0.004
+    assert white(0, wind=3.0) < 0.8 * white(0, wind=14.0)
+
+
+def test_the_sun_is_white_when_up_and_orange_when_low():
+    for height, low, high in ((14.0, 0.9, 1.0), (1.0, 0.0, 0.6)):
+        way, light = towards(height)[0].sun()
+        assert low < float(light[0, 2] / light[0, 0]) < high and float(way[0, 2]) == pytest.approx(math.sin(math.radians(height)))
+    L = towards(4.0)[1]()[0][0].float()                                                        # the disc is in the picture, with all its light
+    out = L.mean(-1)
+    v, u = divmod(int(out.argmax()), W)
+    assert abs(u + 0.5 - W / 2) < 2 and abs(H / 2 - v - 0.5 - F * math.tan(DOWN + math.radians(4.0))) < 2
+    assert float(L[v - 6:v + 7, u - 6:u + 7].sum((0, 1))[1]) / F ** 2 == pytest.approx(float(towards(4.0)[0].sun()[1][0, 1]), rel=0.25)
+
+
+@pytest.mark.parametrize("see", [5.0, 1.0, 0.2])
+def test_haze_takes_what_its_formula_says(see):
+    """A grey wall 60 m off: its light x exp(-3.9 d / visibility) and that of the air for the rest."""
+    water, look = towards(30.0, turn=120.0)
+    air = lambda wall: water.light(torch.full((1, H, W, 3), wall, dtype=torch.uint8), torch.full((1, H, W), 60.0), torch.tensor([[0.0, 0.0, 300.0]]),
+                                   quat_from_euler(*torch.zeros(3, 1)), K, FlatWater(1), 0.0)[0][0].float()
+    water.sight[:] = 50.0
+    contrast = air(200) - air(20)
+    water.sight[:] = see
+    way = 60.0 * rays(quat_from_euler(*torch.zeros(3, 1)))[0].norm(dim=-1).reshape(H, W, 1)
+    lost = torch.exp(-3.9 * way / (1000 * see)) / torch.exp(-3.9 * way / 50000)
+    assert ((air(200) - air(20)) / contrast - lost).abs().max() < 0.01
+    gone = 1 - torch.exp(-3.9 * way / (1000 * see))
+    assert torch.allclose(water.hazed(torch.full((1, H, W), 60.0), torch.tensor([300.0]), torch.tensor(K))[0], gone[..., 0], atol=1e-5)
+    line = {}
+    for water.sight[0] in (50.0, see):                                                         # and the sea runs into the sky: rows 17 to 20, 24 to 27
+        L = look()[0][0].float()
+        line[round(float(water.sight), 3)] = float((L[17:20].mean() - L[24:27].mean()) / L[17:20].mean())
+    assert line[50.0] > 0.4 and line[see] < {5.0: 1.0, 1.0: 0.75, 0.2: 0.4}[see] * line[50.0]
+
+
+def test_haze_dims_the_sun_and_its_path_and_50_km_is_the_clear_day():
+    water, look = towards(14.0)
+    way, clear = water.sun()
+    path = [float(look()[0][0, 40:, 50:78].float().mean())]
+    light = [float(clear.mean())]
+    for see, rain in ((5.0, 0.0), (1.0, 0.0), (50.0, 20.0), (50.0, 3.0)):
+        water.sight[:], water.rain[:] = see, rain
+        light.append(float(water.sun()[1].mean()))
+        path.append(float(look()[0][0, 40:, 50:78].float().mean()))
+    assert light[1] < 0.2 * light[0] and light[2] < 0.01 * light[0] and light[3] < 0.2 * light[0] and 0.4 < light[4] / light[0] < 0.8 and path[2] < 0.6 * path[0]
+    from usv_lab.tasks.water_fast import direct_share
+    assert float(direct_share(torch.tensor([14.0]), torch.tensor([50.0]), torch.tensor([0.0]))) == 1.0
+
+
+def test_drops_cover_a_share_of_the_pixel_and_the_last_stage_ends_softly():
+    water, look = towards(40.0, turn=180.0)
+    drops = torch.zeros(1, H, W)
+    drops[0, 70, 20:30] = 0.25
+    dry, wet = look()[0].float(), look(drops=drops)[0].float()
+    same = torch.ones(H, W, dtype=torch.bool)
+    same[70, 20:30] = False
+    assert torch.equal(dry[0, same], wet[0, same])
+    whole = (wet - 0.75 * dry)[0, 70, 20:30] / 0.25                                            # the light of the drops: one for all
+    assert whole.std(0).max() < 0.02 and 0.2 < float(whole.mean()) < 1.5
+    steps = torch.tensor([0.0, 0.5, 1.0, 2.0, 4.0, 9.0, 1e4])[None, None, :, None].expand(1, 1, 7, 3).half()
+    shown = water.develop(steps)[0, 0, :, 1].tolist()
+    assert shown[0] == 0 and shown[-1] == 255 and all(a < b for a, b in zip(shown, shown[1:-1])) and shown[2] < 225 and shown[5] >= 254
+    assert water.develop(steps, torch.tensor([0.5]))[0, 0, 3, 1] == shown[2]                    # the meter
 
 
 def test_dark_floor_changes_the_colour_of_the_floor_only():

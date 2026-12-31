@@ -186,7 +186,7 @@ def test_spray_in_the_air_is_in_the_picture_and_its_truth_beside_it(boats):
 
 
 def test_objects_stay_and_the_sea_is_in_the_depth(boats):
-    env = run(boats("wind: {speed_ms: 6}\nboat: {camera: training}"), 2)
+    env = run(boats("wind: {speed_ms: 6}\nboat: {camera: training}\nsky: {sun_from_deg: 180}"), 2)
     view = env.boat_view
     wall = view.clean[:, 32:40, 102:]
     assert (wall == 90).all() and (view.depth[:, 32:40, 102:] == 6).all()
@@ -229,3 +229,93 @@ def test_a_policy_can_have_the_picture(boats):
     assert out[0, 0, 0, 0].item() == pytest.approx(env.boat_view.rgb[0, :2, :2, 0].float().mean().item() / 255, abs=1e-5)
     with pytest.raises(ValueError, match="boat.camera"):
         camera_picture(SimpleNamespace(boat_view=None))
+
+
+# ---- glare, haze and falling rain (order: light before the picture)
+
+def grey(picture):
+    return picture.float().mean(-1)
+
+
+def test_the_meter_closes_towards_the_sun_and_opens_again_in_a_second_or_two(boats):
+    env = boats("wind: {speed_ms: 8}\nsky: {sun_height_deg: 16}\nboat: {camera: training}", 1)
+    view, d = env.boat_view, env.boat.data
+    env.camera.data.output["distance_to_image_plane"][:] = math.inf
+    towards = float(view.gain) if view.rgb is not None else 0
+    assert 0.7 < towards < 0.9
+    d.root_link_quat_w.torch = quat_from_euler(torch.zeros(1), torch.zeros(1), torch.tensor([math.radians(100)]))
+    gains = []
+    for _ in range(60):
+        env.sim_time += env.step_dt
+        view.rgb
+        gains.append(float(view.gain))
+    assert towards < gains[0] < towards + 0.05 and all(a <= b + 1e-6 for a, b in zip(gains, gains[1:]))
+    assert gains[14] < 0.98 and gains[45] > 0.98 and gains[-1] > 0.99
+    env.resample_sea(torch.arange(1))
+    assert view.rgb is not None and float(view.gain) > 0.99                                    # a new world: no memory of the last
+
+
+def test_glare_whitens_the_drops_near_the_sun_and_not_those_far_from_it_or_turned_away(boats):
+    """The same wet glass under a low sun ahead, and under the same sun 75 and 180 degrees to the side."""
+    share = {}
+    for side in (0, 75, 180):
+        env = boats(f"air: {{rain_mm_h: 6}}\nsky: {{clouds_share: 0.5, sun_height_deg: 8, sun_from_deg: {side}}}\nwind: {{speed_ms: 10}}\nboat: {{camera: training}}", 6)
+        env.camera.data.output["distance_to_image_plane"][:] = math.inf
+        view = run(env, 12).boat_view
+        wet, white = view.wet > 0.5, view.rgb.amin(-1) >= 245
+        assert wet.float().mean() > 0.05
+        near = torch.zeros(H, W, dtype=torch.bool)
+        near[:36, 40:88] = True                                                               # the sun stands over the middle of the upper edge
+        share[side] = [float((white & wet & part).sum() / (wet & part).sum()) for part in (near, ~near)]
+    assert share[0][0] > 0.15 and share[0][1] < 0.2 * share[0][0]
+    assert max(share[75] + share[180]) < 0.002
+
+
+def test_haze_and_rain_hide_what_is_far_and_the_truth_says_how_much(boats):
+    wall = lambda env: grey(env.boat_view.clean)[0, 7:18, 104:126]
+    seen = {}
+    for name, text in {"clear": "", "haze": "air: {visibility_km: 1}\n", "fog": "air: {visibility_km: 0.1}\n"}.items():
+        env = boats(text + "sky: {sun_from_deg: 180}\nboat: {camera: training}", 1)
+        o = env.camera.data.output
+        o["rgb"][:], o["distance_to_image_plane"][:, 5:20, 100:] = 20, 60.0
+        seen[name] = float(wall(env).mean())
+        truth = env.boat_view.haze[0, 7:18, 104:126]
+        see = {"clear": 50.0, "haze": 1.0, "fog": 0.1}[name]
+        assert truth.mean().item() == pytest.approx(1 - math.exp(-3.9 * 62.5 / (1000 * see)), abs=0.02)
+        assert env.boat_view.haze[0, :4].max() == 0 and float(env.boat_view.sight) == pytest.approx(see)
+    assert 19 <= seen["clear"] < 40 < 75 < seen["haze"] < seen["fog"] - 40
+    rain = [boats(f"air: {{rain_mm_h: {r}}}\nsky: {{clouds_share: 1}}\nboat: {{camera: training}}", 2).boat_view.haze[0, 70, 5] for r in (5, 50)]
+    assert 0 < 2 * rain[0] < rain[1]
+
+
+def test_falling_rain_is_drawn_and_kept_apart(boats):
+    env = run(boats("air: {rain_mm_h: 40}\nsky: {clouds_share: 1}\nboat: {camera: training}\nwind: {speed_ms: 10, from_deg: 180}"), 0.1)
+    view = env.boat_view                                                                       # from behind: the glass stays dry
+    first, drops = view.rgb.clone(), view.drops.clone()
+    assert view.wet.max() == 0 and 0 < drops.mean() < 0.02 and drops.max() < 0.7
+    view._time = None
+    assert torch.equal(view.rgb, first) and torch.equal(view.drops, drops)                     # the same moment again
+    env.sim_time += env.step_dt
+    assert not torch.equal(view.drops, drops)
+    assert boats("boat: {camera: training}").boat_view.drops.max() == 0
+
+
+def test_a_clear_day_without_the_sun_in_view_is_the_picture_as_it_was(boats):
+    """Mean difference under 3 of 255 against the picture before light went through the chain (its means over 16 x 16 pixels, kept here)."""
+    env = run(boats("wind: {speed_ms: 8}\nsky: {sun_height_deg: 30, sun_from_deg: 180}\nboat: {camera: training}\nrun: {seed: 4}", 2), 1.0)
+    now = torch.nn.functional.avg_pool2d(env.boat_view.clean.permute(0, 3, 1, 2).float(), 16).round().int()
+    was = torch.tensor(BEFORE).reshape(now.shape)
+    assert (now - was).abs().float().mean() < 1.0 and (now - was).abs().max() <= 4
+
+
+BEFORE = [
+    143, 143, 142, 142, 142, 142, 143, 143, 95, 94, 94, 94, 95, 95, 98, 100, 52, 52, 50, 48, 49, 47, 79, 90, 45, 50, 48, 47, 45, 48, 71, 79,
+    48, 45, 43, 43, 47, 50, 52, 54, 31, 33, 32, 31, 30, 29, 31, 33, 157, 157, 156, 156, 156, 156, 157, 157, 110, 109, 110, 110, 110, 110,
+    112, 113, 69, 69, 67, 64, 66, 64, 83, 90, 60, 65, 63, 62, 60, 63, 78, 83, 63, 60, 59, 59, 63, 66, 68, 69, 45, 47, 47, 46, 45, 43, 46,
+    47, 176, 176, 176, 176, 176, 176, 176, 176, 130, 129, 129, 130, 130, 130, 130, 130, 90, 89, 86, 83, 84, 82, 87, 90, 75, 81, 78, 77, 74,
+    78, 84, 87, 76, 72, 70, 71, 74, 78, 81, 83, 53, 56, 56, 54, 52, 50, 53, 56, 176, 176, 175, 175, 175, 175, 176, 176, 123, 122, 123, 124,
+    124, 124, 125, 125, 70, 74, 78, 78, 78, 78, 87, 90, 71, 66, 64, 61, 61, 63, 75, 81, 58, 57, 53, 52, 52, 55, 55, 52, 44, 39, 40, 43, 40,
+    41, 49, 56, 187, 187, 186, 186, 186, 186, 187, 187, 140, 138, 139, 141, 141, 140, 139, 139, 91, 95, 98, 98, 98, 98, 92, 90, 92, 87, 85,
+    82, 82, 84, 83, 86, 78, 77, 73, 72, 72, 75, 74, 71, 64, 59, 59, 62, 59, 60, 67, 74, 201, 201, 201, 201, 201, 201, 201, 201, 162, 160,
+    161, 162, 162, 162, 158, 157, 118, 122, 125, 124, 124, 124, 99, 90, 116, 109, 108, 104, 105, 106, 93, 91, 99, 99, 95, 92, 92, 97, 94,
+    92, 81, 77, 77, 80, 77, 78, 85, 92]

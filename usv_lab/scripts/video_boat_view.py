@@ -123,6 +123,8 @@ with launch_simulation(cfg, args):
         words = [f"rain {float(view.rain[0]):.0f} mm/h" if view.rain is not None else "no rain",
                  f"sun {float(view.water.look[0, 0]):.0f}° up, {side(around(-float(view.water.look[0, 1]) - ahead))}",
                  f"clouds {100 * float(view.water.look[0, 2]):.0f} %", f"heading {ahead % 360:.0f}°", f"glass {100 * float(view.wet[0].mean()):.0f} % wet"]
+        if float(view.sight[0]) < 50:
+            words.insert(1, f"sight {float(view.sight[0]):g} km")
         words.insert(0, "no wind" if wind is None else
                      f"wind {float(wind.norm()):.0f} m/s from {side(around(-math.degrees(math.atan2(-float(wind[1]), -float(wind[0]))) - ahead))}")
         sheet = Image.fromarray(seen).resize(BIG, Image.NEAREST if seen.shape[1] < BIG[0] else Image.BICUBIC)

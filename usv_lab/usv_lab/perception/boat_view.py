@@ -49,7 +49,7 @@ from usv_lab.tasks.water_fast import FastWater, FastWaterCfg, dark_floor, direct
 SUN, SKY = 500.0, 420.0                     # Isaac's units for the painted light: white and grey plates come out as `film` would paint them
 STRAY = 0.004                               # share of the light that a dry, clean lens spreads: by eye against photos towards the sun
 LEAST, SWIFT = 0.78, 0.5                    # how far the meter closes, and [s] how fast: 95 % of the way in 1.5 s
-CALM, FULL, WHITE = 0.32, 0.48, 4.0         # mean light of a picture at which it begins to close and is as far as it goes, and what one spot counts at most
+CALM, FULL, WHITE = 0.30, 0.44, 4.0         # mean light of a picture at which it begins to close and is as far as it goes, and what one spot counts at most
 SHUTTER = 1 / 300                           # [s]
 DROPS = {"training": 64, "video": 4000}     # falling drops drawn in one picture, at most
 
@@ -117,7 +117,7 @@ class BoatView:
         self._rain, self._gen = span(s.air.rain_mm_h), torch.Generator().manual_seed(seed + 40_000_003)
         self.rain = torch.zeros(n, device=dev) if self._rain[1] > 0 else None
         self._sight, self._sight_gen = span(s.air.visibility_km), torch.Generator().manual_seed(seed + 50_000_017)
-        self._drop_gen, self._most = torch.Generator(device=dev).manual_seed(seed), DROPS[s.boat.camera]
+        self._drop_gen, self._seed, self._most = torch.Generator(device=dev), seed, DROPS[s.boat.camera]
         self.gain, self._metered = torch.ones(n, device=dev), torch.zeros(n, dtype=torch.bool, device=dev)
         self.glass = None
         if self.rain is not None or env.spray is not None:
@@ -193,6 +193,7 @@ class BoatView:
             with env.timer("picture_rain"):
                 wind = self._wind(pos)
                 wind = torch.zeros_like(vel) if wind is None else torch.nn.functional.pad(wind, (0, 3 - wind.shape[-1]))
+                self._drop_gen.manual_seed(self._seed + round(1000 * env.sim_time))                  # the same drops if one looks again
                 drops = falling(self.rain, wind, vel, quat, self.K, depth, pos[:, 2], SHUTTER, most=self._most, gen=self._drop_gen)
         with env.timer("picture_water"):
             light, depth = self.water.light(rgb, depth, pos, quat, self.K, env.sea, env.sim_time, drops)

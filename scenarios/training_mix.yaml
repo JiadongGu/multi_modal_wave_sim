@@ -20,8 +20,8 @@ water:                    # the water as a whole
   current_to_deg: 0       # [degrees] where the current goes TO: 0 ahead, 90 right
 
 air:                      # what is in the air
-  rain_mm_h: 0            # [mm/h] rain: 2 light, 10 heavy. So far only drops on the camera's glass
-  visibility_km: 50       # PLANNED, not simulated yet: [km] how far one can see; under 1 is fog
+  rain_mm_h: 0            # [mm/h] rain: 2 light, 10 heavy, 50 a cloudburst
+  visibility_km: 50       # [km] how far one can see; under 1 is fog
 
 sky:                      # the light
   clouds_share: 0         # share of the sky under cloud, 0 to 1

@@ -124,7 +124,7 @@ def test_the_schema_takes_every_ready_made_file_and_no_planned_setting():
     import yaml
     for n in sc.names():
         check.validate(yaml.safe_load((sc.FOLDER / f"{n}.yaml").read_text()), schema)
-    for wrong in ({"wind": {"speed_ms": 99}}, {"wind": {"sped_ms": 9}}, {"air": {"rain_mm_h": 15}}, {"air": {"visibility_km": 5}}, {"boat": {"camera": "big"}}):
+    for wrong in ({"wind": {"speed_ms": 99}}, {"wind": {"sped_ms": 9}}, {"air": {"rain_mm_h": 60}}, {"air": {"visibility_km": 0}}, {"run": {"weather_changes": True}}, {"boat": {"camera": "big"}}):
         with pytest.raises(check.ValidationError):
             check.validate(wrong, schema)
 
@@ -140,8 +140,8 @@ def test_settings_that_work_are_read_by_some_code_and_planned_ones_by_none():
 # ---- what is refused
 
 @pytest.mark.parametrize("make, says", [
-    (lambda: sc.Scenario(air=sc.Air(rain_mm_h=30), sky=sc.Sky(clouds_share=1)), "air.rain_mm_h: 30 is outside 0 to 10 mm/h"),
-    (lambda: sc.Scenario(air=sc.Air(visibility_km=3)), "air.visibility_km: 3 is PLANNED, not simulated yet"),
+    (lambda: sc.Scenario(air=sc.Air(rain_mm_h=60), sky=sc.Sky(clouds_share=1)), "air.rain_mm_h: 60 is outside 0 to 50 mm/h"),
+    (lambda: sc.Scenario(air=sc.Air(visibility_km=0.01)), "air.visibility_km: 0.01 is outside 0.05 to 50 km"),
     (lambda: sc.Scenario(run=sc.Run(weather_changes=True)), "run.weather_changes: yes is PLANNED"),
     (lambda: dataclasses.replace(sc.load("coastal_breeze"), spray=sc.Spray(detail="training")), "does not go with a `video` camera"),
     (lambda: sc.Scenario(wind=sc.Wind(speed_ms=99)), "wind.speed_ms: 99 is outside"),
@@ -159,7 +159,7 @@ def test_python_and_file_give_the_same_object():
     assert sc.Scenario(wind=sc.Wind(speed_ms=[3, 9], gust_share=(0, 0))) == sc.parse("wind: {speed_ms: [3, 9], gust_share: 0}")
 
 
-PLANNED = {"air.visibility_km": "3", "run.weather_changes": "yes"}
+PLANNED = {"run.weather_changes": "yes"}
 
 
 def test_planned_settings_are_refused_with_a_sentence_that_says_so():
@@ -203,7 +203,7 @@ def test_planned_settings_are_refused_with_a_sentence_that_says_so():
     ("wind: {speed_ms: 25}\nsea: {fetch_km: 300}", ["Nothing over 6 m was ever tested"]),
     ("wind: {speed_ms: 15}\nair: {visibility_km: 0.3}", ["fog does not stay in 15 m/s"]),
     ("air: {rain_mm_h: 5}", ["rain needs clouds"]),
-    ("air: {rain_mm_h: [5, 30]}\nsky: {clouds_share: 1}", ["30 is outside 0 to 10 mm/h", "this haze is not simulated yet"]),
+    ("air: {rain_mm_h: [5, 60]}\nsky: {clouds_share: 1}", ["60 is outside 0 to 50 mm/h", "nearest is 50"]),
     ("boat: {camera: training}\nspray: {detail: video}", ["`video` spray does not go with a `training` camera", "Write training"]),
 ])
 def test_what_is_wrong_is_said_with_the_place_and_the_way_out(text, says):
@@ -219,6 +219,7 @@ def test_what_is_wrong_is_said_with_the_place_and_the_way_out(text, says):
     "wind: {speed_ms: 12}\nsea: {height_m: 0, swell: yes}",                                    # wind over flat water, and meant so
     "wind: {speed_ms: 27}\nsea: {fetch_km: [20, 50]}",                                         # a storm, sea state 5
     "wind: {speed_ms: 35}",
+    "air: {rain_mm_h: 50, visibility_km: 0.05}\nsky: {clouds_share: 0.5}",
 ])
 def test_what_fits_together_is_taken(text):
     sc.parse(text)
@@ -228,7 +229,11 @@ def test_what_will_not_show_is_said(tmp_path, capsys):
     assert sc.notes(sc.load("coastal_breeze")) == sc.notes(sc.load("calm")) == []
     rainy = sc.load("rainy_breeze")
     assert rainy.air.rain_mm_h == 8 and rainy.sky.clouds_share >= 0.5 and rainy.boat.camera == "video"
-    assert len(sc.notes(rainy)) == 1 and "No streaks in the air yet, and lidar and sea do not know of it" in sc.notes(rainy)[0]
+    assert len(sc.notes(rainy)) == 1 and "The lidar does not know of it yet" in sc.notes(rainy)[0]
+    fog, low = sc.load("fog"), sc.load("low_sun")
+    assert fog.air.visibility_km < sc.FOG_KM and low.sky.sun_height_deg < 15 and sc.notes(low) == [] and "One can see 0.2 km" in sc.summary(fog)
+    assert len(sc.notes(fog)) == 1 and "The lidar does not know of it yet" in sc.notes(fog)[0]
+    assert "no camera, so nothing will show the haze" in "".join(sc.notes(fog, camera=False))
     assert "no camera, so nothing will show the rain" in sc.notes(rainy, camera=False)[0]
     blind = tmp_path / "blind.yaml"
     blind.write_text("air: {rain_mm_h: 5}\nsky: {clouds_share: 1}")
