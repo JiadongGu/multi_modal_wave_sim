@@ -9,8 +9,8 @@ in the frame of the Model.
 
 Straight lines go up through the model at some 100,000 places. On each,
   bottom   the first surface met from below
-  top      where the solid that reaches into the water ends: the deck. What stands on the deck (house, arch, mast) keeps no water out,
-           unless it is one closed body with the hull. Where nothing reaches the water (a bridge between two hulls, a deck wider than
+  top      where the solid that reaches into the water ends: the deck. A roof or an arch over it keeps no water out; a closed body
+           that stands on it (a case, a house) does. Where nothing reaches the water (a bridge between two hulls, a deck wider than
            the hull): the end of the first solid
   hollow   a cockpit or an open boat counts as full up to the height where water would run in over its edge
 All between bottom and top counts, so the water between a pod and the hull over it does too. The lines are gathered by the cells of a

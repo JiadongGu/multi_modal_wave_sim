@@ -137,6 +137,8 @@ def test_two_hulls_with_a_gap():
     assert area[dry].sum() == pytest.approx(2 * 1.0, rel=0.02) and low[dry] == pytest.approx(0.25, abs=0.01) and abs(y[dry]).max() < 0.5
     assert h.drag_widths[0] == pytest.approx(0.6, rel=0.02)
     assert h.drag_widths[1] ** 4 == pytest.approx(1.6**4 - 1.0**4, rel=0.03)           # a plate with the middle cut out
+    lin, quad = derived_coefficients(HullGeometry(h), DampingCfg())
+    assert quad[0] == pytest.approx(0.5 * RHO * 0.05 * 0.6 * 0.55, rel=0.03) and quad[3] == pytest.approx(RHO / 64 * 3 * (1.6**4 - 1), rel=0.04)
     from usv_core import AddedMass, Composite
 
     one = float_hull(Model.of(box(3, 0.3, 0.5)), RHO * 3 * 0.3 * 0.2).hull              # two hulls carry twice the water of one
@@ -218,6 +220,28 @@ def test_an_open_boat_is_dry_up_to_the_lowest_place_of_its_edge():
     f = float_hull(Model.of(np.concatenate(skin)), 2460.0)
     assert f.hull.draft == pytest.approx(0.3, rel=2e-3) and np.array(f.hull.table)[:, 4].max() == pytest.approx(0.3, abs=0.02)
     assert f.edge == pytest.approx(0.3, abs=0.02)
+
+
+def test_what_stands_on_the_deck_keeps_no_water_out():
+    """A roof on a thin post: the same columns as without. Only the wind sees it. A closed case on the deck does keep water out."""
+    plain = float_hull(Model.of(box(4, 2, 1)), 2460.0, com=(0, 0, 0.5)).hull
+    more = [box(3, 1.8, 0.05, (0.5, 0.1, 2.0)), box(0.04, 0.04, 1.1, (0.6, 0.2, 0.95))]
+    got = float_hull(Model.of(np.concatenate([box(4, 2, 1), *more])), 2460.0, com=(0, 0, 0.5)).hull
+    np.testing.assert_allclose(np.array(got.table), np.array(plain.table), atol=0.01)
+    assert got.windage.side_area == pytest.approx(4 * 0.7 + 3 * 0.05 + 0.04, rel=0.02)
+    case = float_hull(Model.of(np.concatenate([box(4, 2, 1), box(1, 1, 0.5, (1, 0.5, 1.0))])), 2460.0).hull
+    assert np.array(case.table)[:, 4].max() == pytest.approx(1.2, abs=0.01)
+
+
+def test_a_part_whose_faces_look_the_wrong_way():
+    """A deck wider than the hull, drawn as two sheets, its underside turned round: no hole, and it begins at its underside."""
+    wide = box(4, 3, 0.1, (0, -0.5, 0.9))[8:]                               # the two sheets alone
+    wide[:2] = wide[:2, ::-1]
+    m = Model.of(np.concatenate([box(4, 2, 1), wide]))
+    f = float_hull(m, 2460.0)
+    dry = np.array(f.hull.table)[np.array(f.hull.table)[:, 3] > 0]
+    assert m.faults() == [] and f.hull.draft == pytest.approx(0.3, rel=5e-3)
+    assert dry[:, 2].sum() == pytest.approx(4, rel=0.02) and dry[:, 3] == pytest.approx(0.6, abs=0.01) and dry[:, 4] == pytest.approx(0.7, abs=0.01)
 
 
 @pytest.mark.parametrize("change, says", [

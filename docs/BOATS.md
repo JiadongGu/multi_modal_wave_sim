@@ -83,7 +83,7 @@ A trained model of the forces on this boat (docs/ROM_INTERFACE.md) goes into its
 ## How the hull is cut
 
 Lines go up through the model at 131,072 places. On each, the first surface from below is the bottom, and the end of the solid that reaches into the
-water is the deck. A hollow counts as full up to the height where water would run in. The lines are gathered into 8 x 4 columns (8 x 8 for two
+water is the deck. A closed house or case that stands on the deck counts as watertight, a roof on posts does not. A hollow counts as full up to the height where water would run in. The lines are gathered into 8 x 4 columns (8 x 8 for two
 hulls, more along long ones), so weight, draft and water plane are those of the model. The breadth inside a column is lost: about 8 % of what rights
 our ASV in roll, the same as in its formula. `check` says how much it is if it is over 10 %.
 
