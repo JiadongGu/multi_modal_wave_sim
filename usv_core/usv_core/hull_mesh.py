@@ -225,7 +225,7 @@ class Model:
         if not hasattr(self, "_table"):
             line, z, up = _lines(self.tri, -self.size[:2] / 2, self.step, FINE)
             first = np.r_[True, line[1:] != line[:-1]][:len(line)]
-            if len(line) and up[first].mean() > 0.9:                                         # the whole model is inside out
+            if len(line) and up[first].mean() > 0.9 and up[np.r_[first[1:], True]].mean() < 0.1:       # the whole model is inside out
                 line, z, up = (v[np.lexsort((~up, z, line))] for v in (line, z, ~up))
             begin = np.maximum.accumulate(np.where(first, np.arange(len(line)), 0)) if len(line) else line
             rank = np.arange(len(line)) - begin
