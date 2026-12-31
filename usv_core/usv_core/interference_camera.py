@@ -838,7 +838,8 @@ class LensWater:
         self.sheet = torch.where(self.sheet > DRY, self.sheet, 0.0)
         self.load = self.load * math.exp(-dt / AT_ONCE)
         self.burst = torch.where((self.load.amax((1, 2)) < 0.1 * FLOOD) & (self._fall > 0), self.turns, self.burst)
-        if bool((self._fall > 0).any()):
+        spray = self._fall > 0
+        if bool(spray.any()):
             self.load = self.load + self._fall[:, None, None] * self._shreds()
         flood = self.load > FLOOD
         (nx, ny), (x0, x1, y0, y1) = self.cells, self.window
@@ -1178,13 +1179,15 @@ class LensWater:
         if not bool(batch.any()):
             return ((None, 1.0),)
         u = torch.where(batch[..., None] > 0, self._luck(batch, 0, ids)[..., 2:4], 0.0)
-        q = (at + 1) / 2 * at.new_tensor([nx, ny]) - (0.0 if self.noise else 0.5)
+        q = (at + 1) / 2 * at.new_tensor([nx, ny]) - 0.5 * (not self.noise)
         low = q.floor()
         part = ((q - low - 0.5) / 0.4 + 0.5).clamp(0, 1)                                        # one set gives way to the other within a millimetre
         out = []
-        for i in ((0, 0),) if self.noise else ((0, 0), (1, 0), (0, 1), (1, 1)):
+        if self.noise:                                                                          # the same for all boats: rows, then columns, is cheaper than node by node
+            return ((u[:, low[:, 0, 1].long().clamp(0, ny - 1)][:, :, low[0, :, 0].long().clamp(0, nx - 1)].permute(3, 0, 1, 2), 1.0),)
+        for i in ((0, 0), (1, 0), (0, 1), (1, 1)):
             c = low.long() + torch.tensor(i, device=at.device)
-            weight = 1.0 if self.noise else torch.where(torch.tensor(i, device=at.device) > 0, part, 1 - part).prod(-1)
+            weight = torch.where(torch.tensor(i, device=at.device) > 0, part, 1 - part).prod(-1)
             out.append((u[:, c[..., 1].clamp(0, ny - 1), c[..., 0].clamp(0, nx - 1)].permute(3, 0, 1, 2), weight))
         return out
 
