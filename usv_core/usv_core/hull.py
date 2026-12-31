@@ -58,7 +58,7 @@ class HullCfg:
 
     shape      "wigley": y = (B/2)(1 - (2x/L)^2)(1 + a2 (2x/L)^2)(1 - (z/T)^2) below the waterline,
                wall-sided above it; "box": rectangular; "wedge": a V bottom all along (drop tests);
-               "mesh": cut from a 3D model (hull_mesh.py makes these);
+               (a hull from a 3D model is a hull_mesh.MeshHull, shape "mesh": made by float_hull, not by hand);
                "planing": a V bottom of constant deadrise with vertical sides, a cut-off stern and a rounded bow: the
                models of Fridsma (1969, Davidson Laboratory report 1275, fig. 1)
     a2         fuller ends for a Wigley hull: 0.2 for the models Journee tested (his report's eq. in section 2)
@@ -80,7 +80,7 @@ class HullCfg:
                rule-of-thumb ship values, used only for the inertia handed to the physics engine
     """
 
-    shape: Literal["wigley", "box", "wedge", "planing", "mesh"] = "wigley"
+    shape: Literal["wigley", "box", "wedge", "planing"] = "wigley"
     length: float = 6.10
     beam: float = 2.72
     draft: float = 0.60

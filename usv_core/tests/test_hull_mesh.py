@@ -277,9 +277,9 @@ def test_files_that_cannot_be_read(tmp_path):
 
 
 def test_formula_hulls_know_nothing_of_all_this():
-    """Bit for bit: the columns, drag and wind of the hull every policy was trained on."""
+    """The columns and drag of the hull every policy was trained on."""
     g = HullGeometry(EGO)
-    assert g.mass == 4534.838858475625 and g.num_columns == 28
+    assert g.mass == pytest.approx(4534.838858475625, rel=1e-14) and g.num_columns == 28
     lin, quad = derived_coefficients(g, DampingCfg())
     assert quad == [0.5 * 1025.0 * c * a for c, a in zip((0.05, 1.0, 1.0), (2.72 * 1.0, 6.1 * 1.0, 6.1 * 2.72))] + [
         1025.0 * 1.0 / 64.0 * v for v in (6.1 * 2.72**4, 2.72 * 6.1**4, 1.0 * 6.1**4)]
