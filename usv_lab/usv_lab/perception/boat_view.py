@@ -49,7 +49,7 @@ from usv_lab.tasks.water_fast import FastWater, FastWaterCfg, dark_floor, direct
 SUN, SKY = 500.0, 420.0                     # Isaac's units for the painted light: white and grey plates come out as `film` would paint them
 STRAY = 0.004                               # share of the light that a dry, clean lens spreads: by eye against photos towards the sun
 LEAST, SWIFT = 0.78, 0.5                    # how far the meter closes, and [s] how fast: 95 % of the way in 1.5 s
-SKY_LIGHT, FULL, WHITE = 1.0, 0.025, 4.0    # light no sky has; the mean over that in a picture at which the meter is as far closed as it goes; what one spot counts at most
+FULL = 0.018                                # so much glare in a picture (FastWater.small) closes the meter as far as it goes
 SHUTTER, SEEN = 1 / 300, 0.5                # [s], and how much of a falling drop's faint line outlives a camera's smoothing: by eye, no real clip shows one for sure
 DROPS = {"training": 64, "video": 4000}     # falling drops drawn in one picture, at most
 
@@ -185,10 +185,9 @@ class BoatView:
         wind, env = self.env.weather.wind, self.env
         return None if wind is None else wind.at(pos[:, None], env.sim_time, self.height)[:, 0]
 
-    def _meter(self, small, dt: float) -> None:
-        """The camera's meter: `small` is the light of the picture in large squares."""
-        bright = (small.mean(-1) - SKY_LIGHT).clamp(0, WHITE).mean((1, 2))        # what is brighter than any sky: the sun, its glow, its path; no single spot counts for much
-        want = 1 - (1 - LEAST) * (bright / FULL).clamp(max=1)
+    def _meter(self, glare, dt: float) -> None:
+        """The camera's meter, dt seconds after the last picture."""
+        want = 1 - (1 - LEAST) * (glare / FULL).clamp(max=1)
         self.gain = torch.where(self._metered, want + (self.gain - want) * math.exp(-max(dt, 0.0) / SWIFT), want)
         self._metered[:] = True
 
@@ -215,15 +214,16 @@ class BoatView:
         with env.timer("picture_water"):
             things = depth.reshape(rgb.shape[:3])
             light, depth = self.water.light(rgb, depth, pos, quat, self.K, env.sea, env.sim_time, drops)
+            sea = depth.reshape(things.shape) < things
         none = torch.zeros(light.shape[:3], device=self.device)
         seen, lost, wet = light, none, none
         if self.glass is not None:
             with env.timer("picture_spray_glass"):
                 seen, lost, wet = through_spray(light, depth, pos, quat, self.K, self._cloud, vel, glass=self.glass, light=True,
-                                                sun=self.water.sun(), sea=depth.reshape(things.shape) < things)
+                                                sun=self.water.sun(), sea=sea)
         with env.timer("picture_film"):
-            small = self.water.small(light)
-            self._meter(small, env.sim_time - self._last)
+            small, glare = self.water.small(light, torch.isfinite(things) & ~sea)
+            self._meter(glare, env.sim_time - self._last)
             self._astray, self._last = _spread(small), env.sim_time
             picture = self.water.develop(seen, self.gain, self._astray, STRAY)
         self._picture, self._time, self._clean = Picture(picture, light, depth, lost, wet, none if drops is None else drops), env.sim_time, None

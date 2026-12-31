@@ -61,6 +61,7 @@ SHARP = 0.30                                                # share of the rough
 FINE, SMOOTH = 0.00068, 0.75                                # [rad] a pixel up to which sparks stay apart (1280 across 47 deg), and how fast more even beyond
 EVEN = 0.33                                                 # so that the path is as bright in a small picture as in a large one
 GLOW = 0.9                                                  # light of the sky beside the sun, over the sky's own, for sunlight of 7: by eye
+GLARING, MOST = 1.3, 3.0                                    # light no sky has, and the most a pixel counts over it
 GRID = 32                                                   # cells across the picture for what the lens spreads and the meter sees
 FLOOR = (0.025, 0.030, 0.036)                               # Isaac shows it about as bright as the painted sea is on average
 
@@ -605,17 +606,22 @@ def paint(
 
 
 @wp.kernel
-def shrink(light: wp.array(dtype=wp.vec3h, ndim=3), c: int, out: wp.array(dtype=wp.vec3, ndim=3)):
-    """Means over squares of c x c pixels, those at the edges cut."""
+def shrink(light: wp.array(dtype=wp.vec3h, ndim=3), c: int, thing: wp.array(dtype=bool, ndim=3), bright: wp.array(dtype=float),
+           out: wp.array(dtype=wp.vec3, ndim=3), glare: wp.array(dtype=float)):
+    """Means over squares of c x c pixels, those at the edges cut; glare: light over `bright` on sea and sky, at most MOST in a pixel, mean of the picture."""
     e, i, j = wp.tid()
     total = wp.vec3(0.0, 0.0, 0.0)
     n = float(0.0)
+    over = float(0.0)
     for a in range(i * c, wp.min((i + 1) * c, light.shape[1])):
         for b in range(j * c, wp.min((j + 1) * c, light.shape[2])):
             x = light[e, a, b]
             total += wp.vec3(float(x[0]), float(x[1]), float(x[2]))
             n += 1.0
+            if not thing[e, a, b]:
+                over += wp.clamp((float(x[0]) + float(x[1]) + float(x[2])) / 3.0 - bright[e], 0.0, MOST)
     out[e, i, j] = total / n
+    wp.atomic_add(glare, e, over / float(light.shape[1] * light.shape[2]))
 
 
 @wp.kernel
@@ -786,15 +792,19 @@ class FastWater:
         way = torch.minimum(far * (1 + x * x + y * y).sqrt().to(far), _horizon(eye)[:, None, None])
         return torch.where(torch.isfinite(far), -torch.expm1(-extinction(self.sight, self.rain)[:, None, None] * way), 0.0)
 
-    def small(self, light: torch.Tensor) -> torch.Tensor:
-        """[N, rows, about GRID, 3] the light in large squares, with all of the sun in it."""
+    def small(self, light: torch.Tensor, thing: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """[N, rows, about GRID, 3] the light in large squares, with all of the sun in it; [N] how much glare is in the picture: light that neither sky
+        nor foam has. thing [N, H, W]: where Isaac has drawn something: a white deck in the sun is no glare."""
         n, h, w = light.shape[:3]
         c = max(1, w // GRID)
-        out = torch.empty((n, -(-h // c), -(-w // c), 3), device=self.device)
+        out, glare = torch.empty((n, -(-h // c), -(-w // c), 3), device=self.device), torch.zeros(n, device=self.device)
+        sun, sunlight, _, _, ambient = light_of(self.look[:, 0], self.look[:, 1], self.look[:, 2])
+        lit = direct_share(self.look[:, 0], self.sight, self.rain) * (sun[:, 2] + 0.25).clamp(max=1.0)
+        bright = (0.1 + 0.82 * (ambient + sunlight * lit[:, None] / math.pi).mean(-1)).clamp_min(GLARING)                 # just over foam in this sun
         with self._stream():
             wp.launch(shrink, dim=out.shape[:3], device=wp.device_from_torch(self.device),
-                      inputs=[wp.from_torch(light.contiguous(), dtype=wp.vec3h), c, wp.from_torch(out, dtype=wp.vec3)])
-        return out
+                      inputs=[wp.from_torch(light.contiguous(), dtype=wp.vec3h), c, wp.from_torch(thing.contiguous()), _arr(bright), wp.from_torch(out, dtype=wp.vec3), wp.from_torch(glare)])
+        return out, glare
 
     def develop(self, light: torch.Tensor, gain=None, glow=None, stray: float = 0.0) -> torch.Tensor:
         """The picture [N, H, W, 3] uint8 a camera makes of light. gain [N]: of its meter; glow: `small`, blurred, of which the lens spreads the

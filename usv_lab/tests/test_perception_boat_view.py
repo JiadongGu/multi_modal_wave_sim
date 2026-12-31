@@ -339,6 +339,11 @@ def test_the_meter_closes_towards_the_sun_and_opens_again_in_a_second_or_two(boa
         gains.append(float(view.gain))
     assert towards < gains[0] < towards + 0.05 and all(a <= b + 1e-6 for a, b in zip(gains, gains[1:]))
     assert gains[14] < 0.98 and gains[45] > 0.98 and gains[-1] > 0.99
+    out = env.camera.data.output                                                               # a white deck in the sun behind is no glare, nor is foam
+    out["rgb"][:, 60:], out["distance_to_image_plane"][:, 60:] = 255, 1.0
+    view._time = None
+    view.water.look[:, 8] = 3.0
+    assert view.rgb is not None and (view.light[:, 24:60].float().mean(-1) > 0.7).float().mean() > 0.02 and float(view.gain) > 0.99
     env.resample_sea(torch.arange(1))
     assert view.rgb is not None and float(view.gain) > 0.99                                    # a new world: no memory of the last
 
