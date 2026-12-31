@@ -71,7 +71,10 @@ measured beside one photo (sun 14 deg, choppy water), share of the path's core a
 | before (a smooth band) | 88 | 77 | 20 | 5.4 |
 | now, 6 moments, 8 and 12 m/s of wind | 19 to 23 | 10 to 16 | 7 to 13 | 1.1 to 1.2 |
 
-Pictures 128 wide show the path nearly solid, as the fine one does when it is averaged to that size (12 to 30 % brighter on average in four cases).
+So ours is a little less full than that one photo; its pure white is inside what 14 photos show (0 to 1.3 %).
+
+Pictures 128 wide show the path nearly solid, as the fine one does when it is averaged to that size. How bright, against that average: -6, -3, +9, +11 % in the four
+cases it was set by, -3 to +10 % in six others (sun 6 to 40 deg, wind 3 to 16 m/s).
 `water.sight` (km) and `water.rain` (mm/h), one number for each boat, set the haze: usv_core/interference_air.py has the laws.
 
 ## How far to trust it

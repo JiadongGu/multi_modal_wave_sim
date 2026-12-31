@@ -59,7 +59,7 @@ def boats(isaac, monkeypatch):
         K = torch.tensor([[F, 0.0, W / 2], [0.0, F, H / 2], [0.0, 0.0, 1.0]]).expand(n, 3, 3)
         camera = SimpleNamespace(data=SimpleNamespace(output={"rgb": rgb, "distance_to_image_plane": depth}, intrinsic_matrices=K))
         env.cfg, env.num_envs, env.device, env.step_dt, env.reset_count, env.water = cfg, n, "cpu", 1 / 30, 0, None
-        env.timer, env.sim = importlib.import_module("usv_lab.tasks.timing").StepTimer(), SimpleNamespace(is_rendering=True)
+        env.timer, env.sim = importlib.import_module("usv_lab.tasks.timing").StepTimer(), SimpleNamespace(is_rendering=True, render=lambda: None)
         env.scene = MagicMock(env_origins=torch.tensor([3.0, 0.0, 0.0]).expand(n, 3), sensors={"top_cam": camera})
         env.scene.__getitem__.return_value = body
         env._init_usv()
@@ -128,6 +128,22 @@ def test_a_reset_of_some_worlds_leaves_the_others_alone(boats):
     assert view.wet[[1, 3]].max() == 0 and torch.equal(view.wet[[0, 2]], wet[[0, 2]])
 
 
+def test_a_look_before_a_reset_does_not_leave_the_old_frame(boats):
+    """Isaac draws once for each step and each sim.render: whoever looked before the reset of the same step gets a new frame after it."""
+    env = boats("boat: {camera: training}", 2)
+    drawn, output = [0], env.camera.data.output
+    env.sim.render = lambda: drawn.__setitem__(0, drawn[0] + 1)
+    env.boat_view.rgb
+    output["rgb"][1] = 200                                                                     # where the boat of world 1 stands now
+    env.resample_sea(torch.tensor([1]))
+    assert (env.boat_view.clean[1, 32:40, 102:].float().mean() > 150) and drawn == [1]
+    env.boat_view.rgb
+    env.sim_time += env.step_dt
+    env.resample_sea(torch.tensor([0]))                                                        # nobody had looked in this step
+    env.boat_view.rgb
+    assert drawn == [1]
+
+
 def test_the_treadmill_does_not_show(boats):
     env = run(boats(RAIN + "wind: {speed_ms: 12}"), 3)
     env.sea_offset[:] = torch.tensor([400.0, -150.0, 0.0])
@@ -187,10 +203,12 @@ def test_spray_in_the_air_is_in_the_picture_and_its_truth_beside_it(boats):
 
 
 def test_white_water_is_painted_on_the_sea_only(boats):
-    env = run(boats("wind: {speed_ms: 6}\nboat: {camera: training}\nspray: {detail: training}\nsky: {sun_from_deg: 180}"), 0.1)
+    env = run(boats("wind: {speed_ms: 6}\nboat: {camera: video}\nspray: {detail: video}\nsky: {sun_from_deg: 180}",
+                    change=lambda cfg: vars(cfg.scene.top_cam).update(width=W, height=H)), 0.1)
     d = env.camera.data.output["distance_to_image_plane"]
     d[:, 30:60, 100:] = 5.0                                                                    # a thing that stands in the water beside the bow
-    env.spray.foam[:] = 5.0
+    with torch.inference_mode():
+        env.spray.foam[:] = 5.0
     view = env.boat_view
     view._time = None
     white = (view.rgb.int() - view.clean.int()).abs().amax(-1) > 8

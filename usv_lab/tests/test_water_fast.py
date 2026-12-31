@@ -192,11 +192,14 @@ def test_the_path_of_the_sun_is_sparks_with_the_light_of_the_smooth_one(monkeypa
 
 
 def test_the_glare_ends_when_the_boat_turns_away_and_is_wide_in_wind():
-    def white(turn, sun=14.0, wind=8.0):
-        L = towards(sun, wind, turn)[1]()[0][0, 40:].float().mean(-1)
-        return float((L > 1.0).float().mean())
+    path = lambda turn, wind=8.0: torch.stack([towards(14.0, wind, turn)[1](5.0 + 2 * i)[0][0, 40:].float().mean(-1) for i in range(4)])
+    white = lambda turn: float((path(turn) > 1.0).float().mean())
+
+    def width(wind):
+        across = path(0, wind).mean((0, 1))
+        return int((across > (across.min() + across.max()) / 2).sum())
     assert white(0) > 0.08 and white(75) < 0.004 and white(180) < 0.004
-    assert white(0, wind=3.0) < 0.8 * white(0, wind=14.0)
+    assert width(3.0) < 0.8 * width(14.0)
 
 
 def test_the_sun_is_white_when_up_and_orange_when_low():

@@ -23,7 +23,7 @@ sensor last was, and its speed is the boat's plus what the turning adds.
 
 Glare is nothing by itself but light that every stage hands on uncut: the sun and its sparks on the waves are up to thousands of times white, drops
 on the glass that bend the way towards them turn white, and only the last stage has an end. The camera: the lens spreads STRAY of all light
-over about a tenth of the picture's width, seen only round the sun; the meter closes a little when much of the picture is over white, down to LEAST,
+over about a tenth of the picture's width, seen only round the sun; the meter closes a little when the sun, its glow or its path are in the picture, down to LEAST,
 within about 1.5 s (it follows the pictures that are asked for; after a reset it is where it wants to be).
 
 One sun: `prepare_scene`, called before the env is built, puts Isaac's sun where the painted one stands and gives sun and sky the painted
@@ -49,8 +49,8 @@ from usv_lab.tasks.water_fast import FastWater, FastWaterCfg, dark_floor, direct
 SUN, SKY = 500.0, 420.0                     # Isaac's units for the painted light: white and grey plates come out as `film` would paint them
 STRAY = 0.004                               # share of the light that a dry, clean lens spreads: by eye against photos towards the sun
 LEAST, SWIFT = 0.78, 0.5                    # how far the meter closes, and [s] how fast: 95 % of the way in 1.5 s
-CALM, FULL, WHITE = 0.30, 0.44, 4.0         # mean light of a picture at which it begins to close and is as far as it goes, and what one spot counts at most
-SHUTTER = 1 / 150                           # [s] under rain clouds: long enough that falling drops are faint, as in clips
+SKY_LIGHT, FULL, WHITE = 1.0, 0.025, 4.0    # light no sky has; the mean over that in a picture at which the meter is as far closed as it goes; what one spot counts at most
+SHUTTER, SEEN = 1 / 300, 0.5                # [s], and how much of a falling drop's faint line outlives a camera's smoothing: by eye, no real clip shows one for sure
 DROPS = {"training": 64, "video": 4000}     # falling drops drawn in one picture, at most
 
 
@@ -136,7 +136,7 @@ class BoatView:
         if self.rain is not None or env.spray is not None:
             drops = "tracked" if s.boat.camera == "video" else "noise"
             self.glass = LensWater(n, self.K, (cam.width, cam.height), CameraCfg.weather(drops), dev, seed)
-        self._last = 0.0
+        self._last, self._time, self._redraw = 0.0, None, False
         none = torch.zeros(n, 1, 3, device=dev)
         self._no_spray = SimpleNamespace(pos=none, vel=none, radius=none[..., 0], drop=none[..., 0] + 1e-3, depth=lambda: none[..., 0])
         self.reset()
@@ -155,6 +155,7 @@ class BoatView:
         self._metered[ids] = False
         if self.glass is not None:
             self.glass.reset(ids)
+        self._redraw = self._redraw or self._time == self.env.sim_time          # Isaac draws once a step: it has done so, with the boats where they were
         self._time = None                                                       # what was seen is out of date
 
     @property
@@ -186,8 +187,8 @@ class BoatView:
 
     def _meter(self, small, dt: float) -> None:
         """The camera's meter: `small` is the light of the picture in large squares."""
-        bright = small.amax(-1).clamp(max=WHITE).mean((1, 2))                # the sun itself counts no more than white
-        want = 1 - (1 - LEAST) * ((bright - CALM) / (FULL - CALM)).clamp(0, 1)
+        bright = (small.mean(-1) - SKY_LIGHT).clamp(0, WHITE).mean((1, 2))        # what is brighter than any sky: the sun, its glow, its path; no single spot counts for much
+        want = 1 - (1 - LEAST) * (bright / FULL).clamp(max=1)
         self.gain = torch.where(self._metered, want + (self.gain - want) * math.exp(-max(dt, 0.0) / SWIFT), want)
         self._metered[:] = True
 
@@ -197,6 +198,9 @@ class BoatView:
         if self._time == env.sim_time:
             return self._picture
         env.update_spray(looking=True)                                          # spray and glass up to now
+        if self._redraw:
+            env.sim.render()
+            self._redraw = False
         with env.timer("picture_isaac"):
             out = env.camera.data.output                                        # asking is what draws it
             rgb, depth = _plain(out["rgb"]), _plain(out["distance_to_image_plane"])
@@ -207,7 +211,7 @@ class BoatView:
                 wind = self._wind(pos)
                 wind = torch.zeros_like(vel) if wind is None else torch.nn.functional.pad(wind, (0, 3 - wind.shape[-1]))
                 self._drop_gen.manual_seed(self._seed + round(1000 * env.sim_time))                  # the same drops if one looks again
-                drops = falling(self.rain, wind, vel, quat, self.K, depth, pos[:, 2], SHUTTER, most=self._most, gen=self._drop_gen)
+                drops = falling(self.rain, wind, vel, quat, self.K, depth, pos[:, 2], SHUTTER, most=self._most, gen=self._drop_gen) * SEEN
         with env.timer("picture_water"):
             things = depth.reshape(rgb.shape[:3])
             light, depth = self.water.light(rgb, depth, pos, quat, self.K, env.sea, env.sim_time, drops)
