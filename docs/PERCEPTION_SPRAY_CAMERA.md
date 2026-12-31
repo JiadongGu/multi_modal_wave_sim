@@ -276,11 +276,16 @@ heavy rain from ahead: after 10 s one drop had run, after 40 s 33. A drop that r
 `tracked` follows the larger drops one by one. `noise` follows none, but loses water by the same rule, weight and wind together against the hold of the glass, largest drops first: fixed random numbers per boat, a few big drops that sit for seconds and then slide, and size, softness and cover that differ from boat to boat by up to 30 %.
 Both count the same water. Between 12, 32 and 128 kept drops the covered share differs by less than 20 % (measured: 3 %).
 
+**A hit renews the glass where it lands** (31 Dec). Before, the drops one saw hung on the amount of water alone, so after every splash the very same ones were there again. Now each cell of 2.5 mm that gets 0.02 mm
+of spray within 0.1 s is under a sheet of water at once, in which the scene swims; the sheet breaks up along threads within half a second and leaves other drops, large ones too. Cells that were not hit keep theirs: a weak hit takes a part of
+the glass, a strong one all of it. A single drop from 1.5 mm up, of rain too, does the same on its own splat for a tenth of a second, so heavy rain renews a glass slowly. Thresholds and times are by eye. The water and the covered share after the
+sheet stay as they were; while it is there the wet share goes to 1 where it lies. `CameraCfg.weather(..., renew=False)` gives the old glass.
+
 **Wind along the glass** pushes the drops, with gravity in the camera's own tilt and roll. The drag is a published fit for wind-driven drops (0.36 on their front); it equals the weight of the largest drop that holds at
 12 m/s. Below that the drops still go down, at a slant. The same source finds that drops hold 1.8 times better against wind than against weight; that is left out, so ours start a little early.
 
 **The look.** A drop now also carries 25 % of the picture's mean light, evenly over the drop: over a dark deck it is a light veil, as in the clip of the dinghy. More of it towards the rim, as first tried, drew a pale ring and read as a soap bubble. Outlines are uneven, and two drops that merged make a longer one.
 Small drops are blurred by the lens: a single sharp sample of the scene per point had left small crosses over the deck.
 
-**Not modelled:** the wind that a glass facing it sends towards its edges, lee behind the boat's own house, a closed sheet of water (waves over the camera: separate work), salt, rain in the air. `LensWater.cover(share)` sets the covered share from outside.
+**Not modelled:** the wind that a glass facing it sends towards its edges, lee behind the boat's own house, how a sheet of water flows (after a hit it only breaks up; waves over the camera: separate work), salt. `LensWater.cover(share)` sets the covered share from outside.
 **Not checked:** a real camera in rain; other seeds of the table; whether a detector fails on it as on real drops. A scenario with rain and a camera uses it.
