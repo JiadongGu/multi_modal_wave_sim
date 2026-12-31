@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-pytest.importorskip("warp")
+wp = pytest.importorskip("warp")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))                              # this copy's usv_lab, not an installed one
 
 from usv_core import FlatWater, SeaCfg, SineWaveField, quat_from_euler, sea_state  # noqa: E402
@@ -135,6 +135,32 @@ def test_steep_crests_are_white_and_only_they():
     w = sea.waves
     fall = torch.stack([(w.amp[:, None] * w.k[:, None] * torch.sin(sea._phase(hit[..., :2], t - a))).sum(-1) for a in (0.0, 0.6, 1.3)]).amax(0)
     assert float(fall[white].mean()) > 2.0 * float(fall[water].mean()) and float(fall[white].min()) > 0.1
+
+
+def test_foam_close_to_a_fine_camera_has_holes_and_froth_and_small_pictures_are_as_before(monkeypatch):
+    """The same white water drawn with and without the finer foam (CLOSE = 0): close by many more edges and less even white, about as much white in all."""
+    from usv_lab.tasks import water_fast
+    n, t, look = 8, 3.0, dict(clouds=(1.0, 1.0), sun_height=(50.0, 50.0), light=(1.0, 1.0), warmth=(0.0, 0.0), roughness=(1.0, 1.0), foam=(4.0, 4.0))
+    sea = sea_of(n, 4)
+    _, _, pos, quat = scene(n, sea, t, height=2.0)
+    got = {}
+    for close in (water_fast.CLOSE, 0.0):
+        monkeypatch.setattr(water_fast, "CLOSE", close)
+        wp.get_module(water_fast.__name__).mark_modified()
+        water = FastWater(n, FastWaterCfg(**look))
+        for size, f in ((96, F), (240, 10 * F)):                                                # the training picture; a piece of one 1280 wide
+            k = [[f, 0.0, size / 2], [0.0, f, 0.0 if size > 200 else size / 2], [0.0, 0.0, 1.0]]
+            rgb, far = water.draw(torch.zeros(n, size, size, 3, dtype=torch.uint8), torch.full((n, size, size), math.inf), pos, quat, k, sea, t)
+            got[close, size] = rgb.float().mean(-1), far
+    monkeypatch.undo()
+    wp.get_module(water_fast.__name__).mark_modified()
+    (new, far), (old, _) = got[water_fast.CLOSE, 240], got[0.0, 240]
+    assert torch.equal(got[water_fast.CLOSE, 96][0], got[0.0, 96][0])
+    white = (old > 200) & (far < 8.0)
+    assert float(white.float().mean()) > 0.02
+    edges = lambda p: (p[:, 1:] - p[:, :-1]).abs()[white[:, 1:] & white[:, :-1]].mean()
+    assert float(edges(new)) > 3 * float(edges(old)), (float(edges(new)), float(edges(old)))
+    assert float(new[white].mean()) > 0.75 * float(old[white].mean())
 
 
 def test_a_small_picture_changes_no_more_than_the_same_one_drawn_finer():

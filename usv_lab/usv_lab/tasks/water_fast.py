@@ -55,7 +55,7 @@ RIPPLE_N, RIPPLE_M = 512, 23.7                              # the tile of ripple
 RIPPLE_WAVES = (0.12, 2.4)                                  # [m] their lengths
 LACE_N, LACE_M = 512, 9.3                                   # pattern of foam
 CLOSE = 1.2                                                 # foam closer than this many of its pattern's cells (18 mm) to a pixel gets finer foam in it: in
-                                                            # a picture 1280 wide from 13 m on, wholly from 3 m; in one 128 wide never beyond 1.3 m
+                                                            # a picture 1280 wide from 13 m on, wholly from 3 m; in one under 430 wide (47 deg) never
 CLOUD_N = 512
 CLEAR = 50.0                                                # [km] visibility of the day as painted
 POCK = 0.06                                                 # [m] squares of the sea in which one rain drop at a time makes a ring
@@ -594,11 +594,18 @@ def paint(
         0.62 * wp.clamp((fall1 - limit) / rough[e][3], 0.0, 1.0), 0.36 * wp.clamp((fall2 - limit) / rough[e][3], 0.0, 1.0)))
     if amount > 0.0:
         cells = 2.4 * wide * float(LACE_N) / LACE_M
+        close = pixel < 3.0 * FINE and cells < CLOSE
+        if close:                                    # the pattern is finer than the search for the surface: one step closer to it, or seams show
+            miss = wp.clamp((oz + s * d[2] - eta) / wp.max(down + sx * d[0] + sy * d[1], 0.3 * down + 0.02), -0.05, 0.05)
+            x += miss * d[0]
+            y += miss * d[1]
+            u += miss * (d[0] * r[0] + d[1] * r[1]) / RIPPLE_M
+            v += miss * (d[1] * r[0] - d[0] * r[1]) / RIPPLE_M
         worn = seen1(lace, LACE_N, 10, x / LACE_M + lace_at[e][0], y / LACE_M + lace_at[e][1], cells * 1.5)
         soft = 0.12 + 0.05 * wp.min(cells, 8.0)
         white = wp.smoothstep(-soft, soft, amount - worn)
         pale = 0.78
-        if cells < CLOSE:
+        if close:
             by = 1.0 - wp.smoothstep(0.25 * CLOSE, CLOSE, cells)
             streak = seen1(lace, LACE_N, 10, 7.0 * u, 18.0 * v, cells * 27.0 * LACE_M / RIPPLE_M)            # u: down the wind; whole numbers, for u and v jump by 1
             froth = seen1(lace, LACE_N, 10, 38.0 * u + 0.37, 50.0 * v + 0.11, cells * 75.0 * LACE_M / RIPPLE_M)
