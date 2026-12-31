@@ -1189,12 +1189,13 @@ def _soften(low, cells):
 
 
 def _splat(drop, speed):
-    """[m^2] of glass that a drop of this diameter covers as it splashes: drop x We^(1/4) wide (Clanet et al. 2004, from memory)."""
-    return math.pi / 4 * drop ** 2.5 * speed.abs() * (WATER / TENSION) ** 0.5
+    """[m^2] of glass that a drop of this diameter sweeps clear as it splashes: half as wide as it spreads, by eye (its rim is a few hundredths of a
+    millimetre thin), and it spreads to drop x We^(1/4) (Clanet et al. 2004, from memory)."""
+    return math.pi / 16 * drop ** 2.5 * speed.abs() * (WATER / TENSION) ** 0.5
 
 
 def _swell(dev):
-    """[3, 128, 128], repeating: two of smooth waves, 1 rms, some 8 to 20 mm long on TILE[0] of glass; and shares, 1 on average, 0 to 3."""
+    """[3, 128, 128], repeating: two of smooth waves, 1 rms, some 8 to 20 mm long on TILE[0] of glass; and shares, 1 on average, 0.4 to 1.6."""
     key = f"swell{dev}"
     if key not in _tables:
         g, f = torch.Generator().manual_seed(8), torch.fft.fftfreq(128) * 128
@@ -1203,7 +1204,7 @@ def _swell(dev):
         a, b, c = waves(5.0), waves(5.0), waves(16.0)                                           # 16: 8 cells of PATCH from one shred to the next
         rank = torch.empty(128 * 128)
         rank[c.flatten().argsort()] = (torch.arange(128 * 128) + 0.5) / 128 ** 2
-        _tables[key] = torch.stack([a / a.std(), b / b.std(), 3 * rank.view(128, 128) ** 2]).to(dev)
+        _tables[key] = torch.stack([a / a.std(), b / b.std(), 0.4 + 1.2 * rank.view(128, 128)]).to(dev)
     return _tables[key]
 
 

@@ -597,6 +597,93 @@ def test_running_drops_take_the_small_ones_along():
     assert float(glass.film[0, :, 0].mean()) > 0.95 * float(before[0, :, 0].mean())
 
 
+# ------------------------------------------------------------------ a hit renews the drops
+
+
+def hits(drops, amounts, n=6, renew=True, only=None, seed=1, drop=1e-3):
+    """Glasses that are struck by `amounts` of spray (depth of the puff), each followed by 2 s of nothing: the glass; what is wet and which drops
+    each cell shows after each."""
+    glass, seen = LensWater(n, K, (W, H), CameraCfg.weather(drops, renew=renew, humidity=1.0), seed=seed), []
+    none, quat = cloud([[0.0] * 5], n), quat_from_euler(torch.zeros(n), torch.full((n,), math.radians(10)), torch.zeros(n))
+    for depth in amounts:
+        puff = cloud([[0.0, 0.0, 0.0, 3.0, depth]], n, drop, (-5.0, 0.0, 0.0))
+        if only is not None:
+            puff.radius = puff.radius.clone()
+            puff.radius[[i for i in range(n) if i not in only]] = 0
+        for i in range(60):
+            was = glass.batch.clone() if renew else None
+            glass.step(puff if i < 3 else none, torch.zeros(n, 3), quat, AHEAD.expand(n, 3), 1 / 30, (-10.0, 0.0))
+            if renew and not torch.equal(was, glass.batch):                                             # nothing is seen to change: it is under water
+                assert float(look(none, n, glass=glass).wet[struck(glass, was, glass.batch)[0]].min()) > 0.99
+        seen.append((look(none, n, glass=glass).wet, getattr(glass, "batch", torch.zeros(1)).clone()))
+    return glass, seen
+
+
+def struck(glass, was, now):
+    """[N, H, W] pixels whose cells of the glass were hit in between, and those with no such cell near them."""
+    x0, x1, y0, y1 = glass.window
+    (fx, fy, cx, cy), far = glass.lens, glass.cfg.glass
+    x, y = ((torch.arange(W) + 0.5 - cx) / fx * far - x0) / (x1 - x0), ((torch.arange(H) + 0.5 - cy) / fy * far - y0) / (y1 - y0)
+    at = torch.stack(torch.meshgrid(x, y, indexing="xy"), -1)[None].expand(len(now), -1, -1, -1) * 2 - 1
+    hit = (was != now).float()[:, None]
+    wide, core = torch.nn.functional.max_pool2d(hit, 3, 1, 1), 1 - torch.nn.functional.max_pool2d(1 - hit, 3, 1, 1)
+    pick = lambda m: torch.nn.functional.grid_sample(m, at, mode="nearest", align_corners=False)[:, 0] > 0.5
+    return pick(core), ~pick(wide)
+
+
+def alike(a, b):
+    return float(torch.corrcoef(torch.stack([a, b]))[0, 1])
+
+
+@pytest.mark.parametrize("drops", ["tracked", "noise"])
+def test_a_hit_leaves_other_drops_where_it_lands_and_the_old_ones_elsewhere(drops):
+    amounts = (0.7, 0.7, 0.7)                                                                           # weak hits: part of the glass each time
+    glass, seen = hits(drops, amounts, 24)
+    _, same = hits(drops, amounts, 24, renew=False)
+    for (a, was), (b, now), (c, _), (d, _) in zip(seen, seen[1:], same, same[1:]):
+        hit, dry = struck(glass, was, now)
+        assert 0.1 < float(hit.float().mean()) < 0.9 and float(dry.float().mean()) > 0.02
+        assert alike(a[hit], b[hit]) < 0.25 and alike(c[hit], d[hit]) > 0.5                             # as it was before: the same drops again
+        assert alike(a[dry], b[dry]) > 0.5
+    assert not bool((glass.sheet > 0).any()) and bool(((glass.water() + glass.left) / glass.landed - 1).abs().max() < 2e-3)
+    assert float(seen[-1][0].mean()) == pytest.approx(float(same[-1][0].mean()), rel=0.1)               # as much is covered as before
+    whole, strong = hits(drops, (5.0, 5.0, 5.0), 12)                                                    # strong ones: all of it, never the same twice
+    assert all(alike(strong[i][0].flatten(), strong[j][0].flatten()) < 0.25 for i, j in ((0, 1), (1, 2), (0, 2)))
+
+
+@pytest.mark.parametrize("drops", ["tracked", "noise"])
+def test_large_drops_are_swept_away_too(drops):
+    glass, _ = hits(drops, (0.0,), 24)
+    if drops == "tracked":
+        glass.volume[:, :4], glass.place[:, :4] = 1e-8, torch.tensor([[-0.01, -0.005], [0.01, -0.005], [-0.01, 0.005], [0.01, 0.005]])
+    else:
+        glass.heavy[:, 6] = 0.2 * glass.stages[0]
+        glass._sit(torch.zeros(24, 2))
+    was, wide, none = glass.place.clone(), glass.volume > 0, cloud([[0.0] * 5], 24)
+    puff = cloud([[0.0, 0.0, 0.0, 3.0, 15.0]], 24, 1e-3, (-5.0, 0.0, 0.0))
+    glass.step(none, torch.zeros(24, 3), LEVEL.expand(24, 4), torch.zeros(24, 3), 1 / 30)
+    assert float((glass.place - was)[wide].norm(dim=-1).max()) < 2e-3                                   # nothing hit it: they stay
+    glass.step(puff, torch.zeros(24, 3), LEVEL.expand(24, 4), torch.zeros(24, 3), 1 / 30)
+    kept = wide & (glass.volume > 0)
+    assert int(kept.sum()) > 30 and float(((glass.place - was)[kept].norm(dim=-1) > 2e-3).float().mean()) > 0.9
+
+
+@pytest.mark.parametrize("drops", ["tracked", "noise"])
+def test_without_a_hit_the_drops_stay_and_each_boat_is_on_its_own(drops):
+    glass, seen = hits(drops, (0.02, 0.02, 0.02), 6)                                                    # drizzle blown up from the sea
+    assert int(glass.batch.max()) == 0
+    assert all(torch.equal(a[0], b[0]) for a, b in zip(seen, hits(drops, (0.02, 0.02, 0.02), 6, renew=False)[1]))
+    both, one = hits(drops, (2.0, 2.0), 6, only=[0, 1, 4])[1], hits(drops, (2.0, 2.0), 6, only=[1])[1]
+    assert all(torch.equal(a[0][1], b[0][1]) for a, b in zip(both, one)) and bool((both[1][1][[0, 1, 4]] > 0).any(-1).any(-1).all()) and not bool(both[1][1][[2, 3, 5]].any())
+    assert not torch.equal(both[1][0][0], both[1][0][1])
+
+
+@pytest.mark.parametrize("drops", ["tracked", "noise"])
+def test_rain_renews_the_glass_drop_by_drop(drops):
+    share = lambda rate, seconds: float((showers(64, rate, seconds, (-10.0, 0.0), (3.0, 0.0, 0.0), (0, 10, 0), drops=drops).batch > 0).float().mean())
+    assert share(2.0, 10.0) < 0.15 and share(50.0, 1.0) < 0.35 and share(50.0, 20.0) > 0.7
+
+
 # ------------------------------------------------------------------ wind and the boat's motion
 
 
