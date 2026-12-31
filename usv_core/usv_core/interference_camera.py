@@ -570,6 +570,7 @@ class LensWater:
         self.patch = self.area / (self.cells[0] * self.cells[1])
         self.film = torch.zeros(num_boats, self.cells[1], self.cells[0], device=self.device)    # [m] water in the small drops
         self.left = torch.zeros(num_boats, device=self.device, dtype=torch.float64)
+        self._nodes = None
         self.rained, self._tile, self.noise = False, None, c.drops == "noise"                   # rained: small drops are a pattern from now on
         self.drift = torch.zeros(num_boats, 2, device=self.device)                              # each lens sees another part of the pattern
         self.look = torch.ones(num_boats, 3, device=self.device)                                # size, softness and cover of each boat's drops
@@ -587,6 +588,7 @@ class LensWater:
             self.batch = torch.zeros_like(self.film, dtype=torch.long)                          # which set of small drops it shows; 0: the first
             self.sheet, self.fade, self.load = (torch.zeros_like(self.film) for _ in range(3))  # [mm] sheet of water; how fast it thins; [m] water of late
             self.turns, self.burst = (torch.zeros(num_boats, dtype=torch.long, device=self.device) for _ in range(2))
+            self._centres = x0 + (torch.arange(nx := self.cells[0], device=self.device) + 0.5) * (x1 - x0) / nx, y0 + (torch.arange(ny := self.cells[1], device=self.device) + 0.5) * (y1 - y0) / ny
             self.run = torch.zeros(num_boats, device=self.device)                              # [m] waves on the sheets have run
             self._own = torch.arange(num_boats, device=self.device) * 1237 + seed * 31
         if c.drops:
@@ -809,10 +811,10 @@ class LensWater:
         own = self._own[ids].view(-1, *[1] * (turns.dim() - 1))
         return torch.special.ndtr(_dice(self.device)[(own + 7919 * turns + 977 * k) % 65536])
 
-    def _shreds(self):
-        """[N, rows, columns] how much of the spray's water strikes each cell, 1 on average: the same from the start of a burst to its end. Only for
+    def _shreds(self, ids):
+        """[M, rows, columns] how much of the spray's water strikes each cell of the boats `ids`, 1 on average: the same from the start of a burst to its end. Only for
         what counts as a hit: the drops it leaves are spread evenly, or tracked glasses would be covered up to a fifth less than before."""
-        (nx, ny), u = self.cells, self._luck(self.burst)
+        (nx, ny), u = self.cells, self._luck(self.burst[ids], 0, ids)
         field = _swell(self.device)[1]
         row = (torch.arange(ny, device=self.device) + (u[:, :1] * 128).long()) % 128
         column = (torch.arange(nx, device=self.device) + (u[:, 1:2] * 128).long()) % 128
@@ -838,12 +840,12 @@ class LensWater:
         self.sheet = torch.where(self.sheet > DRY, self.sheet, 0.0)
         self.load = self.load * math.exp(-dt / AT_ONCE)
         self.burst = torch.where((self.load.amax((1, 2)) < 0.1 * FLOOD) & (self._fall > 0), self.turns, self.burst)
-        spray = self._fall > 0
-        if bool(spray.any()):
-            self.load = self.load + self._fall[:, None, None] * self._shreds()
+        some = (self._fall > 0).nonzero()[:, 0]
+        if len(some):
+            self.load = self.load.index_add(0, some, self._fall[some, None, None] * self._shreds(some))
         flood = self.load > FLOOD
         (nx, ny), (x0, x1, y0, y1) = self.cells, self.window
-        x, y = x0 + (torch.arange(nx, device=self.device) + 0.5) * (x1 - x0) / nx, y0 + (torch.arange(ny, device=self.device) + 0.5) * (y1 - y0) / ny
+        x, y = self._centres
         under = flood
         if bool((reach > 0).any()):
             under = flood | (((x - spot[..., :1]).square()[:, :, None] + (y - spot[..., 1:]).square()[..., None]) < reach.square()[..., None, None]).any(1)
@@ -1051,7 +1053,7 @@ class LensWater:
         sums = sums / sums[:, 3:].clamp_min(1.0)
         if self.rained and bool((self.film[ids] > 0).any()):
             sums = sums + (1 - sums[:, 3:]) * self._pattern(ids, low if self.noise else picture, (h, w), around, step, (gh, gw), sun)
-        if self.fresh and bool((self.sheet[ids] > 0).any()):
+        if self.fresh:
             sums = self._veiled(sums, ids, low if self.noise else picture, (h, w), around, step, sun)
         if self.noise and step % 2 == 0:                                                                # the same as _spread, but faster
             wide = F.interpolate(sums.to(picture.dtype), scale_factor=step, mode="bilinear")[:, :, step // 2:step // 2 + h, step // 2:step // 2 + w]
@@ -1114,20 +1116,26 @@ class LensWater:
         """[M, 4, gh, gw] the wet glass `sums` with the sheets of water over it that a hit leaves for a moment. The formula of the sheet that a wave
         leaves on a camera (set by eye for that): waves run down it and turn the light by thickness x slope, thick water blurs, and where it is thin it opens."""
         some = (self.sheet[ids].amax((1, 2)) > 0).nonzero()[:, 0]
-        (gh, gw), (h, w), (fx, fy, cx, cy), dev, ids = sums.shape[2:], size, self.lens, sums.device, ids[some]
-        x, y = (torch.arange(gw, device=dev) * step - cx) / fx, (torch.arange(gh, device=dev) * step - cy) / fy
-        (x0, x1, y0, y1), glass = self.window, self.cfg.glass
-        at = torch.stack(torch.meshgrid((x * glass - x0) / (x1 - x0) * 2 - 1, (y * glass - y0) / (y1 - y0) * 2 - 1, indexing="xy"), -1)
-        thick = F.grid_sample(self.sheet[ids][:, None], at.expand(len(ids), -1, -1, -1), padding_mode="border", align_corners=False)[:, 0]
-        thick = thick * ((at[..., 1] + 1) / 2).clamp(0.36, 1).sqrt()                              # [mm] thin above, thick below
-        u, run = self._luck(self.burst)[ids][:, 2:4, None, None], self.run[ids][:, None, None]
-        right, down = x * glass, y[:, None] * glass
-        a = _ripple(right + u[:, 0] * TILE[0], down + u[:, 1] * TILE[0] - run)                   # [M, 3, gh, gw]
-        b = _ripple(0.7 * right - u[:, 0] * TILE[0], 0.7 * down + (u[:, 1] + 0.37) * TILE[0] - 0.5 * run)                  # broader and slower
-        share = ((thick * (1 + 0.3 * b[:, 0].clamp(-1, 1)) / OPENS - 1) * 3 + 0.5).clamp(0, 1)[:, None]
-        turned = BEND * thick[:, None] * (0.6 * a[:, 1:] + 0.42 * b[:, 1:])
-        way = torch.stack([x + turned[:, 0], y[:, None] + turned[:, 1]], -1)
-        look = (way * torch.tensor([fx, fy], device=dev) + torch.tensor([cx, cy], device=dev)) / torch.tensor([w, h], device=dev) * 2 - 1
+        if len(some) == 0:
+            return sums
+        (gh, gw), (h, w), (fx, fy, cx, cy), glass, ids = sums.shape[2:], size, self.lens, self.cfg.glass, ids[some]
+        if self._nodes is None:                                                                 # once: line of sight of each node, its place on `sheet`, thinner above; noise: every second node will do
+            dev, (x0, x1, y0, y1), each = sums.device, self.window, 2 if self.noise else 1
+            ray = torch.stack(torch.meshgrid((torch.arange(0, gw, each, device=dev) * step - cx) / fx, (torch.arange(0, gh, each, device=dev) * step - cy) / fy, indexing="xy"), -1)
+            at = (ray * glass - ray.new_tensor([x0, y0])) / ray.new_tensor([x1 - x0, y1 - y0]) * 2 - 1
+            self._nodes = ray, at[None], ((at[..., 1] + 1) / 2).clamp(0.36, 1).sqrt(), ray.new_tensor([2 * fx / w, 2 * fy / h]), ray.new_tensor([2 * cx / w - 1, 2 * cy / h - 1])
+        ray, at, high, scale, middle = self._nodes
+        thick = F.grid_sample(self.sheet[ids][:, None], at.expand(len(ids), -1, -1, -1), padding_mode="border", align_corners=False)[:, 0] * high       # [mm]
+        lie, run = self._luck(self.burst[ids], 0, ids)[:, None, None, 2:4], self.run[ids][:, None, None, None] * ray.new_tensor([0.0, 1 / TILE[0]])
+        waves = _ripple(ray * (glass / TILE[0]) + lie - run)                                    # [M, 3, gh, gw]
+        if not self.noise:                                                                      # and broader, slower ones
+            broad = _ripple(ray * (0.7 * glass / TILE[0]) + ray.new_tensor([-1.0, 1.0]) * lie - 0.5 * run + ray.new_tensor([0.0, 0.37]))
+            waves = torch.cat([broad[:, :1], 0.6 * waves[:, 1:] + 0.42 * broad[:, 1:]], 1)
+        else:
+            waves = waves * ray.new_tensor([1.0, 0.73, 0.73])[:, None, None]
+        share = ((thick * (1 + 0.3 * waves[:, 0].clamp(-1, 1)) / OPENS - 1) * 3 + 0.5).clamp(0, 1)[:, None]
+        way = ray + BEND * thick[..., None] * waves[:, 1:].permute(0, 2, 3, 1)
+        look = way * scale + middle
         colour = picture[some].float()
         if colour.shape[2] == h:                                                                # else it is a small, soft picture already
             clear = F.grid_sample(F.avg_pool2d(colour, step, ceil_mode=True), look, padding_mode="border", align_corners=False)
@@ -1138,7 +1146,10 @@ class LensWater:
         if sun is not None:
             colour = colour + _shine(way, sun[0][some][:, None, None], sun[1][some][:, None, None], SOFT).permute(0, 3, 1, 2)
         colour = torch.lerp(colour, around[some][..., None, None].float(), self.cfg.veil)
-        return sums.index_copy(0, some, (sums[some] * (1 - share) + torch.cat([colour * share, share], 1)).to(sums.dtype))
+        veil = torch.cat([colour * share, share], 1)
+        if self.noise:
+            veil = F.interpolate(veil, (gh, gw), mode="bilinear", align_corners=True)
+        return sums.index_copy_(0, some, (sums[some] * (1 - veil[:, 3:]) + veil).to(sums.dtype))
 
     def _pattern(self, ids, picture, size, around, step, nodes, sun=None):
         """[M, 4, gh, gw] light through the many small drops x share, and share, at the nodes."""
@@ -1237,10 +1248,9 @@ def _swell(dev):
     return _tables[key]
 
 
-def _ripple(x, y):
-    """[M, 3, h, w] height and slopes of the waves of _swell at places x, y [m] on the glass."""
-    at = (torch.stack(torch.broadcast_tensors(x, y), -1) / TILE[0] % 1) * 2 - 1
-    return F.grid_sample(_swell(at.device)[0].expand(len(at), -1, -1, -1), at * (128 / 130), align_corners=False)
+def _ripple(at):
+    """[M, 3, h, w] height and slopes of the waves of _swell at places [M, h, w, 2] on the glass, in TILE[0]."""
+    return F.grid_sample(_swell(at.device)[0].expand(len(at), -1, -1, -1), (at % 1 * 2 - 1) * (128 / 130), align_corners=False)
 
 
 def _disc(count, pupil, dev):
