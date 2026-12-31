@@ -117,9 +117,10 @@ with launch_simulation(cfg, args):
             d = shot.data
             pos, K = d.pos_w.torch - u.scene.env_origins + u.sea_offset, d.intrinsic_matrices.torch[0].cpu()
             quat = d.quat_w_world.torch
-            rgb, far = view.water.draw(d.output["rgb"].torch, d.output["distance_to_image_plane"].torch, pos, quat, K, u.sea, u.sim_time)
+            things = d.output["distance_to_image_plane"].torch
+            rgb, far = view.water.draw(d.output["rgb"].torch, things, pos, quat, K, u.sea, u.sim_time)
             if u.spray is not None:
-                rgb = through_spray(rgb, far, pos, quat, K, u.spray).rgb
+                rgb = through_spray(rgb, far, pos, quat, K, u.spray, sea=(far < things).reshape(rgb.shape[:3])).rgb
             wind = None if u.weather.wind is None else u.weather.wind.at(pos[:, None], u.sim_time, 10.0)[0, 0]
         ahead = -math.degrees(float(yaw))                                          # like the wind: to the right of where it started
         words = [f"rain {float(view.rain[0]):.0f} mm/h" if view.rain is not None else "no rain",

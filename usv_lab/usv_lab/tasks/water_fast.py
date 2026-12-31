@@ -59,6 +59,7 @@ POCK = 0.06                                                 # [m] squares of the
 SHOWER = 1500.0                                             # [m] of rain on the way to a low sun, at most: by eye
 SHARP = 0.30                                                # share of the roughness that a spark's own facet has
 FINE, SMOOTH = 0.00068, 0.75                                # [rad] a pixel up to which sparks stay apart (1280 across 47 deg), and how fast more even beyond
+EVEN = 0.33                                                 # so that the path is as bright in a small picture as in a large one
 GLOW = 0.9                                                  # light of the sky beside the sun, over the sky's own, for sunlight of 7: by eye
 GRID = 32                                                   # cells across the picture for what the lens spreads and the meter sees
 FLOOR = (0.025, 0.030, 0.036)                               # Isaac shows it about as bright as the painted sea is on average
@@ -579,8 +580,9 @@ def paint(
         ex -= zx * r[0] - zy * r[1]
         ey -= zx * r[1] + zy * r[0]
         rest = SHARP * spread                       # ... and what is left to it: the same mean, in fewer places
-        glint = wp.lerp(mean, strong * wp.exp(-(ex * ex + ey * ey) / rest) / rest, wp.min(wp.pow(FINE / pixel, SMOOTH), 1.0))        # large pixels see many
-        sea = sea + day.glare[e] * (glint / (1.0 + 3.0 * mean))                                              # in all as bright as a camera shows the path as a whole
+        single = wp.min(wp.pow(FINE / pixel, SMOOTH), 1.0)                                                    # large pixels see many, bright and dark waves too:
+        glint = wp.lerp(mean, strong * wp.exp(-(ex * ex + ey * ey) / rest) / rest, single)
+        sea = sea + day.glare[e] * (glint / (1.0 + 3.0 * (1.0 + EVEN * (1.0 - single)) * mean))              # in all as bright as a camera shows the path as a whole
 
     # ---- 4. foam
     limit = rough[e][2]

@@ -186,6 +186,18 @@ def test_spray_in_the_air_is_in_the_picture_and_its_truth_beside_it(boats):
     assert torch.equal(view.rgb[[0, 2]], view.clean[[0, 2]])
 
 
+def test_white_water_is_painted_on_the_sea_only(boats):
+    env = run(boats("wind: {speed_ms: 6}\nboat: {camera: training}\nspray: {detail: training}\nsky: {sun_from_deg: 180}"), 0.1)
+    d = env.camera.data.output["distance_to_image_plane"]
+    d[:, 30:60, 100:] = 5.0                                                                    # a thing that stands in the water beside the bow
+    env.spray.foam[:] = 5.0
+    view = env.boat_view
+    view._time = None
+    white = (view.rgb.int() - view.clean.int()).abs().amax(-1) > 8
+    sea = view.depth[..., 0] < d[..., 0]
+    assert white[sea & (view.depth[..., 0] < 8)].float().mean() > 0.3 and not white[~sea].any()
+
+
 def test_objects_stay_and_the_sea_is_in_the_depth(boats):
     env = run(boats("wind: {speed_ms: 6}\nboat: {camera: training}\nsky: {sun_from_deg: 180}"), 2)
     view = env.boat_view

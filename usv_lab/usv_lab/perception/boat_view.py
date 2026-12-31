@@ -50,7 +50,7 @@ SUN, SKY = 500.0, 420.0                     # Isaac's units for the painted ligh
 STRAY = 0.004                               # share of the light that a dry, clean lens spreads: by eye against photos towards the sun
 LEAST, SWIFT = 0.78, 0.5                    # how far the meter closes, and [s] how fast: 95 % of the way in 1.5 s
 CALM, FULL, WHITE = 0.30, 0.44, 4.0         # mean light of a picture at which it begins to close and is as far as it goes, and what one spot counts at most
-SHUTTER = 1 / 300                           # [s]
+SHUTTER = 1 / 150                           # [s] under rain clouds: long enough that falling drops are faint, as in clips
 DROPS = {"training": 64, "video": 4000}     # falling drops drawn in one picture, at most
 
 
@@ -209,13 +209,14 @@ class BoatView:
                 self._drop_gen.manual_seed(self._seed + round(1000 * env.sim_time))                  # the same drops if one looks again
                 drops = falling(self.rain, wind, vel, quat, self.K, depth, pos[:, 2], SHUTTER, most=self._most, gen=self._drop_gen)
         with env.timer("picture_water"):
+            things = depth.reshape(rgb.shape[:3])
             light, depth = self.water.light(rgb, depth, pos, quat, self.K, env.sea, env.sim_time, drops)
         none = torch.zeros(light.shape[:3], device=self.device)
         seen, lost, wet = light, none, none
         if self.glass is not None:
             with env.timer("picture_spray_glass"):
                 seen, lost, wet = through_spray(light, depth, pos, quat, self.K, self._cloud, vel, glass=self.glass, light=True,
-                                                sun=self.water.sun())
+                                                sun=self.water.sun(), sea=depth.reshape(things.shape) < things)
         with env.timer("picture_film"):
             small = self.water.small(light)
             self._meter(small, env.sim_time - self._last)

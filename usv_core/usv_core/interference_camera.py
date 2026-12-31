@@ -198,9 +198,10 @@ def _layer(store, at, distance, depth, light, layers):
 
 @torch.no_grad()
 def through_spray(rgb, depth, pos, quat, K, cloud, vel=None, cfg: CameraCfg | None = None, glass: "LensWater | None" = None,
-                  sky=None, light: bool = False, sun=None) -> SprayView:
+                  sky=None, light: bool = False, sun=None, sea=None) -> SprayView:
     """See the top of the file. light: rgb is not a picture but light, linear, 1 about white and the sun far over it, and comes back as such. sun:
-    the way to it [N, 3] and its light on a square metre facing it [N, 3], for the drops on the glass, which also show it from outside the picture. sky: light of the sky, linear rgb 0-1, [3] or [N, 3]; None: taken from the picture (its sky, or where it is
+    the way to it [N, 3] and its light on a square metre facing it [N, 3], for the drops on the glass, which also show it from outside the picture.
+    sea [N, H, W]: where the picture shows water, for the white water on it; None: near the surface and not in the hull, which paints a deck house. sky: light of the sky, linear rgb 0-1, [3] or [N, 3]; None: taken from the picture (its sky, or where it is
     brightest if none shows). cloud: a SprayCloud or anything with pos, vel, radius, drop and depth()."""
     cfg = cfg or (glass.cfg if glass is not None else CameraCfg())
     n, h, w = rgb.shape[:3]
@@ -227,7 +228,7 @@ def through_spray(rgb, depth, pos, quat, K, cloud, vel=None, cfg: CameraCfg | No
     for ids in busy.split(rows) if len(busy) else ():
         clean = rgb[ids].float() if light else (rgb[ids].float() / 255) ** GAMMA
         bright = _sky(clean.clamp(max=WHITE), far[ids]) if sky is None else torch.as_tensor(sky, device=dev, dtype=torch.float32).expand(n, 3)[ids]
-        white = _foam(cloud, ids, pos[ids], far[ids], quat_to_matrix(quat[ids].float()), lens) if foamy else None
+        white = _foam(cloud, ids, pos[ids], far[ids], quat_to_matrix(quat[ids].float()), lens, None if sea is None else sea[ids]) if foamy else None
         if foamy:
             clean = clean + white[..., None] * (cfg.sky * 0.85 * bright[:, None, None] - clean)
         through, back = _air(cloud, lumps, ids, pos[ids], vel[ids], far[ids], quat_to_matrix(quat[ids].float()), lens, cfg)
@@ -375,7 +376,7 @@ def _lace(dev):
     return _tables[key]
 
 
-def _foam(cloud, ids, eye, far, turn, lens):
+def _foam(cloud, ids, eye, far, turn, lens, sea=None):
     """[N, H, W] share of each pixel that shows white water: SprayCloud.foam on the surface, never on the boat."""
     (n, h, w), (fx, fy, cx, cy), dev = far.shape, lens, far.device
     y, x = torch.meshgrid((torch.arange(h, device=dev) + 0.5 - cy) / fy, (torch.arange(w, device=dev) + 0.5 - cx) / fx, indexing="ij")
@@ -389,7 +390,7 @@ def _foam(cloud, ids, eye, far, turn, lens):
     hull, own = cloud.hull, off @ rows.transpose(1, 2) + off.new_tensor(cloud.hull.com)          # hull frame: z from the still water line
     half, deck = outline(hull, own[..., 0], own[..., 2] - 0.02)
     aboard = (own[..., 1].abs() < half + 0.02) & (own[..., 2] < deck + 0.14)                             # hatch and bollards stand on the deck
-    ok = near.view(n, -1) & ~aboard & (off[..., :2].abs().amax(-1) < (cloud.foam.shape[1] / 2 - 5) * FOAM_CELL) & ((at[..., 2] - level).abs() < 0.8)
+    ok = near.view(n, -1) & (~aboard if sea is None else sea.reshape(n, -1)) & (off[..., :2].abs().amax(-1) < (cloud.foam.shape[1] / 2 - 5) * FOAM_CELL) & ((at[..., 2] - level).abs() < 0.8)
     side, cell = cloud.foam.shape[1], FOAM_CELL
     spot = at[..., :2] - cloud.drift[ids].float()[:, None]
     q = spot / cell - 0.5
