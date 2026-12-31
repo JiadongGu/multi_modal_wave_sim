@@ -767,7 +767,6 @@ class LensWater:
         hits, sizes = torch.where(fine, 0.0, hits), drop
         splat = _splat(drop, speed * facing) if self.fresh else None
         self._fall = (hits * water).sum(-1) / self.area                                                 # [m] of water that came with the spray
-        spray = (hits * water * (drop < BIG)).sum(-1) / self.area
         if falling is not None:
             many, size, into = falling
             if self.fresh:
@@ -782,10 +781,7 @@ class LensWater:
             under = math.pi * self.base() ** 2                                                          # what falls on the kept drops joins them
             under = under * (0.9 * self.area / under.sum(-1, keepdim=True).clamp_min(1e-12)).clamp(max=1.0) * (not self.noise)
             self.volume = self.volume + fall[:, None] * under
-            add = (fall * (1 - under.sum(-1) / self.area))[:, None, None]
-            if self.fresh and not self.noise and bool((spray > 0).any()):                               # spray comes in shreds, rain evenly
-                add = add * (1 + (spray / fall.clamp_min(1e-30))[:, None, None] * (self._shreds() - 1))
-            self.film = self.film + add
+            self.film = self.film + (fall * (1 - under.sum(-1) / self.area))[:, None, None]
             hits = hits - small
             if self.noise:
                 fall, size = hits * water / self.area, (water / self.bulk) ** (1 / 3) / self.largest
@@ -801,7 +797,8 @@ class LensWater:
         return torch.special.ndtr(_dice(self.device)[(own + 7919 * turns + 977 * k) % 65536])
 
     def _shreds(self):
-        """[N, rows, columns] how much of the spray lands on each cell, 1 on average: the same from the start of a burst to its end."""
+        """[N, rows, columns] how much of the spray's water strikes each cell, 1 on average: the same from the start of a burst to its end. Only for
+        what counts as a hit: the drops it leaves are spread evenly, or tracked glasses would be covered up to a fifth less than before."""
         (nx, ny), u = self.cells, self._luck(self.burst)
         field = _swell(self.device)[2]
         row = (torch.arange(ny, device=self.device) + (u[:, :1] * 128).long()) % 128
@@ -849,7 +846,11 @@ class LensWater:
         count = new.cumsum(-1)
         cell = torch.searchsorted(count, (u[..., 0] * count[:, -1:]).long().clamp(max=(count[:, -1:] - 1).clamp_min(0)) + 1).clamp(max=nx * ny - 1)
         rest = torch.stack([x[cell % nx] + (u[..., 1] - 0.5) * (x1 - x0) / nx, y[torch.div(cell, nx, rounding_mode="floor")] + (u[..., 2] - 0.5) * (y1 - y0) / ny], -1)
-        self.place = torch.where(swept[..., None], rest, self.place)
+        # all together, turned over and moved by one step, round the edges: no nearer to each other than they were, or they would merge into fewer
+        one, low, size = self._luck(self.turns, 7), x.new_tensor([x0, y0]), x.new_tensor([x1 - x0, y1 - y0])
+        there = low + torch.remainder((self.place - low) * torch.where(one[:, None, 2:4] > 0.5, 1.0, -1.0) + one[:, None, :2] * size, size)
+        there = torch.where(new.gather(1, self._cell(there))[..., None], there, rest)
+        self.place = torch.where(swept[..., None], there, self.place)
 
     def _keep(self, hits, water, splat=None):
         """Of the drops that hit the glass on average, hits [N, any] of `water` [m^3] each, draw how many do and give each a slot. -> where they
