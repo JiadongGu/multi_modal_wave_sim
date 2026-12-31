@@ -1,9 +1,9 @@
 """What the picture chain of the boat's camera (usv_lab/perception/boat_view.py) costs in a step, stage by stage, on the GPU.
 
-    ./isaaclab.sh -p tools/perception/bench_boat_view.py [--boats 2048] [--blocks 3] [--wind 12] [--picture FILE.png]
+    ./isaaclab.sh -p tools/perception/bench_boat_view.py [--boats 2048] [--blocks 3] [--wind 12] [--see 50] [--clouds 0.9] [--sun 30] [--picture FILE.png]
 
 One run of Usv-Float-v0 with the ASV and its training camera, 12 m/s of wind from 45 degrees, heavy rain, no lidar; an autopilot drives the boats at
-3 m/s, within 60 degrees of the wind (--wind: more of it, more spray). Blocks of 60 steps in turn: nobody looks; Isaac's own picture; + sea and sky; + spray in the air (and a dry glass); + rain on the glass.
+3 m/s, within 60 degrees of the wind (--wind: more of it, more spray; --see: visibility in km, --sun: its height, ahead). Blocks of 60 steps in turn: nobody looks; Isaac's own picture; + sea and sky; + spray in the air (and a dry glass); + rain on the glass.
 Before each block the boats sail on for 4 s, so that spray and glass are as they would be. Then the parts of the full chain, with the GPU waited
 for after each. Run it alone on the card.
 """
@@ -20,6 +20,9 @@ from isaaclab.app import add_launcher_args, launch_simulation
 ours = argparse.ArgumentParser(add_help=False)
 ours.add_argument("--boats", type=int, default=2048)
 ours.add_argument("--wind", type=float, default=12.0)
+ours.add_argument("--see", type=float, default=50.0)
+ours.add_argument("--clouds", type=float, default=0.9)
+ours.add_argument("--sun", type=float, default=30.0)
 ours.add_argument("--blocks", type=int, default=3)
 ours.add_argument("--picture", default="", help="save what the first 16 boats see at the end")
 mine, _ = ours.parse_known_args()
@@ -31,7 +34,8 @@ sys.argv = sys.argv[:1]
 
 from usv_core import scenario  # noqa: E402
 
-world = scenario.parse(f"wind: {{speed_ms: {args.wind}, from_deg: 45, gust_share: 0.15}}\nair: {{rain_mm_h: 8}}\nsky: {{clouds_share: 0.9}}\n"
+world = scenario.parse(f"wind: {{speed_ms: {args.wind}, from_deg: 45, gust_share: 0.15}}\nair: {{rain_mm_h: 8, visibility_km: {args.see}}}\n"
+                       f"sky: {{clouds_share: {args.clouds}, sun_height_deg: {args.sun}}}\n"
                        "boat: {raised_bow: yes, camera: training, lidar: no}\nspray: {detail: training}\nrun: {length_s: 3600}")
 os.environ["USV_BOW"] = scenario.usv_bow(world)
 
