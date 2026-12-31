@@ -39,7 +39,7 @@ from usv_core.weather import Weather
 from usv_core.windage import Windage
 
 from usv_lab.mdp import create_water
-from usv_lab.perception.boat_view import BoatView, prepare_scene, wanted
+from usv_lab.perception.boat_view import BoatView, keep, prepare_scene, put_back, wanted
 
 from .timing import StepTimer
 from .water_look import foam_cover
@@ -159,7 +159,7 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         if self.weather is not None and cfg.scenario.spray.detail != "off":
             detail = SprayCfg() if cfg.scenario.spray.detail == "video" else SprayCfg.light()
             self.spray = SprayCloud(cfg.hull, self.num_envs, detail, device=dev, seed=cfg.sea_seed)
-        self._spray_time = None
+        self._spray_time, self._unlooked = None, None
         self.sim_time = 0.0
         self._down = torch.tensor([0.0, 0.0, -1.0], device=dev).expand(self.num_envs, 3)
         h = cfg.hull
@@ -280,6 +280,9 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         if self.weather is not None:
             self.weather.resample(env_ids)
             with torch.inference_mode():                             # as when they were last written
+                if self._unlooked is not None and self._spray_time == self.sim_time:
+                    put_back(self._unlooked)                         # a picture was asked for before this reset: as if nobody had looked
+                    self._spray_time = self._unlooked = None
                 if self.spray is not None:
                     self.spray.reset(env_ids)
                 if self.boat_view is not None:
@@ -297,11 +300,13 @@ class UsvManagerEnv(ManagerBasedRLEnv):
         finally:
             self.sea.cfg = base
 
-    def update_spray(self) -> None:
+    def update_spray(self, looking: bool = False) -> None:
         """Spray, and the water on the camera's glass, up to now: at the start of a step, for its scan, or when a picture is asked for before
-        that. Nothing moves in between, so it is the same spray, and a second call at the same time does nothing."""
+        that (`looking`). Nothing moves in between, so it is the same spray, and a second call at the same time does nothing. If a reset comes
+        in between, `resample_sea` takes the look back: spray, its random numbers and the scans are the same whether anybody looks or not."""
         if self.sim_time == self._spray_time:
             return
+        self._unlooked = keep(self.spray, self.boat_view.glass) if looking else None
         self._spray_time = self.sim_time
         if self.spray is not None:
             wind = None if self.weather.wind is None else self.weather.wind.at

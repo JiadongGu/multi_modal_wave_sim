@@ -34,7 +34,7 @@ UP = torch.tensor([[0.0, 0.0, 1.0]])
 def boats(isaac, monkeypatch):
     """boats(text of a scenario or None, number) -> an env whose own code made weather, spray and boat_view; the boats stand still at the
     middle of their plots, 3 m apart from the origin of the scene, and Isaac's picture is a grey wall that reaches 6 m far on its right side."""
-    def make(text, n=3, change=lambda cfg: None):
+    def make(text, n=3, change=lambda cfg: None, fresh=True):
         for name in [m for m in sys.modules if m.startswith("usv_lab.perception")]:
             monkeypatch.delitem(sys.modules, name)
         s = None if text is None else parse(text)
@@ -63,7 +63,8 @@ def boats(isaac, monkeypatch):
         env.scene = MagicMock(env_origins=torch.tensor([3.0, 0.0, 0.0]).expand(n, 3), sensors={"top_cam": camera})
         env.scene.__getitem__.return_value = body
         env._init_usv()
-        env.resample_sea(torch.arange(n))
+        if fresh:
+            env.resample_sea(torch.arange(n))
         return env
     return make
 
@@ -219,6 +220,63 @@ def test_off_is_off(boats):
     for name in ("pos", "vel", "radius", "mass"):
         assert torch.equal(getattr(blind.spray, name), getattr(seeing.spray, name)), name
     assert torch.equal(blind.sea.height(point, 1.0), seeing.sea.height(point, 1.0))
+
+
+def state(*things):
+    """Everything spray and glass hold, tuples and tables of tensors too, and where their random numbers stand."""
+    out = {}
+    for i, x in enumerate(things):
+        for k, v in vars(x).items():
+            for j, w in (v.items() if isinstance(v, dict) else enumerate(v) if isinstance(v, tuple) else [("", v)]):
+                if torch.is_tensor(w):
+                    out[f"{type(x).__name__}.{k}.{j}"] = w.clone()
+        out[f"{type(x).__name__} numbers"] = x._gen.get_state()
+    return out
+
+
+@pytest.mark.parametrize("camera", ["training", "video"])
+def test_looking_changes_nothing_else(boats, camera):
+    """As with the picture among the observations: Isaac asks for it while it builds the env, right after a reset, and at the end of every step. Two
+    resets of all boats, one of some, one asked before and after."""
+    text = f"wind: {{speed_ms: 14, from_deg: 20}}\nair: {{rain_mm_h: 6}}\nsky: {{clouds_share: 1}}\nspray: {{detail: {camera}}}\nboat: {{camera: {camera}}}"
+
+    def small(cfg):
+        from usv_core import LidarCfg
+        vars(cfg.scene.top_cam).update(width=W, height=H)
+        cfg.lidar = LidarCfg(channels=2, vertical_fov=(-15.0, -5.0), horizontal_res=10.0, noise_std=0.02)
+
+    def life(look):
+        env = boats(text, change=small, fresh=False)
+        torch.manual_seed(0)
+        look(env)
+        env.resample_sea(torch.arange(3))
+        look(env)
+        scans, thrown = [], []
+        env.boat.data.root_com_lin_vel_w.torch[:] = torch.tensor([3.0, 0.0, -3.9])
+        for i in range(34):                                                                    # a step: spray up to now, scan, physics, resets, observations
+            env.update_spray()
+            env.update_lidar()
+            scans.append(env.lidar_ranges.clone())
+            thrown.append(env.spray.thrown.clone())
+            env.sim_time += env.step_dt
+            env.boat.data.root_com_pos_w.torch[:] = torch.tensor([3.0 + 0.1 * i, 0.0, 1.3 - 0.13 * (i % 12)])
+            if i == 14:
+                look(env)                                                                      # a reward that looks, before the reset
+            if i in (7, 14):
+                env.resample_sea(torch.tensor([1]))
+            look(env)
+            if i == 18:
+                env.resample_sea(torch.arange(3))                                              # env.reset() by the user
+                look(env)
+        env.update_spray()
+        return scans + thrown, state(env.spray, env.boat_view.glass), env
+
+    (scans, blind, env), (looked_scans, looked, _) = life(lambda env: None), life(lambda env: env.boat_view.rgb)
+    assert sum(scans[34:52]).max() > 0 and scans[-1].max() > 0 and env.boat_view.glass.landed.min() > 0
+    for a, b in zip(scans, looked_scans):
+        assert torch.equal(a, b)
+    assert blind.keys() - {k for k in blind if "_tile" in k} <= looked.keys()
+    assert [k for k in blind if not torch.equal(blind[k].nan_to_num(), looked[k].nan_to_num())] == []
 
 
 def test_a_policy_can_have_the_picture(boats):
