@@ -193,11 +193,13 @@ def test_white_water_shows_on_the_water_and_not_on_the_boat_or_beyond():
     side = near & (off[..., 1].abs() > 1.5)
     assert float(white[side].float().mean()) > 0.9 and not v.lost.any()
     assert not white[(off[..., :2].abs().amax(-1) > 10) & torch.isfinite(water)].any() and torch.equal(v.rgb[:, ~torch.isfinite(water)], rgb[:, ~torch.isfinite(water)])
-    deck = (state.pos[0, 2] + 0.5 - eye[0, 2]) / ray[..., 2]                                   # now a deck in front of it: at 0.4 m over the water line
-    on = (ray[..., 2] < 0) & ((eye[0] + ray * deck[..., None] - state.pos[0])[..., 1].abs() < 0.3) & ((eye[0] + ray * deck[..., None] - state.pos[0])[..., 0] < 2.4)
-    far = torch.where(on, deck, water)
-    painted = through_spray(rgb, far.expand(2, -1, -1), eye, turn, K, c).rgb[0].float().mean(-1) > 100
-    assert int(on.sum()) > 200 and not painted[on].any() and bool(painted[side & ~on].float().mean() > 0.9)
+    for high, behind in ((0.5, -9.0), (0.79, 1.7)):                                            # now a deck in front of it, or the lid of a hatch 4-11 cm over the deck
+        deck = (state.pos[0, 2] + high - eye[0, 2]) / ray[..., 2]
+        at = eye[0] + ray * deck[..., None] - state.pos[0]
+        on = (ray[..., 2] < 0) & (at[..., 1].abs() < 0.3) & (at[..., 0] < 2.4) & (at[..., 0] > behind)
+        far = torch.where(on, deck, water)
+        painted = through_spray(rgb, far.expand(2, -1, -1), eye, turn, K, c).rgb[0].float().mean(-1) > 100
+        assert int(on.sum()) > 200 and not painted[on].any() and bool(painted[side & ~on].float().mean() > 0.9)
     lifted = through_spray(rgb, (water * 0.4).expand(2, -1, -1), eye, turn, K, c).rgb          # a surface well over the water: a wall, another boat
     assert torch.equal(lifted, rgb)
     c.foam[:] = 0.0

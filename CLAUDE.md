@@ -13,7 +13,8 @@ Wave simulation and USV RL benchmark on Isaac Lab 3.0. Structure and functionali
 - W&B mirror (Mac): `~/.venvs/wandb/bin/python tools/wandb_sync.py --recent 12 --watch 300`
 
 ## Scenarios
-One short file says what world a test runs in: wind, waves, current, what the boat carries, spray. Ready-made ones are in
+One short file says what world a test runs in: wind, waves, current, rain, clouds and sun, what the boat carries, spray. The boat's camera
+shows that world (`env.boat_view`). Ready-made ones are in
 `scenarios/`; docs/SCENARIOS.md says how to run, write and check one. `python tools/scenario.py list | show NAME |
 check FILE | explain SETTING | schema` works on any computer. A setting marked PLANNED is not simulated yet, and a file that uses it is refused.
 New weather setting: a row in `TABLE` (usv_core/usv_core/scenario.py), the code that reads it, `python tools/scenario.py refresh`.

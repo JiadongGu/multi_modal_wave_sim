@@ -26,9 +26,25 @@ RTX 4090, 128 x 96 pictures from the boat's camera, waves of 0.87 m and 3.8 s, n
 The painting alone, on empty pictures (no boat in view, the dearest case): 13.6 ms for 2,048 boats, 11.3 at 90 deg, 5.5 for 512 boats, 10.0 with 16 waves instead
 of 32, 17 with 48. Half of the 13.6 ms is the search for the place where each ray meets the first crest; about 3.4 is what even a picture of sky alone costs.
 
+**The whole chain of a scenario** (`tools/perception/bench_boat_view.py`, 29 Dec 2026, same card and picture, 47 deg, 12 m/s of wind, 8 mm/h of rain, the ASV with
+its raised bow, no lidar; whole step, 3 blocks each, 18.1 GB):
+
+| 2,048 boats | ms a step | more |
+|---|---|---|
+| nobody asks for the picture (spray and glass off) | 47 | |
+| Isaac's own picture | 239 | 192 |
+| + sea and sky | 261 | 22 |
+| + spray in the air (8 % of the boats had a puff in view) | 310 | 49: 29 for the cloud, the rest the glass, dry, and drawing |
+| + rain on the glass | 327 | 17 |
+
+In 18 m/s of wind (2 blocks; 12 % with a puff in view, 20.6 GB): 48, 242, 268, 322 and 338 ms.
+Three fifths of it is Isaac drawing the boat. The cheapest savings, both estimates: ask for a picture every second step (about 120 ms less a step), and
+step the spray only for boats whose bow comes near the water (up to 29 ms).
+
 ## How to use it
 
-No task calls it yet. In an env with a camera:
+A scenario with a camera has it already (docs/SCENARIOS.md): `env.boat_view.rgb` is this sea and sky with the file's sun, clouds, spray and rain
+(usv_lab/perception/boat_view.py). Without a scenario no task calls it; by hand, in an env with a camera:
 
 ```python
 from usv_lab.tasks.water_fast import FastWater, dark_floor
@@ -38,6 +54,7 @@ water = FastWater(env.num_envs, device=env.device, seed=0)
 data = env.camera.data                                   # ask again every step: asking is what draws the pictures
 rgb, depth = water.draw(data.output["rgb"].torch, data.output["distance_to_image_plane"].torch,
                         data.pos_w.torch - env.scene.env_origins + env.sea_offset, data.quat_w_world.torch, K, env.sea, env.sim_time)
+                                                         # in the picture right after a reset pos_w is still the old place: up to 11 m off
 water.reset(env_ids)                                     # at reset: another day for these boats
 ```
 
@@ -58,5 +75,5 @@ water.reset(env_ids)                                     # at reset: another day
   a still camera (4 seas) and on a drive (3 stretches). The worst single boat reads 1.27, in a low swell. On the drive the small pictures are about 5 of 255 darker than the fine ones.
   **As much change is not the same change:** pixel by pixel, about 7 of the 15 to 18 grey levels by which a small picture changes from frame to frame on a drive are not what the fine picture does, and dotted patterns show.
 - Missing: the hull's mirror image and shadow on the water, the wake, spray, haze, looking into the water. Isaac lights the boat with its own sun, which is not
-  the sun in the painted sky. Lines along crests can still look dotted here and there at 640 x 480.
+  the sun in the painted sky (in a scenario it is: `prepare_scene`). Lines along crests can still look dotted here and there at 640 x 480.
 - Colours were set by eye.

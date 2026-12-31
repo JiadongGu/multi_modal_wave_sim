@@ -58,7 +58,8 @@ class Windage(HullModel):
     def _felt(self, state, t, height):
         """(air moving past the boat, ahead + i left; heading, cos + i sin), [N] each."""
         air = self.wind.at(state.pos[:, None], t, height)[:, 0, :2].to(state.pos) - state.lin_vel[:, :2]
-        square = torch.view_as_complex(state.quat.unflatten(-1, (2, 2)).contiguous()) ** 2          # (x + iy)^2, (z + iw)^2
+        quat = state.quat.clone(memory_format=torch.contiguous_format)                             # a copy: Isaac's own memory is not where complex numbers may lie
+        square = torch.view_as_complex(quat.unflatten(-1, (2, 2))) ** 2                             # (x + iy)^2, (z + iw)^2
         heading = torch.sgn(square[:, 0] - square[:, 1].conj())                                    # where the bow points, from above
         return torch.view_as_complex(air.contiguous()) * heading.conj(), heading
 

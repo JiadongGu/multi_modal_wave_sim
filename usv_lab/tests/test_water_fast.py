@@ -1,4 +1,4 @@
-"""Fast water (tasks/water_fast.py): where it stands is the physics' sea, objects stay, boats do not mix, and nothing calls it by itself.
+"""Fast water (tasks/water_fast.py): where it stands is the physics' sea, objects stay, boats do not mix, and only the boat's camera uses it.
 
 Needs Warp; runs on the processor.     python3 -m pytest usv_lab/tests/test_water_fast.py
 """
@@ -150,7 +150,7 @@ def test_dark_floor_changes_the_colour_of_the_floor_only():
     assert scene.backdrop.spawn.visual_material.diffuse_color == FLOOR and max(FLOOR) < 0.05 and (scene.backdrop.spawn.size, scene.sky) == ((1, 2), 1)
 
 
-def test_nothing_uses_it_by_itself():
+def test_only_the_boat_view_uses_it():
     lab = Path(__file__).resolve().parents[1] / "usv_lab"
     users = [p.name for p in lab.rglob("*.py") if p.name != "water_fast.py" and "water_fast" in p.read_text()]
-    assert users == []
+    assert users == ["boat_view.py"]

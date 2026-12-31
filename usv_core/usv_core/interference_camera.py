@@ -376,7 +376,7 @@ def _foam(cloud, ids, eye, far, turn, lens):
     level = (a + b + c + d)[:, None] / 4 + (a - b)[:, None] * high[..., 0] + (c - d)[:, None] * high[..., 1]
     hull, own = cloud.hull, off @ rows.transpose(1, 2) + off.new_tensor(cloud.hull.com)          # hull frame: z from the still water line
     half, deck = outline(hull, own[..., 0], own[..., 2] - 0.02)
-    aboard = (own[..., 1].abs() < half + 0.02) & (own[..., 2] < deck + 0.02)
+    aboard = (own[..., 1].abs() < half + 0.02) & (own[..., 2] < deck + 0.14)                             # hatch and bollards stand on the deck
     ok = near.view(n, -1) & ~aboard & (off[..., :2].abs().amax(-1) < (cloud.foam.shape[1] / 2 - 5) * FOAM_CELL) & ((at[..., 2] - level).abs() < 0.8)
     side, cell = cloud.foam.shape[1], FOAM_CELL
     spot = at[..., :2] - cloud.drift[ids].float()[:, None]

@@ -31,7 +31,8 @@ FOG_KM, FOG_WIND = 1.0, 10.0
 @dataclass(frozen=True)
 class Row:
     """One setting. low, high: the allowed numbers, None if it only takes words. words: what may stand there instead of a number.
-    span: may be a pair [low, high]. means goes into the files, so it is short; more follows it in the guide and in `explain`."""
+    span: may be a pair [low, high]. means goes into the files, so it is short; more follows it in the guide and in `explain`.
+    beyond: said when a number is over high because the simulator lacks something."""
     name: str
     default: object
     means: str
@@ -43,6 +44,7 @@ class Row:
     span: bool = False
     state: str = WORKS
     more: str = ""
+    beyond: str = ""
 
     @property
     def full(self) -> str:
@@ -93,21 +95,25 @@ TABLE = {r.name: r for r in [
         span=True, more="Scripted traffic boats ignore it."),
     Row("water.current_to_deg", 0.0, "where the current goes TO: 0 ahead, 90 right", "forces of the water, waves, spray",
         more="The wind says where it comes from, a current where it goes: that is how sailors say it.", **_ANGLE),
-    Row("air.rain_mm_h", 0.0, "rain: 2 light, 10 heavy, 50 a cloudburst", "camera, lidar, sky", "mm/h", 0.0, 100.0, span=True, state=PLANNED),
+    Row("air.rain_mm_h", 0.0, "rain: 2 light, 10 heavy. So far only drops on the camera's glass", "the glass of the boat's camera", "mm/h",
+        0.0, 10.0, span=True, more="Not simulated yet: streaks of rain in the air, what rain does to the lidar and to the surface of the sea.",
+        beyond="More rain than that also hides what is far away, and this haze is not simulated yet."),
     Row("air.visibility_km", 50.0, "how far one can see; under 1 is fog", "camera, lidar, sky", "km", 0.05, 50.0, span=True, state=PLANNED),
-    Row("sky.clouds_share", 0.0, "share of the sky under cloud, 0 to 1", "light, camera", "", 0.0, 1.0, span=True, state=PLANNED),
-    Row("sky.sun_height_deg", 30.0, "height of the sun: 0 horizon, 90 overhead", "light, camera, glare", "degrees", 0.0, 90.0, span=True,
-        state=PLANNED),
-    Row("sky.sun_from_deg", 0.0, "where the sun stands, counted like the wind", "light, camera, glare", state=PLANNED, **_ANGLE),
+    Row("sky.clouds_share", 0.0, "share of the sky under cloud, 0 to 1", "the boat's camera", "", 0.0, 1.0, span=True,
+        more="With a pair, each world has its own sky; boats, buoys and quays are lit as under the middle of the pair."),
+    Row("sky.sun_height_deg", 30.0, "height of the sun, one for all worlds: 0 horizon, 90 overhead", "the boat's camera", "degrees", 0.0, 90.0, span=True,
+        more="A pair is one draw for the whole run."),
+    Row("sky.sun_from_deg", 0.0, "where the sun stands, one for all worlds, counted like the wind", "the boat's camera",
+        more="A pair is one draw for the whole run.", **_ANGLE),
     Row("boat.raised_bow", False, "yes: high bow, as drawn; no: the old low one", "forces of the water, spray",
         more="Every policy up to December 2026 was trained with the low one."),
     Row("boat.camera", "off", "off, training (small pictures) or video (1280 x 720)", "the boat's camera", words=("off", "training", "video"),
-        more="video is for at most 16 boats."),
+        more="It shows this scenario's sea, sky, spray and rain. video is for at most 16 boats."),
     Row("boat.lidar", True, "laser scanner that measures distances", "the boat's lidar"),
     Row("boat.wind_sensor", False, "yes: the policy also gets the wind the boat feels", "what the policy sees",
         more="Two more numbers in what it sees, so a policy trained without them cannot run with it."),
-    Row("spray.detail", "off", "water thrown up by the bow: off, training or video", "lidar", words=("off", "training", "video"),
-        more="training has fewer, larger puffs, video the full detail. The lidar sees them; camera pictures do not show them yet."),
+    Row("spray.detail", "off", "water thrown up by the bow: off, training or video", "lidar, camera", words=("off", "training", "video"),
+        more="training has fewer, larger puffs, video the full detail. Beside a camera it is off or the same word as boat.camera."),
     Row("run.length_s", "task", "length of one run; task: as long as the task takes", "end of a run", "s", 1.0, 3600.0, ("task",)),
     Row("run.seed", 0, "same number, same wind and waves again", "wind, waves, spray, task", "", 0, 2**31 - 1),
     Row("run.weather_changes", False, "yes: wind and waves change during a run", "wind, waves", state=PLANNED),
@@ -212,7 +218,7 @@ def _value(r: Row, v) -> tuple[object, str | None]:
             except (ValueError, OverflowError):
                 return r.default, f"{x!r} is not {allowed(r)}." + (_nearest(x, r.words) if r.words else "")
         if not r.low <= x <= r.high:
-            return r.default, f"{_num(x)} is outside {allowed(r)}. The nearest is {_num(min(max(x, r.low), r.high))}."
+            return r.default, f"{_num(x)} is outside {allowed(r)}. The nearest is {_num(min(max(x, r.low), r.high))}.{f' {r.beyond}' if r.beyond and x > r.high else ''}"
         if isinstance(r.default, int) and x != int(x):
             return r.default, f"{_num(x)} is not a whole number. The nearest is {round(x)}."
         out.append(int(x) if isinstance(r.default, int) else float(x))
@@ -366,9 +372,20 @@ def contradictions(s: Scenario) -> list[str]:
         bad.append(f"air.visibility_km: fog does not stay in {_num(span(wind)[1])} m/s of wind. At most {_num(FOG_WIND)} m/s, or {_num(FOG_KM)} km and more.")
     if span(rain)[1] > 0 and span(clouds)[0] < 0.5:
         bad.append("sky.clouds_share: rain needs clouds: 0.5 or more.")
-    if span(rain)[1] > 10 and span(see)[1] > 10:
-        bad.append("air.visibility_km: one cannot see further than about 10 km through heavy rain.")
+    if "off" not in (s.boat.camera, s.spray.detail) and s.spray.detail != s.boat.camera:
+        bad.append(f"spray.detail: `{s.spray.detail}` spray does not go with a `{s.boat.camera}` camera. Write {s.boat.camera} here too, or off.")
     return bad
+
+
+def notes(s: Scenario, camera: bool = True) -> list[str]:
+    """What a file asks for that the simulator shows only in part, or that nothing on this boat will show. camera=False: the run leaves it out."""
+    out, blind = [], s.boat.camera == "off" or not camera
+    if span(s.air.rain_mm_h)[1] > 0:
+        out.append("air.rain_mm_h: " + ("this boat has no camera, so nothing will show the rain." if blind else
+                                        "the rain is drops on the camera's glass. No streaks in the air yet, and lidar and sea do not know of it."))
+    if blind and s.sky != Sky():
+        out.append("sky: this boat has no camera, so nothing will show it.")
+    return out
 
 
 def _about(low: float, high: float) -> str:
@@ -396,6 +413,8 @@ def summary(s: Scenario) -> str:
         out.append(f"Waves {several(heights, 2, 'm')} high, {several(periods, 1, 's')} apart: sea state {' to '.join(map(str, dict.fromkeys((codes[0], codes[-1]))))}.")
     else:
         out.append("Flat water." if wind[1] == 0 or s.sea.swell else "")
+    if span(s.air.rain_mm_h)[1] > 0:
+        out.append(f"Rain {several(span(s.air.rain_mm_h), 0, 'mm/h')}, {several([100 * c for c in span(s.sky.clouds_share)], 0, '%')} of the sky under cloud.")
     return " ".join(o for o in out if o)
 
 

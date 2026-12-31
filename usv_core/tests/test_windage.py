@@ -48,6 +48,17 @@ def test_force_and_turn_as_published(deg, side):
     torch.testing.assert_close(m, want_m, atol=2e-3, rtol=1e-4)
 
 
+@pytest.mark.parametrize("n", [1, 2])
+def test_a_boat_whose_attitude_is_part_of_isaacs_poses(n):
+    """Isaac hands out columns 3 to 6 of [N, 7] poses. With one boat they lie in one piece, but not where complex numbers may lie: a CUDA error there."""
+    poses = torch.cat([torch.zeros(n, 3, dtype=D), still(n, yaw=0.4).quat], 1)
+    state = still(n)
+    state.quat = poses[:, 3:]
+    weather = Wind(parse("wind: {speed_ms: 9, from_deg: 30}"), n, dtype=D)
+    here, own = (Windage(HullGeometry(EGO), weather).wrench(s, ModelContext()) for s in (state, still(n, yaw=0.4)))
+    assert torch.equal(here.force, own.force) and torch.equal(here.torque, own.torque)
+
+
 def test_it_turns_with_the_boat():
     """Boat and wind turned together: the same push, turned."""
     f0, m0 = push(8.0, 50.0)
