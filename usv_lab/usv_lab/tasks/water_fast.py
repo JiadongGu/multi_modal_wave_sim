@@ -3,11 +3,14 @@
     water = FastWater(num_boats, device=dev, seed=0)              # draws how each boat's day looks
     rgb, depth = water.draw(rgb, depth, pos, quat, K, sea, t)     # Isaac's pictures, with sea and sky where no object is
     water.reset(ids)                                              # new looks for these boats
+    light, depth = water.light(...the same..., drops)             # the light itself, before a camera makes 0-255 of it
+    rgb = water.develop(light, gain, glow)                        # and the picture of it
 
 Input    rgb [N, H, W, 3] uint8 and depth [N, H, W] (or [..., 1]; along the lens axis, inf: nothing there) as Isaac's camera gives them;
          pos [N, 3], quat [N, 4] (x, y, z, w; x ahead, z up) of the cameras in the frame of the sea (plot position + treadmill offset,
          z = 0 at the still water); K the 3 x 3 lens matrix; sea and t: what the physics uses.
-Output   new rgb and depth. A pixel whose object is nearer than the sea is copied bit for bit; the rest is sea (with its depth) or sky.
+Output   new rgb and depth. A pixel whose object is nearer than the sea shows the object; the rest is sea (with its depth) or sky.
+         Light: linear, half floats, 1 about white, the sun's disc in the ten thousands. Isaac's pictures are turned back into light (`unfilm`).
 
 Effects, not a renderer. For each pixel:
 1. Where the ray meets the sea: the sum of sines of the physics. It walks with the MARCH strongest waves, in steps as long as the
@@ -18,11 +21,16 @@ Effects, not a renderer. For each pixel:
    How rough in all: water_look.py, from the sea.
 3. The light: the sky mirrored by the angle (Schlick), for the slopes one can see from there (at a flat angle mostly those that face
    the eye); sunlight mirrored by the share of slopes that point at the sun (Cox & Munk's idea); the water's own colour.
+   Sparks: that share is an average over the pixel's patch of water. One facet of the patch is looked up in the finest ripples (they run with the
+   sea), and only what is left of the roughness, SHARP of it, stays an average: a few pixels get all the light and the others none, the same in all.
 4. Foam where the water falls faster than a share of g, now, 0.6 or 1.3 s ago: the same sines with an earlier phase, so nothing is
    remembered from frame to frame. A fixed lace pattern wears it away.
+5. The air: light from d metres away keeps exp(-fade d) (usv_core/interference_air.py) and gets the light of the sky at the horizon there, brighter
+   towards the sun, for the rest. The haze is a layer (`_layer`), so the sky and the sun are seen through more of it the lower one looks. The 50 km of
+   a clear day are in the painted sky already. Rain also makes the water rough and dull, with rings of drops within some 10 m, and covers a share of each pixel with drops (`drops`).
 The sky is one formula (horizon to zenith, glow round the sun, a layer of clouds); the sea mirrors the same one, blurred.
 
-Not in it: the hull's mirror image and shadow on the water, looking into the water, wakes, spray, rain and haze. Isaac lights the boats
+Not in it: the hull's mirror image and shadow on the water, looking into the water, wakes, spray. Isaac lights the boats
 with its own sun, not with this one. An object's outline keeps a trace of the floor Isaac drew behind it: `dark_floor(cfg.scene)`.
 """
 
@@ -34,6 +42,9 @@ from dataclasses import dataclass
 import torch
 import warp as wp
 
+from usv_core.interference_air import extinction, rain_extinction
+from usv_core.interference_camera import rain_drops
+
 from .water_look import water_look
 
 wp.set_module_options({"enable_backward": False, "fast_math": True})
@@ -43,6 +54,15 @@ RIPPLE_N, RIPPLE_M = 512, 23.7                              # the tile of ripple
 RIPPLE_WAVES = (0.12, 2.4)                                  # [m] their lengths
 LACE_N, LACE_M = 512, 9.3                                   # pattern of foam
 CLOUD_N = 512
+CLEAR = 50.0                                                # [km] visibility of the day as painted
+POCK = 0.06                                                 # [m] squares of the sea in which one rain drop at a time makes a ring
+SHOWER = 1500.0                                             # [m] of rain on the way to a low sun, at most: by eye
+SHARP = 0.30                                                # share of the roughness that a spark's own facet has
+FINE, SMOOTH = 0.00068, 0.75                                # [rad] a pixel up to which sparks stay apart (1280 across 47 deg), and how fast more even beyond
+EVEN = 0.33                                                 # so that the path is as bright in a small picture as in a large one
+GLOW = 0.9                                                  # light of the sky beside the sun, over the sky's own, for sunlight of 7: by eye
+GLARING, MOST = 1.3, 3.0                                    # light no sky has, and the most a pixel counts over it
+GRID = 32                                                   # cells across the picture for what the lens spreads and the meter sees
 FLOOR = (0.025, 0.030, 0.036)                               # Isaac shows it about as bright as the painted sea is on average
 
 
@@ -79,6 +99,35 @@ def light_of(height, side, clouds):
     horizon = day * (rgb(0.52, 0.66, 0.86) * (1 - grey) + rgb(0.60, 0.64, 0.68) * grey)
     sun = torch.stack([torch.cos(height) * torch.cos(side), torch.cos(height) * torch.sin(side), torch.sin(height)], -1)
     return sun, sunlight, zenith, horizon, 0.55 * zenith + 0.45 * horizon + 0.02 * sunlight
+
+
+def _horizon(eye):
+    """[m] to the horizon from `eye` metres up: the earth is round, the painted sea is not."""
+    return 3570.0 * eye.clamp_min(0.1).sqrt()
+
+
+def _layer(visibility):
+    """[m] height of haze one can see `visibility` km through: a kilometre of it, thick fog a hundred metres. By eye."""
+    return 1000.0 * (visibility / 5.0).clamp(max=1.0) ** 0.5
+
+
+def through_haze(visibility, rain):
+    """How often light from straight above is caught, over a clear day: optical depth [N] of the haze and rain over a boat."""
+    return extinction(visibility) * _layer(visibility) - extinction(CLEAR) * 1000.0 + 1000.0 * rain_extinction(rain)
+
+
+def direct_share(height, visibility, rain):
+    """Share of the sunlight that comes straight from the sun, `height` degrees up, through haze and rain [N]. A shower is SHOWER wide: a low sun
+    shines in from beside it, and gets through a light one."""
+    way = 1 / torch.sin(torch.deg2rad(height)).clamp_min(0.05)
+    return torch.exp(-through_haze(visibility, torch.zeros_like(rain)) * way - rain_extinction(rain) * (1000.0 * way).clamp(max=SHOWER))
+
+
+def unfilm():
+    """[256] what `film` made each step of a picture from, colour by colour, before its mixing of colours."""
+    z = (torch.arange(256, dtype=torch.float64) / 255) ** (1 / 0.4545)
+    a, b, c = 2.51 - 2.43 * z, 0.03 - 0.59 * z, -0.14 * z
+    return ((-b + (b * b - 4 * a * c).sqrt()) / (2 * a) / 0.72).float()
 
 
 # ---------------------------------------------------------------- patterns, made once
@@ -146,6 +195,9 @@ class _Ripples:
         s = torch.complex(torch.randn(n, n, generator=g), torch.randn(n, n, generator=g)) * amp * n * n      # ... of 2 per number
         self.w = (9.81 * k + 7.3e-5 * k**3).sqrt().to(device)
         self.sx, self.sy = (1j * kx * s).to(device), (1j * ky * s).to(device)
+        now = torch.stack([torch.fft.ifft2(v).real for v in (1j * kx * s, 1j * ky * s)])                      # slopes looked up between the cells
+        u = torch.rand(1, 1, 200_000, 2, generator=g) * 2 - 1
+        self.spread = tuple(torch.nn.functional.grid_sample(now[None], u, align_corners=False)[0, :, 0].std(-1).tolist())
 
     def at(self, t: float) -> torch.Tensor:
         turn = torch.exp(-1j * self.w * t)
@@ -216,7 +268,14 @@ class Day:
     water: wp.array(dtype=wp.vec3)                  # light the water itself sends up, for a sky of brightness 1
     ambient: wp.array(dtype=wp.vec3)                # the sky's light on average
     cloud: wp.array(dtype=wp.vec3)                  # share, place of the pattern
-    expose: wp.array(dtype=wp.vec3)
+    direct: wp.array(dtype=wp.vec3)                 # sunlight that comes through the haze, on a square metre facing it
+    glare: wp.array(dtype=wp.vec3)                  # the same as the sea mirrors it: white when the sun is up, less what clouds hide
+    haze: wp.array(dtype=wp.vec3)                   # light of hazy air, seen level and away from the sun
+    glow: wp.array(dtype=wp.vec3)                   # and beside the sun, more
+    air: wp.array(dtype=wp.vec4)                    # light lost per metre, depth of the haze overhead, metres to the horizon, how much brighter overhead
+    drop: wp.array(dtype=wp.vec3)                   # light of falling drops
+    drop_rate: wp.array(dtype=float)                # share of the squares of POCK that show a ring
+    unexpose: wp.array(dtype=wp.vec3)               # 1 / exposure, for what Isaac has drawn
 
 
 @wp.func
@@ -245,6 +304,39 @@ def sky(day: Day, e: int, d: wp.vec3, blur: float, pixel: float, clouds: wp.arra
 
 
 @wp.func
+def air_light(day: Day, e: int, d: wp.vec3) -> wp.vec3:
+    """Light of the hazy air in direction d: fog is a little brighter overhead than over the water, as in clips."""
+    up = wp.max(d[2], 0.0)
+    return day.haze[e] * (1.0 + day.air[e][3] * up / (up + 0.25)) + day.glow[e] * wp.exp(-4.5 * wp.sqrt(2.0 * wp.max(1.0 - wp.dot(d, day.sun[e]), 0.0)))
+
+
+@wp.func
+def heaven(day: Day, e: int, d: wp.vec3, blur: float, pixel: float, clouds: wp.array(dtype=float)) -> wp.vec3:
+    """The sky as it is seen through the haze."""
+    c = sky(day, e, d, blur, pixel, clouds)
+    if day.air[e][1] <= 1.0e-4:
+        return c
+    t = wp.exp(-day.air[e][1] / wp.max(d[2], 0.01))
+    return c * t + air_light(day, e, d) * (1.0 - t)
+
+
+@wp.func
+def from_afar(day: Day, e: int, c: wp.vec3, view: wp.vec3, way: float) -> wp.vec3:
+    """Light c from a thing `way` metres off, and that of the air before it."""
+    t = wp.exp(-day.air[e][0] * wp.min(way, day.air[e][2]))
+    return c * t + air_light(day, e, view) * (1.0 - t)
+
+
+@wp.func
+def thing(rgb: wp.vec3ub, back: wp.array(dtype=float), day: Day, e: int, view: wp.vec3, way: float) -> wp.vec3:
+    """Light of what Isaac has drawn there."""
+    y = wp.vec3(back[int(rgb[0])], back[int(rgb[1])], back[int(rgb[2])])
+    x = wp.vec3(1.2766397 * y[0] - 0.1869949 * y[1] - 0.0896448 * y[2], -0.1328698 * y[0] + 1.2413080 * y[1] - 0.1084383 * y[2],
+                -0.0576959 * y[0] - 0.1682015 * y[1] + 1.2258974 * y[2])
+    return from_afar(day, e, wp.cw_mul(x, day.unexpose[e]), view, way)
+
+
+@wp.func
 def film(x: wp.vec3) -> wp.vec3:
     """Light to picture: a soft shoulder, colours paler where it is bright, and the screen's curve."""
     y = wp.vec3(0.80 * x[0] + 0.13 * x[1] + 0.07 * x[2], 0.09 * x[0] + 0.83 * x[1] + 0.08 * x[2], 0.05 * x[0] + 0.12 * x[1] + 0.83 * x[2])
@@ -253,6 +345,11 @@ def film(x: wp.vec3) -> wp.vec3:
         v = wp.max(y[c], 0.0) * 0.72
         z[c] = wp.pow(wp.clamp(v * (2.51 * v + 0.03) / (v * (2.43 * v + 0.59) + 0.14), 0.0, 1.0), 0.4545)
     return z
+
+
+@wp.func
+def stored(x: wp.vec3) -> wp.vec3h:
+    return wp.vec3h(wp.float16(wp.min(x[0], 30000.0)), wp.float16(wp.min(x[1], 30000.0)), wp.float16(wp.min(x[2], 30000.0)))
 
 
 @wp.kernel
@@ -269,9 +366,12 @@ def paint(
     tile: wp.array(dtype=wp.vec4),                  # [N] cos, sin of the ripples' way, place of the camera on their tile
     lace_at: wp.array(dtype=wp.vec2),               # [N] place of the camera on the foam's tile
     day: Day,
+    back: wp.array(dtype=float),                    # unfilm
+    drops: wp.array(dtype=float, ndim=3), raining: bool, now: float,                                 # share of the pixel behind falling drops
+    facets: wp.vec2,                                # standard deviation of the ripples' slopes between the cells
     ripples: wp.array(dtype=wp.vec3), lace: wp.array(dtype=float), clouds: wp.array(dtype=float),
     march: int, steps: int,
-    out: wp.array(dtype=wp.vec3ub, ndim=3),
+    out: wp.array(dtype=wp.vec3h, ndim=3),
     out_depth: wp.array(dtype=float, ndim=3),
 ):
     e, i, j = wp.tid()
@@ -283,6 +383,10 @@ def paint(
     steep = bounds[e][1]
     flat = wp.sqrt(d[0] * d[0] + d[1] * d[1])
     size = wp.length(d)
+    view = d / size
+    wet = float(0.0)
+    if raining:
+        wet = drops[e, i, j]
     lift = d[2] / pixel                             # pixels above the horizon
     down = -d[2]
     hit = bool(False)
@@ -292,7 +396,7 @@ def paint(
             s = (oz - top) / down
     reach = wp.max(bounds[e][2] / pixel, 32.0)      # beyond it waves are lower than a pixel or so: a plane
     if s > far:                                     # an object before the first crest
-        out[e, i, j] = rgb[e, i, j]
+        out[e, i, j] = stored(wp.lerp(thing(rgb[e, i, j], back, day, e, view, far * size), day.drop[e], wet))
         out_depth[e, i, j] = far
         return
 
@@ -317,7 +421,7 @@ def paint(
                     hit = True
                     break
             if h > 0.0 and s >= far:                # still over the water behind the object
-                out[e, i, j] = rgb[e, i, j]
+                out[e, i, j] = stored(wp.lerp(thing(rgb[e, i, j], back, day, e, view, far * size), day.drop[e], wet))
                 out_depth[e, i, j] = far
                 return
             rate = pace
@@ -337,20 +441,21 @@ def paint(
             s = wp.max(oz / wp.max(down, 0.25 * pixel), wp.min(s, reach))
             if oz <= 0.0:
                 share = 0.0
-    view = d / size
     colour = wp.vec3(0.0, 0.0, 0.0)
     if share < 1.0:
         if far < 1.0e6:
-            out[e, i, j] = rgb[e, i, j]
+            out[e, i, j] = stored(wp.lerp(thing(rgb[e, i, j], back, day, e, view, far * size), day.drop[e], wet))
             out_depth[e, i, j] = far
             return
-        colour = sky(day, e, view, 0.0, pixel, clouds)
+        colour = heaven(day, e, view, 0.0, pixel, clouds)
         gap = 1.0 - wp.dot(view, day.sun[e])
-        if gap < 0.0004:                            # the sun itself
-            colour = colour + day.sunlight[e] * (20.0 * wp.exp(-gap / 0.00004) * (1.0 - day.cloud[e][0]))
+        if day.air[e][1] <= 1.0e-4:                 # in haze the glow is in the light of the air
+            colour = colour + day.glow[e] * wp.exp(-4.5 * wp.sqrt(2.0 * gap))
+        disc = 0.000016 + 0.25 * pixel * pixel      # the sun itself, with all its light, no smaller than a pixel
+        if gap < 12.0 * disc or gap < 0.004:        # and a soft edge, some degrees wide
+            colour = colour + day.glare[e] * (wp.exp(-gap / disc) / (6.2832 * disc) + 2.4 * wp.exp(-gap / 0.0004))
         if share <= 0.0:
-            p = film(wp.cw_mul(colour, day.expose[e])) * 255.0
-            out[e, i, j] = wp.vec3ub(wp.uint8(p[0] + 0.5), wp.uint8(p[1] + 0.5), wp.uint8(p[2] + 0.5))
+            out[e, i, j] = stored(wp.lerp(colour, day.drop[e], wet))
             out_depth[e, i, j] = far
             return
 
@@ -396,7 +501,7 @@ def paint(
         fall1 += a * (sn * ago[0] + cs * ago[1])
         fall2 += a * (sn * ago[2] + cs * ago[3])
     if s >= far:                                    # an object in front of the water
-        out[e, i, j] = rgb[e, i, j]
+        out[e, i, j] = stored(wp.lerp(thing(rgb[e, i, j], back, day, e, view, far * size), day.drop[e], wet))
         out_depth[e, i, j] = far
         return
     r = tile[e]
@@ -418,6 +523,22 @@ def paint(
     else:
         lost += fine * fine
 
+    if raining and wide < 0.006:                    # rings of rain drops, close by: one in each square of POCK that is hit in this turn
+        gu = u * RIPPLE_M / POCK
+        gv = v * RIPPLE_M / POCK
+        dice = wp.rand_init(17 + e, int(wp.floor(gu)) * 5419 + int(wp.floor(gv)))
+        age = wp.randf(dice) + now / 0.25
+        dice = wp.rand_init(int(age), int(wp.floor(gu)) * 7919 + int(wp.floor(gv)))
+        age -= wp.floor(age)
+        if wp.randf(dice) < day.drop_rate[e]:
+            px = (gu - wp.floor(gu) - 0.3 - 0.4 * wp.randf(dice)) * POCK
+            py = (gv - wp.floor(gv) - 0.3 - 0.4 * wp.randf(dice)) * POCK
+            away = wp.max(wp.sqrt(px * px + py * py), 1.0e-4)
+            band = (away - 0.35 * POCK * age) / 0.004
+            push = 0.8 * (1.0 - age) * band * wp.exp(-band * band) / away
+            sx += push * (px * r[0] - py * r[1])
+            sy += push * (px * r[1] + py * r[0])
+
     # ---- 3. light
     sigma = wp.sqrt(0.5 * lost)
     tilt = -view[2] / run + sx * ax + sy * ay       # how far the mean slope faces the eye
@@ -432,23 +553,37 @@ def paint(
     look = wp.clamp(-wp.dot(normal, view), 0.03, 1.0)
     mirror = 1.0 - look
     mirror = 0.02 + 0.98 * mirror * mirror * mirror * mirror * mirror
-    back = view + normal * (2.0 * look)
-    back = wp.normalize(wp.vec3(back[0], back[1], wp.abs(back[2]) + 0.01))
+    bounce = view + normal * (2.0 * look)
+    bounce = wp.normalize(wp.vec3(bounce[0], bounce[1], wp.abs(bounce[2]) + 0.01))
     sun = day.sun[e]
-    light = day.sunlight[e]
+    light = day.direct[e]
     high = wp.clamp(0.5 + eta / (4.0 * bounds[e][2] + 0.02), 0.0, 1.0)                                       # crests let light through
     body = wp.cw_mul(day.water[e], day.ambient[e] + light * (0.16 * sun[2])) * (0.75 + 0.5 * high * high)
-    sea = sky(day, e, back, 1.6 * sigma, 0.0, clouds) * mirror + body * (1.0 - mirror)
+    sea = heaven(day, e, bounce, 1.6 * sigma, 0.0, clouds) * mirror + body * (1.0 - mirror)
     half = wp.normalize(sun - view)
     if half[2] > 0.05:
-        ex = -half[0] / half[2] - sx
-        ey = -half[1] / half[2] - sy
         spread = lost + 0.0008
         graze = 1.0 + wp.dot(half, view)
         f = 0.02 + 0.98 * graze * graze * graze * graze * graze
         h2 = half[2] * half[2]
-        glint = 0.7 * f * wp.exp(-(ex * ex + ey * ey) / spread) / (3.1416 * spread * 4.0 * h2 * h2 * wp.max(run * sigma * area, 0.02))
-        sea = sea + light * (glint / (1.0 + 3.0 * glint) * (1.0 - day.cloud[e][0]))                          # a camera's white has an end; clouds hide the sun as in the sky
+        strong = 0.7 * f / (3.1416 * 4.0 * h2 * h2 * wp.max(run * sigma * area, 0.02))
+        ex = -half[0] / half[2] - sx
+        ey = -half[1] / half[2] - sy
+        mean = strong * wp.exp(-(ex * ex + ey * ey) / spread) / spread                                       # share of the slopes that point at the sun
+        # a spark: the slope of one facet in the pixel's patch, from ripples finer than those counted above ...
+        near = 1.0 - wp.smoothstep(0.004, 0.02, wide)
+        m = cell(ripples, RIPPLE_N, 0, 5.0 * u + 2.0 * v, 5.0 * v - 2.0 * u) * wp.sqrt(1.0 - near)
+        if near > 0.0:
+            m += cell(ripples, RIPPLE_N, 0, 13.0 * u - 3.0 * v, 13.0 * v + 3.0 * u) * wp.sqrt(near)
+        few = wp.sqrt(0.5 * spread * (1.0 - SHARP))
+        zx = few * m[0] / facets[0]
+        zy = few * m[1] / facets[1]
+        ex -= zx * r[0] - zy * r[1]
+        ey -= zx * r[1] + zy * r[0]
+        rest = SHARP * spread                       # ... and what is left to it: the same mean, in fewer places
+        single = wp.min(wp.pow(FINE / pixel, SMOOTH), 1.0)                                                    # large pixels see many, bright and dark waves too:
+        glint = wp.lerp(mean, strong * wp.exp(-(ex * ex + ey * ey) / rest) / rest, single)
+        sea = sea + day.glare[e] * (glint / (1.0 + 3.0 * (1.0 + EVEN * (1.0 - single)) * mean))              # in all as bright as a camera shows the path as a whole
 
     # ---- 4. foam
     limit = rough[e][2]
@@ -461,13 +596,50 @@ def paint(
         white = wp.smoothstep(-soft, soft, amount - v) * wp.min(1.0, 0.35 + amount)
         lit = wp.max(sun[2] - 0.5 * (sx * sun[0] + sy * sun[1]), 0.1)
         sea = wp.lerp(sea, (day.ambient[e] + light * (lit * 0.3183)) * 0.78, white)
+    sea = from_afar(day, e, sea, view, s * size)
     if share < 1.0:
         sea = wp.lerp(colour, sea, share)
-    p = film(wp.cw_mul(sea, day.expose[e])) * 255.0
-    out[e, i, j] = wp.vec3ub(wp.uint8(p[0] + 0.5), wp.uint8(p[1] + 0.5), wp.uint8(p[2] + 0.5))
+    out[e, i, j] = stored(wp.lerp(sea, day.drop[e], wet))
     if share < 0.5:
         s = far
     out_depth[e, i, j] = s
+
+
+@wp.kernel
+def shrink(light: wp.array(dtype=wp.vec3h, ndim=3), c: int, thing: wp.array(dtype=bool, ndim=3), bright: wp.array(dtype=float),
+           out: wp.array(dtype=wp.vec3, ndim=3), glare: wp.array(dtype=float)):
+    """Means over squares of c x c pixels, those at the edges cut; glare: light over `bright` on sea and sky, at most MOST in a pixel, mean of the picture."""
+    e, i, j = wp.tid()
+    total = wp.vec3(0.0, 0.0, 0.0)
+    n = float(0.0)
+    over = float(0.0)
+    for a in range(i * c, wp.min((i + 1) * c, light.shape[1])):
+        for b in range(j * c, wp.min((j + 1) * c, light.shape[2])):
+            x = light[e, a, b]
+            total += wp.vec3(float(x[0]), float(x[1]), float(x[2]))
+            n += 1.0
+            if not thing[e, a, b]:
+                over += wp.clamp((float(x[0]) + float(x[1]) + float(x[2])) / 3.0 - bright[e], 0.0, MOST)
+    out[e, i, j] = total / n
+    wp.atomic_add(glare, e, over / float(light.shape[1] * light.shape[2]))
+
+
+@wp.kernel
+def make_picture(light: wp.array(dtype=wp.vec3h, ndim=3), expose: wp.array(dtype=wp.vec3), glow: wp.array(dtype=wp.vec3, ndim=3), c: int, stray: float,
+                 out: wp.array(dtype=wp.vec3ub, ndim=3)):
+    """The last stage: exposure, light astray in the lens, film, 0-255."""
+    e, i, j = wp.tid()
+    h = light[e, i, j]
+    x = wp.vec3(float(h[0]), float(h[1]), float(h[2]))
+    if stray > 0.0:
+        y = wp.clamp((float(i) + 0.5) / float(c) - 0.5, 0.0, float(glow.shape[1]) - 1.001)
+        z = wp.clamp((float(j) + 0.5) / float(c) - 0.5, 0.0, float(glow.shape[2]) - 1.001)
+        a = int(y)
+        b = int(z)
+        x = wp.lerp(x, wp.lerp(wp.lerp(glow[e, a, b], glow[e, a + 1, b], y - float(a)), wp.lerp(glow[e, a, b + 1], glow[e, a + 1, b + 1], y - float(a)),
+                               z - float(b)), stray)
+    p = film(wp.cw_mul(x, expose[e])) * 255.0
+    out[e, i, j] = wp.vec3ub(wp.uint8(p[0] + 0.5), wp.uint8(p[1] + 0.5), wp.uint8(p[2] + 0.5))
 
 
 # ---------------------------------------------------------------- for the caller
@@ -491,7 +663,9 @@ class FastWater:
         self._gen = torch.Generator().manual_seed(seed)
         self._ripples = _Ripples(self.device)
         self._lace, self._clouds = _lace_map()[:, 0].to(self.device), _cloud_map()[:, 0].to(self.device)
+        self._back, self._facets = unfilm().to(self.device), wp.vec2(*self._ripples.spread)
         self.look = torch.zeros(num_envs, 14, device=self.device)
+        self.sight, self.rain = torch.full((num_envs,), CLEAR, device=self.device), torch.zeros(num_envs, device=self.device)        # [km], [mm/h]: set them
         self.reset()
 
     def reset(self, ids=None) -> None:
@@ -506,21 +680,39 @@ class FastWater:
         """The same water for some of the boats only."""
         out = object.__new__(FastWater)
         out.__dict__.update(self.__dict__)
-        out.look = self.look[ids].clone()
+        out.look, out.sight, out.rain = self.look[ids].clone(), self.sight[ids].clone(), self.rain[ids].clone()
         out.num_envs = out.look.shape[0]
         return out
 
-    def _day(self) -> Day:
+    def expose(self) -> torch.Tensor:
+        """[N, 3] what the camera makes of light, by the boat's own numbers."""
+        return self.look[:, 3:4] * (1 + self.look[:, 4:5] * torch.tensor([1.0, 0.0, -1.0], device=self.device))
+
+    def _day(self, eye=None) -> Day:
         """Colours of the light from the height of the sun, the clouds and the boat's own numbers (by eye)."""
         L = self.look
         rgb = lambda *v: torch.tensor(v, device=self.device)
         sun, sunlight, zenith, horizon, ambient = light_of(L[:, 0], L[:, 1], L[:, 2])
         water = (rgb(0.008, 0.030, 0.050) * (1 - L[:, 5:6]) + rgb(0.022, 0.060, 0.052) * L[:, 5:6]) * L[:, 6:7]
-        expose = L[:, 3:4] * (1 + L[:, 4:5] * rgb(1.0, 0.0, -1.0))
+        over, shine = through_haze(self.sight, self.rain).clamp_min(0), direct_share(L[:, 0], self.sight, self.rain)[:, None]
+        strong = (sunlight * rgb(0.21, 0.72, 0.07)).sum(-1, keepdim=True)
+        up = ((L[:, :1] - 2) / 5).clamp(0, 1)
+        white = torch.lerp(sunlight, strong * rgb(1.03, 1.0, 0.94), up * up * (3 - 2 * up))      # orange only just over the horizon, as in photos
+        open_ = 1 - L[:, 2:3]
+        ambient = ambient + 0.6 * (1 - shine) * sunlight * sun[:, 2:] / math.pi                  # what the haze takes comes from all around
+        grey = (horizon * rgb(0.21, 0.72, 0.07)).sum(-1, keepdim=True) * rgb(0.99, 1.0, 1.01)
+        haze = torch.lerp(horizon, grey, 1 - torch.exp(-2 * over[:, None]))
+        glow = GLOW / 7 * white * open_ * shine ** 0.25                                          # light bent a little stays near the sun
+        eye = torch.full_like(over, 1.6) if eye is None else eye
+        air = torch.stack([extinction(self.sight, self.rain), over, _horizon(eye), 0.4 * (1 - torch.exp(-over))], -1)
         d = Day()
+        d.direct, d.glare, d.haze, d.glow = (_arr(v, wp.vec3) for v in (sunlight * shine, white * shine * open_, haze, glow))
+        d.air, d.drop, d.unexpose = _arr(air, wp.vec4), _arr(ambient, wp.vec3), _arr(1 / self.expose(), wp.vec3)
         d.sun, d.sunlight, d.zenith, d.horizon = (_arr(v, wp.vec3) for v in (sun, sunlight, zenith, horizon))
         d.water, d.ambient = _arr(water, wp.vec3), _arr(ambient, wp.vec3)
-        d.cloud, d.expose = _arr(L[:, [2, 9, 10]], wp.vec3), _arr(expose, wp.vec3)
+        size, fall, many = rain_drops(self.rain)                                                 # drops over 1 mm on each square in a quarter of a second
+        d.drop_rate = _arr(-torch.expm1(-(many * fall)[:, size > 1e-3].sum(-1) * POCK ** 2 * 0.25))
+        d.cloud = _arr(L[:, [2, 9, 10]], wp.vec3)
         return d
 
     def _sea(self, sea, pos, t: float):
@@ -547,9 +739,10 @@ class FastWater:
         weak = 3 * (amp[:, m:] ** 2 / 2).sum(-1).sqrt() + 0.02
         steep = 2.0 * slopes[:, :m].sum(-1).sqrt() + 0.01
         left = rough * self.look[:, 7]                      # slope variance no simulated wave carries: part ripples, part roughness
+        calm = torch.exp(-self.rain / 40)                   # rain beats the ripples down and puts rings of its own there, too small to be seen: by eye
         span = 0.35 * limit.clamp(max=2.0) + 0.03
         waves = torch.stack([k * cd, k * sd, amp, at], -1)
-        rough4 = torch.stack([(0.5 * left).sqrt(), 0.32 * left, limit * (1.6 - 0.6 * self.look[:, 8]), span], -1)
+        rough4 = torch.stack([(0.5 * left * calm).sqrt(), 0.32 * left + 0.0008 * self.rain, limit * (1.6 - 0.6 * self.look[:, 8]), span], -1)
         c, s = torch.cos(way).double(), torch.sin(way).double()
         x, y = x[:, 0], y[:, 0]
         tile = torch.stack([c, s, torch.remainder((x * c + y * s) / RIPPLE_M + self.look[:, 11], 1),
@@ -560,23 +753,70 @@ class FastWater:
 
     def draw(self, rgb: torch.Tensor, depth: torch.Tensor, pos: torch.Tensor, quat: torch.Tensor, K, sea, t: float):
         """(rgb [N, H, W, 3] uint8, depth like `depth`) with sea and sky in them. See the top of the file."""
+        light, far = self.light(rgb, depth, pos, quat, K, sea, t)
+        return self.develop(light), far
+
+    def light(self, rgb: torch.Tensor, depth: torch.Tensor, pos: torch.Tensor, quat: torch.Tensor, K, sea, t: float, drops=None):
+        """The same as light [N, H, W, 3] in half floats. drops [N, H, W]: share of each pixel that falling rain covers."""
         n, h, w = rgb.shape[:3]
         if n != self.num_envs:
             raise ValueError(f"{n} pictures for {self.num_envs} boats")
-        cuda = self.device.type == "cuda"
-        with wp.ScopedStream(wp.stream_from_torch(self.device) if cuda else None):
+        with self._stream():
             K = torch.as_tensor(K).float().cpu()
             x, y, z, r = quat.float().unbind(-1)
             ahead = torch.stack([1 - 2 * (y * y + z * z), 2 * (x * y + r * z), 2 * (x * z - r * y)], -1)
             left = torch.stack([2 * (x * y - r * z), 1 - 2 * (x * x + z * z), 2 * (y * z + r * x)], -1)
             up = torch.linalg.cross(ahead, left)
             waves, turns, bounds, rough, tile, lace_at, march = self._sea(sea, pos, float(t))
-            out = torch.empty((n, h, w, 3), dtype=torch.uint8, device=self.device)
+            out = torch.empty((n, h, w, 3), dtype=torch.float16, device=self.device)
             far = torch.empty((n, h, w), device=self.device)
             wp.launch(paint, dim=(n, h, w), device=wp.device_from_torch(self.device), inputs=[
                 wp.from_torch(rgb[..., :3].contiguous(), dtype=wp.vec3ub), wp.from_torch(depth.reshape(n, h, w).float().contiguous()),
                 _arr(pos[:, 2]), _arr(ahead, wp.vec3), _arr(left / K[0, 0], wp.vec3), _arr(up / K[1, 1], wp.vec3),
-                wp.vec2(float(K[0, 2]), float(K[1, 2])), waves, turns, bounds, rough, tile, lace_at, self._day(),
+                wp.vec2(float(K[0, 2]), float(K[1, 2])), waves, turns, bounds, rough, tile, lace_at, self._day(pos[:, 2]), wp.from_torch(self._back),
+                wp.from_torch(far if drops is None else drops.float().contiguous()), drops is not None, float(t) % 1000.0, self._facets,
                 wp.from_torch(self._ripples.at(float(t)), dtype=wp.vec3), wp.from_torch(self._lace), wp.from_torch(self._clouds),
-                march, STEPS, wp.from_torch(out, dtype=wp.vec3ub), wp.from_torch(far)])
+                march, STEPS, wp.from_torch(out, dtype=wp.vec3h), wp.from_torch(far)])
         return out, far.reshape(depth.shape)
+
+    def sun(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """The way to the sun [N, 3] and its light as glare [N, 3], through haze, rain and clouds."""
+        d = self._day()
+        return wp.to_torch(d.sun), wp.to_torch(d.glare)
+
+    def hazed(self, far: torch.Tensor, eye: torch.Tensor, K) -> torch.Tensor:
+        """[N, H, W] the share of the light that the air takes on the way from what is `far` [N, H, W] along the lens axis; 0 for the sky, whose
+        haze has no one distance. eye [N]: height of the camera."""
+        h, w = far.shape[1:]
+        y, x = torch.meshgrid((torch.arange(h) + 0.5 - float(K[1, 2])) / float(K[1, 1]), (torch.arange(w) + 0.5 - float(K[0, 2])) / float(K[0, 0]), indexing="ij")
+        way = torch.minimum(far * (1 + x * x + y * y).sqrt().to(far), _horizon(eye)[:, None, None])
+        return torch.where(torch.isfinite(far), -torch.expm1(-extinction(self.sight, self.rain)[:, None, None] * way), 0.0)
+
+    def small(self, light: torch.Tensor, thing: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """[N, rows, about GRID, 3] the light in large squares, with all of the sun in it; [N] how much glare is in the picture: light that neither sky
+        nor foam has. thing [N, H, W]: where Isaac has drawn something: a white deck in the sun is no glare."""
+        n, h, w = light.shape[:3]
+        c = max(1, w // GRID)
+        out, glare = torch.empty((n, -(-h // c), -(-w // c), 3), device=self.device), torch.zeros(n, device=self.device)
+        sun, sunlight, _, _, ambient = light_of(self.look[:, 0], self.look[:, 1], self.look[:, 2])
+        lit = direct_share(self.look[:, 0], self.sight, self.rain) * (sun[:, 2] + 0.25).clamp(max=1.0)
+        bright = (0.1 + 0.82 * (ambient + sunlight * lit[:, None] / math.pi).mean(-1)).clamp_min(GLARING)                 # just over foam in this sun
+        with self._stream():
+            wp.launch(shrink, dim=out.shape[:3], device=wp.device_from_torch(self.device),
+                      inputs=[wp.from_torch(light.contiguous(), dtype=wp.vec3h), c, wp.from_torch(thing.contiguous()), _arr(bright), wp.from_torch(out, dtype=wp.vec3), wp.from_torch(glare)])
+        return out, glare
+
+    def develop(self, light: torch.Tensor, gain=None, glow=None, stray: float = 0.0) -> torch.Tensor:
+        """The picture [N, H, W, 3] uint8 a camera makes of light. gain [N]: of its meter; glow: `small`, blurred, of which the lens spreads the
+        share `stray` over the picture."""
+        out = torch.empty(light.shape, dtype=torch.uint8, device=self.device)
+        expose = self.expose() if gain is None else self.expose() * gain[:, None]
+        some = glow is not None and stray > 0
+        with self._stream():
+            wp.launch(make_picture, dim=light.shape[:3], device=wp.device_from_torch(self.device), inputs=[
+                wp.from_torch(light.contiguous(), dtype=wp.vec3h), _arr(expose, wp.vec3), _arr(glow if some else light.new_zeros(1, 1, 1, 3), wp.vec3),
+                max(1, light.shape[2] // GRID), float(stray) if some else 0.0, wp.from_torch(out, dtype=wp.vec3ub)])
+        return out
+
+    def _stream(self):
+        return wp.ScopedStream(wp.stream_from_torch(self.device) if self.device.type == "cuda" else None)

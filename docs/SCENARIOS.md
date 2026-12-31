@@ -29,6 +29,8 @@ With a scenario, the simulator takes everything about the weather from that file
 |---|---|---|
 | `calm` | Flat water, no wind, nothing in the air: to see what the boat does by itself. | Flat water. |
 | `coastal_breeze` | A working day near the coast: strong breeze from ahead and to the right, short steep waves. | Wind 12.0 m/s (23 knots), from 45 degrees; 8.8 m/s at the boat's side. Waves 0.87 m high, 3.8 s apart: sea state 3. |
+| `fog` | Thick fog in a light wind: 200 m of sight, no horizon, and boats and quays that come out of the grey. | Wind 4.0 m/s (8 knots), from 60 degrees; 2.9 m/s at the boat's side. Waves 0.29 m high, 2.6 s apart: sea state 2. One can see 0.2 km. |
+| `low_sun` | A low sun ahead over a breeze: the path of light on the water blinds the camera until the boat turns away. | Wind 9.0 m/s (17 knots), from 30 degrees; 6.6 m/s at the boat's side. Waves 0.65 m high, 3.4 s apart: sea state 3. |
 | `rainy_breeze` | The coastal breeze in heavy rain under cloud: for a camera with a wet lens. | Wind 12.0 m/s (23 knots), from 45 degrees; 8.8 m/s at the boat's side. Waves 0.87 m high, 3.8 s apart: sea state 3. Rain 8 mm/h, 90 % of the sky under cloud. |
 | `training_mix` | An example for training: each world draws its own wind, side, gusts and fetch from the pairs. | Wind 0.0 to 14.0 m/s (0 to 27 knots), from [-180, 180] degrees; 0.0 to 10.2 m/s at the boat's side. Waves 0.00 to 1.60 m high, 0.0 to 5.4 s apart: sea state 0 to 4. |
 <!-- end ready -->
@@ -55,17 +57,21 @@ that is for training.
     wind speed, fetch  ->  height and length of the waves  ->  how the boat moves, where its bow hits  ->  spray  ->  what lidar and camera see
     wind speed, gusts  ->  push on the boat  ->  drift, heading
     wind speed, gusts  ->  where the spray flies, how hard the rain hits the camera's glass
-    clouds, sun  ->  light on sea, sky, boats and buoys in the camera's picture
+    clouds, sun  ->  light on sea, sky, boats and buoys in the camera's picture  ->  glare: the sun's path on the water, bright drops on the glass
+    visibility, rain  ->  haze: what is far away turns grey, the sun and its glare fade
 
 - **Wind comes first.** "Fetch" is the open water the wind has crossed. 12 m/s over 20 km makes waves of about 0.9 m; over 200 km, 2.7 m.
 - **Two settings cannot contradict each other.** Waves of 3 m under a light breeze are refused, unless you say `swell: yes`: old waves that came
   from far away.
 - **A gust is a place, not a moment.** It travels with the wind and reaches bow, spray and stern one after the other.
 - **The wind slows down near the water.** At the boat's side it is about three quarters of the speed in the file, which counts at 10 m.
-- **The boat's camera shows the file's world**: its sea and sky, spray in the air, rain and splash on the glass (`env.boat_view.rgb`; what it
-  would show through clean air and glass is `clean`). Rain on the glass depends on the way the boat points: wind and rain from ahead wet it, from
+- **The boat's camera shows the file's world**: its sea and sky, the sun, haze, falling rain, spray, water on the glass (`env.boat_view.rgb`;
+  without spray and water on the glass: `clean`; how much each took from every pixel: `haze`, `drops`, `lost`, `wet`). Rain on the glass depends on the way the boat points: wind and rain from ahead wet it, from
   behind they leave it dry. `python usv_lab/scripts/video_boat_view.py --scenario rainy_breeze --circle` makes a film of it (run it as the test at the top).
-- **Rain is only half there.** It wets the camera's glass. It does not yet draw streaks in the air, disturb the lidar or change the sea.
+- **Glare depends on where the boat points.** A sun under about 35 degrees ahead lays a path of sparks on the water, narrow when it is calm, wide in wind,
+  and turns the drops on a wet lens near it white; turned 75 degrees away, all of it is gone (`low_sun`). A wet lens needs rain, and rain needs clouds: a
+  sun shower is `rain_mm_h: 3` under `clouds_share: 0.5`.
+- **The lidar sees neither haze nor rain yet.** In fog it still measures as in clear air, which a real one does not.
 - **Harbour walls, piles and buoys of the corridor tasks are not in the picture**: they exist for lidar and collisions only. Boats are.
 - **PLANNED means: not simulated yet.** A file that sets such a setting to anything but its default is refused. So if a run started, everything
   its file says was really there, except what `check` notes.
@@ -104,8 +110,8 @@ that is for training.
 
 | Setting | Allowed | Left out | What it means | What reads it | State |
 |---|---|---|---|---|---|
-| `rain_mm_h` | 0 to 10 mm/h; pair | 0 | Rain: 2 light, 10 heavy. So far only drops on the camera's glass. Not simulated yet: streaks of rain in the air, what rain does to the lidar and to the surface of the sea. | the glass of the boat's camera | WORKS |
-| `visibility_km` | 0.05 to 50 km; pair | 50 | How far one can see; under 1 is fog. | camera, lidar, sky | PLANNED |
+| `rain_mm_h` | 0 to 50 mm/h; pair | 0 | Rain: 2 light, 10 heavy, 50 a cloudburst. Drops on the glass, streaks in the air, a dull sea, and haze: one sees about 7 km at 5, 4 km at 10, 1.3 km at 50. The lidar does not know of it yet. | the boat's camera | WORKS |
+| `visibility_km` | 0.05 to 50 km; pair | 50 | How far one can see; under 1 is fog. A thing at this distance has 2 % of its contrast left. Rain takes its own share on top. The lidar does not know of it yet. | the boat's camera | WORKS |
 
 ### sky: the light
 
@@ -120,7 +126,7 @@ that is for training.
 | Setting | Allowed | Left out | What it means | What reads it | State |
 |---|---|---|---|---|---|
 | `raised_bow` | yes or no | no | Yes: high bow, as drawn; no: the old low one. Every policy up to December 2026 was trained with the low one. | forces of the water, spray | WORKS |
-| `camera` | off, training, video | off | Off, training (small pictures) or video (1280 x 720). It shows this scenario's sea, sky, spray and rain. video is for at most 16 boats. | the boat's camera | WORKS |
+| `camera` | off, training, video | off | Off, training (small pictures) or video (1280 x 720). It shows this scenario's sea, sky, sun, haze, rain and spray. video is for at most 16 boats. | the boat's camera | WORKS |
 | `lidar` | yes or no | yes | Laser scanner that measures distances. | the boat's lidar | WORKS |
 | `wind_sensor` | yes or no | no | Yes: the policy also gets the wind the boat feels. Two more numbers in what it sees, so a policy trained without them cannot run with it. | what the policy sees | WORKS |
 

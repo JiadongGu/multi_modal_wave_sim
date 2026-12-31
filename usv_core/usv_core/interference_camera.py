@@ -46,18 +46,20 @@ from there. How much lands, stays and leaves is alike for the two ways to draw i
             and on a full glass when the wind turns (up to 1.65 x); see docs/PERCEPTION_SPRAY_CAMERA.md
 Wind on the drops (`drag`): drag 1/2 rho C S a^2 u^2 on the front S a^2 of a cap, together with gravity along the glass. C = 0.36: from [1], whose
 fitted force for wind-driven drops is 0.125 rho u^2 x width x height at 51 deg. It equals the weight of the largest drop that holds at 12 m/s.
-Light (`veil`): a curved drop also gathers light from all around: a share of the picture's mean light. By eye.
+Light (`veil`): a curved drop also gathers light from all around: a share of the picture's mean light, the sun not counted. By eye.
+Sun. Given light instead of a picture (through_spray(light=True)), a drop that bends the way towards the sun or its path shows it: a white blob near
+them, now and then a second sun, grey further off, and no veil over the rest, as in five clips from small boats.
 Pupil, glass distance, humidity and angles are settings. Contact angles: 40 / 10 deg by default (16-67 advancing read for glass; receding
 8 on aluminium [1]: our range 5-30), a drop at rest 0.8 of the first [1]; `coated` 109 / 88 (a silanised slide, seen quoted). `wiper`: the
 glass is dry again every so many seconds.
 
 Read, the parts used: [1] White & Schmucker 2020, arXiv 2009.04059. [2] Le Grand et al. 2005, J. Fluid Mech. 541 (slopes 0.0067-0.011, oils;
 water is our extrapolation). From memory, not looked up: the rain formulas. Seen quoted only: Raindrop Clarity, 2407.16957 (drops are blurred when the background is sharp).
-NOT modelled: the sun itself (glare, sparkle, rainbows); the clear sheet at the hull before it breaks; drops turning the scene upside down in
+NOT modelled: sparkle of the spray in the sun, rainbows; the clear sheet at the hull before it breaks; drops turning the scene upside down in
 the air; blur by the boat's own turning; splashing on the glass, salt left behind and washed off; water falling from the rim; a housing that air
 and mist flow around, so also the wind that a glass facing it sends to its edges, and lee behind the boat's own house; a sheet of water on the
 glass; pinning against wind that is 1.8 times that against weight [1]; what lies outside the picture (the edge is repeated). Without
-CameraCfg.weather: also wind pushing drops, uneven outlines, light from all around. Rain in the air is not drawn.
+CameraCfg.weather: also wind pushing drops, uneven outlines, light from all around. Rain in the air: interference_air.py.
 """
 
 from __future__ import annotations
@@ -80,8 +82,10 @@ BROAD = 0.0015                                          # [m] half the breadth o
 SMOOTH = 3.0                                            # [ball radius^2] light a ball takes at most, specks and all
 LOOSE = 0.25                                            # two specks in five lie anywhere in the puff, the others in their piece
 THICK = 1.1                                             # deepest a speck is drawn
+PATH = 8.0                                              # brightest the sun's path is in a drop, if the sun is given apart
 GRID, CELL = (40, 40, 16), 0.25                         # cells around the camera, and their size [m], for the light from above
 GAMMA = 2.2                                             # pictures to light and back
+WHITE, SOFT = 1.0, math.radians(2.5)                    # light: more than this is the sun or its mirror image, which drops show no sharper than SOFT
 CHUNK = {"cuda": 16_000_000, "cpu": 2_000_000}          # pixel-puff pairs looked at together
 FINE = 3e-4                                             # [m] smaller drops wet the glass as a haze
 MISTED = 0.25                                           # most haze a glass holds: then the fine drops have run together
@@ -194,8 +198,10 @@ def _layer(store, at, distance, depth, light, layers):
 
 @torch.no_grad()
 def through_spray(rgb, depth, pos, quat, K, cloud, vel=None, cfg: CameraCfg | None = None, glass: "LensWater | None" = None,
-                  sky=None) -> SprayView:
-    """See the top of the file. sky: light of the sky, linear rgb 0-1, [3] or [N, 3]; None: taken from the picture (its sky, or where it is
+                  sky=None, light: bool = False, sun=None, sea=None) -> SprayView:
+    """See the top of the file. light: rgb is not a picture but light, linear, 1 about white and the sun far over it, and comes back as such. sun:
+    the way to it [N, 3] and its light on a square metre facing it [N, 3], for the drops on the glass, which also show it from outside the picture.
+    sea [N, H, W]: where the picture shows water, for the white water on it; None: near the surface and not in the hull, which paints a deck house. sky: light of the sky, linear rgb 0-1, [3] or [N, 3]; None: taken from the picture (its sky, or where it is
     brightest if none shows). cloud: a SprayCloud or anything with pos, vel, radius, drop and depth()."""
     cfg = cfg or (glass.cfg if glass is not None else CameraCfg())
     n, h, w = rgb.shape[:3]
@@ -213,34 +219,41 @@ def through_spray(rgb, depth, pos, quat, K, cloud, vel=None, cfg: CameraCfg | No
     airy = _in_view(cloud.pos - pos[:, None], cloud.radius, spray, quat, lens, h, w) | frothy
     busy = airy.nonzero()[:, 0]
     vel = torch.zeros(n, 3, device=dev) if vel is None else vel
+    if sun is not None:                                                                         # as the camera sees it: right, down, ahead
+        to = (sun[0].float()[:, None] @ quat_to_matrix(quat.float()))[:, 0]
+        sun = torch.stack([-to[:, 1], -to[:, 2], to[:, 0]], -1), sun[1].float()
     foamy = getattr(cloud, "foam", None) is not None
     lumps = balls(cloud) if len(busy) else None
     rows = max(1, int(2.4e7 if dev.type == "cuda" else 1e7) // (h * w * (4 if lumps is not None and lumps.specks == 1 else LAYERS)))
     for ids in busy.split(rows) if len(busy) else ():
-        clean = (rgb[ids].float() / 255) ** GAMMA
-        light = _sky(clean, far[ids]) if sky is None else torch.as_tensor(sky, device=dev, dtype=torch.float32).expand(n, 3)[ids]
-        white = _foam(cloud, ids, pos[ids], far[ids], quat_to_matrix(quat[ids].float()), lens) if foamy else None
+        clean = rgb[ids].float() if light else (rgb[ids].float() / 255) ** GAMMA
+        bright = _sky(clean.clamp(max=WHITE), far[ids]) if sky is None else torch.as_tensor(sky, device=dev, dtype=torch.float32).expand(n, 3)[ids]
+        white = _foam(cloud, ids, pos[ids], far[ids], quat_to_matrix(quat[ids].float()), lens, None if sea is None else sea[ids]) if foamy else None
         if foamy:
-            clean = clean + white[..., None] * (cfg.sky * 0.85 * light[:, None, None] - clean)
+            clean = clean + white[..., None] * (cfg.sky * 0.85 * bright[:, None, None] - clean)
         through, back = _air(cloud, lumps, ids, pos[ids], vel[ids], far[ids], quat_to_matrix(quat[ids].float()), lens, cfg)
         shade = (back / (1 - through).clamp_min(1e-6) / cfg.sky).clamp(0, 1)[..., None]
         cool = shade + (1 - shade) * torch.tensor([0.9, 0.97, 1.0], device=dev)                 # dim spray is lit through water
-        seen = clean * through[..., None] + back[..., None] * light[:, None, None] * cool
+        seen = clean * through[..., None] + back[..., None] * bright[:, None, None] * cool
         lost[ids] = 1 - through
         touched = (lost[ids] > 0) | (back > 0)
         if foamy:
             touched = touched | (white > 0)
         if bool(damp[ids].any()):
-            seen, share = glass._show(seen, ids)
+            seen, share = glass._show(seen, ids, sun)
             wet[ids] = share
             touched = touched | (share > 0)
-        out[ids] = _paint(seen, touched, rgb[ids])
+        out[ids] = torch.where(touched[..., None], seen.to(rgb.dtype), rgb[ids]) if light else _paint(seen, touched, rgb[ids])
     only = (damp & ~airy).nonzero()[:, 0]                                                       # water on the lens and none in the air: most boats in rain
     for ids in only.split(max(1, 4 * rows)) if len(only) else ():
         here = rgb[ids]
+        if light:
+            seen, share = glass._show(here if glass.noise and dev.type == "cuda" else here.float(), ids, sun)
+            wet[ids], out[ids] = share.float(), seen.to(rgb.dtype)
+            continue
         if glass.noise:                                                                         # squares and half floats: much cheaper, 8 bits all the same
-            light = here.half() if dev.type == "cuda" and not here.is_floating_point() else here.float()
-            seen, share = glass._show((light / 255).square(), ids)
+            half = here.half() if dev.type == "cuda" and not here.is_floating_point() else here.float()
+            seen, share = glass._show((half / 255).square(), ids)
         else:
             seen, share = glass._show((here.float() / 255) ** GAMMA, ids)
         wet[ids], out[ids] = share.float(), _paint(seen, share > 0, here, 2 if glass.noise else GAMMA)
@@ -363,7 +376,7 @@ def _lace(dev):
     return _tables[key]
 
 
-def _foam(cloud, ids, eye, far, turn, lens):
+def _foam(cloud, ids, eye, far, turn, lens, sea=None):
     """[N, H, W] share of each pixel that shows white water: SprayCloud.foam on the surface, never on the boat."""
     (n, h, w), (fx, fy, cx, cy), dev = far.shape, lens, far.device
     y, x = torch.meshgrid((torch.arange(h, device=dev) + 0.5 - cy) / fy, (torch.arange(w, device=dev) + 0.5 - cx) / fx, indexing="ij")
@@ -377,7 +390,7 @@ def _foam(cloud, ids, eye, far, turn, lens):
     hull, own = cloud.hull, off @ rows.transpose(1, 2) + off.new_tensor(cloud.hull.com)          # hull frame: z from the still water line
     half, deck = outline(hull, own[..., 0], own[..., 2] - 0.02)
     aboard = (own[..., 1].abs() < half + 0.02) & (own[..., 2] < deck + 0.14)                             # hatch and bollards stand on the deck
-    ok = near.view(n, -1) & ~aboard & (off[..., :2].abs().amax(-1) < (cloud.foam.shape[1] / 2 - 5) * FOAM_CELL) & ((at[..., 2] - level).abs() < 0.8)
+    ok = near.view(n, -1) & (~aboard if sea is None else sea.reshape(n, -1)) & (off[..., :2].abs().amax(-1) < (cloud.foam.shape[1] / 2 - 5) * FOAM_CELL) & ((at[..., 2] - level).abs() < 0.8)
     side, cell = cloud.foam.shape[1], FOAM_CELL
     spot = at[..., :2] - cloud.drift[ids].float()[:, None]
     q = spot / cell - 0.5
@@ -889,8 +902,8 @@ class LensWater:
             edge = torch.lerp(rims[low], rims[low + 1], stage - low)
             self.film = (self.film - rate * vent(torch.full((self.num_boats, 1, 1), 8e-4, device=self.device)) * edge / size * dt).clamp_min(0.0)
 
-    def _show(self, scene, ids):
-        """scene [M, H, W, 3] linear light of the boats `ids` -> the same through the wet glass, and the share of light that met water."""
+    def _show(self, scene, ids, sun=None):
+        """scene [M, H, W, 3] linear light of the boats `ids`, sun of all boats (way in the camera's frame, light) -> the scene through the wet glass, and the share of light that met water."""
         c, (fx, fy, cx, cy) = self.cfg, self.lens
         m, h, w = scene.shape[:3]
         dev = scene.device
@@ -901,7 +914,9 @@ class LensWater:
         low = F.adaptive_avg_pool2d(picture, (max(1, h // few), max(1, w // few))).float()
         b, j = (self.volume[ids] > 0).nonzero(as_tuple=True)
         sums = torch.zeros(m * gh * gw, 4, device=dev)
-        around = (low if self.noise else picture).mean((2, 3))
+        sun = None if sun is None else (sun[0][ids], sun[1][ids])
+        low = _soften(low if sun is None else low.clamp(max=PATH), min(fx, fy) * SOFT / few)
+        around = (low if self.noise else picture).clamp(max=WHITE).mean((2, 3))                         # the sun is not all around: far from it drops stay grey
         count = 24 if w >= 400 else PARTS if self.noise else 8
         disc, soft = _disc(count, c.pupil, dev)
         if len(b):
@@ -923,13 +938,15 @@ class LensWater:
                 uv = torch.cat([uv, torch.zeros_like(uv[..., :1])], -1)
                 boat = b[q]
                 colour = _sample(low, boat, uv[..., :2])                                                # [pairs, count, 3]
+                if sun is not None:
+                    colour = colour + _shine(bent, sun[0][boat][:, None], sun[1][boat][:, None], SOFT)
                 if c.veil > 0:
                     colour = torch.lerp(colour, around[boat][:, None], c.veil)
                 sums.index_add_(0, (boat * gh + gy) * gw + gx, torch.cat([colour * inside[..., None], inside[..., None]], -1).mean(1))
         sums = sums.view(m, gh, gw, 4).permute(0, 3, 1, 2)
         sums = sums / sums[:, 3:].clamp_min(1.0)
         if self.rained and bool((self.film[ids] > 0).any()):
-            sums = sums + (1 - sums[:, 3:]) * self._pattern(ids, low if self.noise else picture, (h, w), around, step, (gh, gw))
+            sums = sums + (1 - sums[:, 3:]) * self._pattern(ids, low if self.noise else picture, (h, w), around, step, (gh, gw), sun)
         if self.noise and step % 2 == 0:                                                                # the same as _spread, but faster
             wide = F.interpolate(sums.to(picture.dtype), scale_factor=step, mode="bilinear")[:, :, step // 2:step // 2 + h, step // 2:step // 2 + w]
         else:
@@ -939,7 +956,7 @@ class LensWater:
         if self.noise and not bool((self.haze[ids] > 0).any()):
             return seen.permute(0, 2, 3, 1), share
         mist = -torch.expm1(-self.haze[ids])[:, None, None]
-        far = picture.mean((2, 3), keepdim=True)
+        far = picture.clamp(max=WHITE).mean((2, 3), keepdim=True)
         seen = seen * (1 - mist[:, None]) + far * mist[:, None]
         return seen.permute(0, 2, 3, 1), 1 - (1 - share) * (1 - mist)
 
@@ -987,7 +1004,7 @@ class LensWater:
             self._tile = torch.cat([out, out[:, :, :1]], 2).permute(3, 0, 1, 2)[None]
         return self._tile
 
-    def _pattern(self, ids, picture, size, around, step, nodes):
+    def _pattern(self, ids, picture, size, around, step, nodes, sun=None):
         """[M, 4, gh, gw] light through the many small drops x share, and share, at the nodes."""
         (gh, gw), (h, w), (fx, fy, cx, cy), dev, m = nodes, size, self.lens, picture.device, len(ids)
         tile = self._picture(step, dev)
@@ -1006,12 +1023,36 @@ class LensWater:
         got = F.grid_sample(tile, spot[None], align_corners=True, padding_mode="border")[0].permute(1, 0, 2, 3)         # [M, 3, gh, gw]
         share = got[:, 2:]
         turned = got[:, :2] / share.clamp_min(1e-6)
-        look = torch.stack([(x + turned[:, 0]) * fx + cx, (y[:, None] + turned[:, 1]) * fy + cy], -1) / torch.tensor([w, h], device=dev) * 2 - 1
+        way = torch.stack([x + turned[:, 0], y[:, None] + turned[:, 1]], -1)
+        look = (way * torch.tensor([fx, fy], device=dev) + torch.tensor([cx, cy], device=dev)) / torch.tensor([w, h], device=dev) * 2 - 1
         blur = 0.7 * math.sin(self.angle) * (INDEX - 1) * self.cfg.pupil / 8e-4                 # the pupil sees this wide an angle through a small drop
         low = F.adaptive_avg_pool2d(picture, [min(max(math.ceil(side / f / blur), 1), had) for side, f, had in ((h, fy, picture.shape[2]), (w, fx, picture.shape[3]))])
         colour = F.grid_sample(low, look, padding_mode="border", align_corners=False)
+        if sun is not None:
+            colour = colour + _shine(way, sun[0][:, None, None], sun[1][:, None, None], max(blur / 2, SOFT)).permute(0, 3, 1, 2)
         colour = torch.lerp(colour, around[..., None, None], self.cfg.veil)
         return torch.cat([colour * share, share], 1)
+
+
+def _shine(way, to, light, wide):
+    """Light of the sun, `to` [.., 3], seen along `way` [.., 2] (tangents) and blurred over `wide` [rad]."""
+    gap = 1 - (way[..., 0] * to[..., 0] + way[..., 1] * to[..., 1] + to[..., 2]) / (1 + way.square().sum(-1)).sqrt()
+    return light * (torch.exp(-gap / wide ** 2) / (2 * math.pi * wide ** 2))[..., None]
+
+
+def _soften(low, cells):
+    """The light over WHITE in pictures [M, 3, h, w], spread over about `cells` of their pixels, and the rest over a few: a drop is looked through
+    at a few points only, which would hit a spark or miss it. Without such light the same pictures."""
+    over = (low - WHITE).clamp_min(0)
+    if not bool((over > 0).any()):
+        return low
+    (h, w), c = low.shape[2:], max(1, round(cells))
+    tent = low.new_tensor([1.0, 2.0, 1.0]) / 4
+    tent = (tent[:, None] * tent)[None, None].expand(3, 1, 3, 3)
+    blur = lambda x: F.conv2d(F.pad(x, (1, 1, 1, 1), mode="replicate"), tent, groups=3)
+    small = blur(F.avg_pool2d(F.pad(over, (0, -w % c, 0, -h % c)), c))
+    wide = F.interpolate(small, scale_factor=c, mode="bilinear")[:, :, :h, :w] if c > 1 else small
+    return blur(blur(low.clamp(max=WHITE))) + wide                                                  # single sparks on the sea too
 
 
 def _disc(count, pupil, dev):

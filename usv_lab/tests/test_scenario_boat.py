@@ -87,7 +87,7 @@ def test_rain_without_a_camera_is_said(task, capsys):
     with_scenario(cfg, s, camera=False)
     assert "no camera, so nothing will show the rain" in capsys.readouterr().out
     with_scenario(cfg, s)
-    assert "drops on the camera's glass" in capsys.readouterr().out
+    assert "the camera shows it. The lidar does not" in capsys.readouterr().out
     with_scenario(cfg, parse("wind: {speed_ms: 5}"))
     assert capsys.readouterr().out == ""
 
