@@ -94,6 +94,19 @@ def prepare_scene(cfg) -> None:
                                                             turn.cos() * lean.cos()))
 
 
+def keep(*things) -> list:
+    """Spray cloud and glass (or None) as they are now, random numbers too, for `put_back`."""
+    return [(x, {k: v.clone() if torch.is_tensor(v) else v for k, v in vars(x).items()}, x._gen.get_state()) for x in things if x is not None]
+
+
+def put_back(kept: list) -> None:
+    for x, was, numbers in kept:
+        vars(x).update(was)
+        x._gen.set_state(numbers)
+        if hasattr(x, "_last_balls"):
+            x._last_balls = None
+
+
 def _plain(v):
     return v.torch if hasattr(v, "torch") else v
 
@@ -183,7 +196,7 @@ class BoatView:
         env = self.env
         if self._time == env.sim_time:
             return self._picture
-        env.update_spray()                                                      # spray and glass up to now
+        env.update_spray(looking=True)                                          # spray and glass up to now
         with env.timer("picture_isaac"):
             out = env.camera.data.output                                        # asking is what draws it
             rgb, depth = _plain(out["rgb"]), _plain(out["distance_to_image_plane"])

@@ -283,4 +283,4 @@ Both count the same water. Between 12, 32 and 128 kept drops the covered share d
 Small drops are blurred by the lens: a single sharp sample of the scene per point had left small crosses over the deck.
 
 **Not modelled:** the wind that a glass facing it sends towards its edges, lee behind the boat's own house, a closed sheet of water (waves over the camera: separate work), salt, rain in the air. `LensWater.cover(share)` sets the covered share from outside.
-**Not checked:** a real camera in rain; other seeds of the table; whether a detector fails on it as on real drops. No task uses it yet.
+**Not checked:** a real camera in rain; other seeds of the table; whether a detector fails on it as on real drops. A scenario with rain and a camera uses it.

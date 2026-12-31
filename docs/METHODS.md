@@ -581,11 +581,10 @@ Specific numbers checked against independent references or closed forms:
 | Flat-water settling | zero motion | 0.000000 m p-p |
 | Heave RAO, Whaler at Tp 4 s | ~1 expected (25 m wave, 5.2 m boat) | 0.92 |
 
-**Not yet done:** the Journée (1992) Wigley RAO comparison, which is the real
-benchmark. The hull form and the measurement exist; what is missing is
-confirmation of the exact model particulars (L/B, B/T) used in those
-experiments. If Eric has access to the Delft report or the Weymouth (2005)
-*Journal of Ship Research* paper, that would unblock it.
+**Done since (Dec 2026):** the Journée (1992, TU Delft report 909) Wigley comparison, for the option `AddedMassCfg` (added_mass.py):
+heave peaks within 18 % of the towing tank in five of five cases, pitch peaks 18 to 32 % low (the report's own ordinary strip
+theory is low too). The default motion, without that option, is off by up to 32 % in heave. Head waves, slender 3 m models, Froude
+0.2 to 0.4. Not compared with any measurement: roll, sway, yaw and turning, and any real boat of our own size.
 
 ---
 
