@@ -450,8 +450,8 @@ def paint(
         if day.air[e][1] <= 1.0e-4:                 # in haze the glow is in the light of the air
             colour = colour + day.glow[e] * wp.exp(-4.5 * wp.sqrt(2.0 * gap))
         disc = 0.000016 + 0.25 * pixel * pixel      # the sun itself, with all its light, no smaller than a pixel
-        if gap < 12.0 * disc:
-            colour = colour + day.glare[e] * (wp.exp(-gap / disc) / (6.2832 * disc))
+        if gap < 12.0 * disc or gap < 0.004:        # and a soft edge, some degrees wide
+            colour = colour + day.glare[e] * (wp.exp(-gap / disc) / (6.2832 * disc) + 2.4 * wp.exp(-gap / 0.0004))
         if share <= 0.0:
             out[e, i, j] = stored(wp.lerp(colour, day.drop[e], wet))
             out_depth[e, i, j] = far

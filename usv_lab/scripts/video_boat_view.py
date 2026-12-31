@@ -1,9 +1,10 @@
 """Film of what the boat's camera sees in a scenario (perception/boat_view.py), with the boat from outside in a corner and the weather in a line.
 
-    ./isaaclab.sh -p <repo>/usv_lab/scripts/video_boat_view.py --scenario rainy_breeze [--seconds 30] [--circle] [--out ~/videos/boat_view.mp4]
+    ./isaaclab.sh -p <repo>/usv_lab/scripts/video_boat_view.py --scenario rainy_breeze [--seconds 30] [--circle | --swing 75] [--out ~/videos/boat_view.mp4]
         [--task Usv-Float-Obstacles-v0] [--speed 3] [--heading 0] [--warm 5] [--stills 0 4.5] [--seed 11]
 
-One boat on an autopilot: --heading (counted like the wind: 90 is a turn to the right), or with --circle a full turn to the right over the film.
+One boat on an autopilot: --heading (counted like the wind: 90 is a turn to the right), with --circle a full turn to the right over the film,
+with --swing 75 from 75 degrees left of it to 75 right.
 --warm: seconds under way before the film starts. --stills: also save these seconds of it as <out>_<second>.png, the camera's picture alone, and _clean.png, without spray and drops.
 The scenario's camera has to be `video` or `training`; small pictures are enlarged without smoothing. Both views get the same painted sea; the
 outside view has spray in the air, but no water on its lens.
@@ -24,6 +25,7 @@ ours.add_argument("--warm", type=float, default=5.0)
 ours.add_argument("--speed", type=float, default=3.0)
 ours.add_argument("--heading", type=float, default=0.0)
 ours.add_argument("--circle", action="store_true")
+ours.add_argument("--swing", type=float, default=0.0)
 ours.add_argument("--seed", type=int, default=None, help="default: the scenario's")
 ours.add_argument("--stills", type=float, nargs="*", default=[])
 ours.add_argument("--out", default=os.path.expanduser("~/videos/boat_view.mp4"))
@@ -96,7 +98,7 @@ with launch_simulation(cfg, args):
     first, total = round(args.warm / dt), round((args.warm + args.seconds) / dt)
     for i in range(total):
         gone = min(max(i - first, 0) / max(0.85 * (total - first), 1), 1.0)            # done a little early: the boat lags behind its autopilot
-        pilot.heading[:] = -math.radians(args.heading + 360.0 * gone * args.circle)
+        pilot.heading[:] = -math.radians(args.heading + 360.0 * gone * args.circle + args.swing * (2 * gone - 1))
         with torch.inference_mode():
             env.step(pilot(u.boat_state(), dt))
             s = u.boat_state()
