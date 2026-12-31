@@ -47,11 +47,12 @@ from there. How much lands, stays and leaves is alike for the two ways to draw i
 A hit renews the glass where it lands (`renew`, with `drops` only). A hit is, for each cell of 2.5 mm, FLOOD = 0.02 mm of the spray's water within
 AT_ONCE = 0.1 s, or the splat of one drop from BIG up, of rain too: half as wide as it spreads, drop x We^(1/4) / 2. Such a cell is under a sheet of
 water at once: `_veiled`, the formula that was set for a wave over the camera, less strong: FULL = 0.15 mm thick, thinning as the root of time, open
-where it is under OPENS, the upper edge first, gone after some 0.4 to 1.5 s (a splat 0.2 s). Waves run down it and turn the light, thick water blurs,
-so edges wobble and smear and a bow is still a bow; always straight down the picture, also if the boat rolls. What shows then are other drops: another part of the pattern, the large ones elsewhere in what was hit. Cells that were not hit keep theirs. No water is won or lost, and
-once the sheet is gone as much is covered as without. Which cells: a random field per burst (0.4 to 1.6 x the mean, some 2 cm from one shred to the
-next), so a weak hit takes a part of the glass and a strong one all of it. Random numbers hang on the boat and its own steps alone. All by eye.
-Rain of 50 mm/h renews a glass within some 10 s, 2 mm/h within minutes.
+where it is under OPENS, the upper edge first, gone after some 0.4 to 1.5 s (a splat 0.2 s). Waves run down it and turn the light, thick water blurs
+(noise: always, and one set of waves in place of two), so edges wobble and smear and a bow is still a bow; always straight down the picture, also if
+the boat rolls. What shows then are other drops: another part of the pattern, the large ones elsewhere in what was hit. Cells that were not hit keep
+theirs. No water is won or lost, and once the sheet is gone as much is covered as without. Which cells: a random field per burst (0.4 to 1.6 x the
+mean, some 2 cm from one shred to the next), so a weak hit takes a part of the glass and a strong one all of it. Random numbers hang on the boat and
+its own steps alone. All by eye. Rain from ahead at 13 m/s renews 0.8 of a glass in 10 s at 50 mm/h, 0.6 in 30 s at 10, 0.1 in 30 s at 2.
 Wind on the drops (`drag`): drag 1/2 rho C S a^2 u^2 on the front S a^2 of a cap, together with gravity along the glass. C = 0.36: from [1], whose
 fitted force for wind-driven drops is 0.125 rho u^2 x width x height at 51 deg. It equals the weight of the largest drop that holds at 12 m/s.
 Light (`veil`): a curved drop also gathers light from all around: a share of the picture's mean light, the sun not counted. By eye.
@@ -588,7 +589,9 @@ class LensWater:
             self.batch = torch.zeros_like(self.film, dtype=torch.long)                          # which set of small drops it shows; 0: the first
             self.sheet, self.fade, self.load = (torch.zeros_like(self.film) for _ in range(3))  # [mm] sheet of water; how fast it thins; [m] water of late
             self.turns, self.burst = (torch.zeros(num_boats, dtype=torch.long, device=self.device) for _ in range(2))
-            self._centres = x0 + (torch.arange(nx := self.cells[0], device=self.device) + 0.5) * (x1 - x0) / nx, y0 + (torch.arange(ny := self.cells[1], device=self.device) + 0.5) * (y1 - y0) / ny
+            nx, ny = self.cells
+            self._centres = (x0 + (torch.arange(nx, device=self.device) + 0.5) * (x1 - x0) / nx,
+                             y0 + (torch.arange(ny, device=self.device) + 0.5) * (y1 - y0) / ny)
             self.run = torch.zeros(num_boats, device=self.device)                              # [m] waves on the sheets have run
             self._own = torch.arange(num_boats, device=self.device) * 1237 + seed * 31
         if c.drops:
@@ -1119,7 +1122,7 @@ class LensWater:
         if len(some) == 0:
             return sums
         (gh, gw), (h, w), (fx, fy, cx, cy), glass, ids = sums.shape[2:], size, self.lens, self.cfg.glass, ids[some]
-        if self._nodes is None:                                                                 # once: line of sight of each node, its place on `sheet`, thinner above; noise: every second node will do
+        if self._nodes is None:         # once: line of sight of each node, its place on `sheet`, thinner above; noise: every second node will do
             dev, (x0, x1, y0, y1), each = sums.device, self.window, 2 if self.noise else 1
             ray = torch.stack(torch.meshgrid((torch.arange(0, gw, each, device=dev) * step - cx) / fx, (torch.arange(0, gh, each, device=dev) * step - cy) / fy, indexing="xy"), -1)
             at = (ray * glass - ray.new_tensor([x0, y0])) / ray.new_tensor([x1 - x0, y1 - y0]) * 2 - 1
