@@ -280,8 +280,8 @@ Both count the same water. Between 12, 32 and 128 kept drops the covered share d
 
 **A hit renews the glass where it lands** (31 Dec). Before, the drops one saw hung on the amount of water alone, so after every splash the very same ones were there again. Now each cell of 2.5 mm that gets 0.02 mm
 of spray within 0.1 s is under a sheet of water at once, in which edges wobble and smear; the sheet drains, opens from the upper edge down, is gone after 0.4 to 1.5 s and leaves other drops. Large ones are moved only from and to where the sheet hides all of them, so none is seen to jump: nearly all after a strong hit, a sixth to a fifth after a weak one. Cells that were not hit keep theirs: a weak hit takes a part of
-the glass, a strong one all of it. A single drop from 1.5 mm up, of rain too, does the same on its own splat for a fifth of a second, so heavy rain renews a glass slowly. Thresholds and times are by eye. The water and the covered share after the
-sheet stay as they were; while it is there the wet share goes to 1 where it lies. `CameraCfg.weather(..., renew=False)` gives the old glass.
+the glass, a strong one all of it. A single drop from 1.5 mm up, of rain too, does the same on its own splat for a fifth of a second, so heavy rain renews a glass slowly. Thresholds and times are by eye. In rain of 50 mm/h 2 to 4 % more of the glass is covered than without renewal, from the
+sheets of single drops. The water and the covered share after the sheet stay as they were; while it is there the wet share goes to 1 where it lies. `CameraCfg.weather(..., renew=False)` gives the old glass.
 
 **Wind along the glass** pushes the drops, with gravity in the camera's own tilt and roll. The drag is a published fit for wind-driven drops (0.36 on their front); it equals the weight of the largest drop that holds at
 12 m/s. Below that the drops still go down, at a slant. The same source finds that drops hold 1.8 times better against wind than against weight; that is left out, so ours start a little early.
