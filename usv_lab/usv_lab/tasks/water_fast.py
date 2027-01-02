@@ -24,7 +24,8 @@ Effects, not a renderer. For each pixel:
    Sparks: that share is an average over the pixel's patch of water. One facet of the patch is looked up in the finest ripples (they run with the
    sea), and only what is left of the roughness, SHARP of it, stays an average: a few pixels get all the light and the others none, the same in all.
 4. Foam where the water falls faster than a share of g, now, 0.6 or 1.3 s ago: the same sines with an earlier phase, so nothing is
-   remembered from frame to frame. A fixed lace pattern wears it away.
+   remembered from frame to frame. A fixed lace pattern wears it away. Close by (CLOSE) the same pattern is laid in it twice more, 4 cm to
+   1 cm fine: streaks along the wind and froth, with holes, and the white grows with the thickness of the foam in place of an even patch. By eye.
 5. The air: light from d metres away keeps exp(-fade d) (usv_core/interference_air.py) and gets the light of the sky at the horizon there, brighter
    towards the sun, for the rest. The haze is a layer (`_layer`), so the sky and the sun are seen through more of it the lower one looks. The 50 km of
    a clear day are in the painted sky already. Rain also makes the water rough and dull, with rings of drops within some 10 m, and covers a share of each pixel with drops (`drops`).
@@ -53,6 +54,8 @@ MARCH, STEPS = 14, 24                                       # waves used on the 
 RIPPLE_N, RIPPLE_M = 512, 23.7                              # the tile of ripples: cells, size [m]
 RIPPLE_WAVES = (0.12, 2.4)                                  # [m] their lengths
 LACE_N, LACE_M = 512, 9.3                                   # pattern of foam
+CLOSE = 1.2                                                 # foam closer than this many of its pattern's cells (18 mm) to a pixel gets finer foam in it: in
+                                                            # a picture 1280 wide from 13 m on, wholly from 3 m; in one under 430 wide (47 deg) never
 CLOUD_N = 512
 CLEAR = 50.0                                                # [km] visibility of the day as painted
 POCK = 0.06                                                 # [m] squares of the sea in which one rain drop at a time makes a ring
@@ -591,11 +594,27 @@ def paint(
         0.62 * wp.clamp((fall1 - limit) / rough[e][3], 0.0, 1.0), 0.36 * wp.clamp((fall2 - limit) / rough[e][3], 0.0, 1.0)))
     if amount > 0.0:
         cells = 2.4 * wide * float(LACE_N) / LACE_M
-        v = seen1(lace, LACE_N, 10, x / LACE_M + lace_at[e][0], y / LACE_M + lace_at[e][1], cells * 1.5)
+        close = pixel < 3.0 * FINE and cells < CLOSE
+        if close:                                    # the pattern is finer than the search for the surface: one step closer to it, or seams show
+            miss = wp.clamp((oz + s * d[2] - eta) / wp.max(down + sx * d[0] + sy * d[1], 0.3 * down + 0.02), -0.05, 0.05)
+            x += miss * d[0]
+            y += miss * d[1]
+            u += miss * (d[0] * r[0] + d[1] * r[1]) / RIPPLE_M
+            v += miss * (d[1] * r[0] - d[0] * r[1]) / RIPPLE_M
+        worn = seen1(lace, LACE_N, 10, x / LACE_M + lace_at[e][0], y / LACE_M + lace_at[e][1], cells * 1.5)
         soft = 0.12 + 0.05 * wp.min(cells, 8.0)
-        white = wp.smoothstep(-soft, soft, amount - v) * wp.min(1.0, 0.35 + amount)
+        white = wp.smoothstep(-soft, soft, amount - worn)
+        pale = 0.78
+        if close:
+            by = 1.0 - wp.smoothstep(0.25 * CLOSE, CLOSE, cells)
+            streak = seen1(lace, LACE_N, 10, 7.0 * u, 18.0 * v, cells * 27.0 * LACE_M / RIPPLE_M)            # u: down the wind; whole numbers, for u and v jump by 1
+            froth = seen1(lace, LACE_N, 10, 38.0 * u + 0.37, 50.0 * v + 0.11, cells * 75.0 * LACE_M / RIPPLE_M)
+            thick = amount - worn - 0.45 * (streak - 0.4) - 0.3 * (froth - 0.4)
+            white = wp.lerp(white, 1.0 - wp.exp(-5.0 * wp.max(thick + 0.08, 0.0)), by)
+            pale -= 0.2 * by * froth
+        white *= wp.min(1.0, 0.35 + amount)
         lit = wp.max(sun[2] - 0.5 * (sx * sun[0] + sy * sun[1]), 0.1)
-        sea = wp.lerp(sea, (day.ambient[e] + light * (lit * 0.3183)) * 0.78, white)
+        sea = wp.lerp(sea, (day.ambient[e] + light * (lit * 0.3183)) * pale, white)
     sea = from_afar(day, e, sea, view, s * size)
     if share < 1.0:
         sea = wp.lerp(colour, sea, share)

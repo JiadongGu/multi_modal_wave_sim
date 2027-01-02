@@ -63,10 +63,13 @@ water.reset(env_ids)                                     # at reset: another day
 ```
 
 `FastWaterCfg` holds the ranges a day is drawn from: height and side of the sun, clouds, exposure, warmth, colour of the water, roughness, foam.
+Close to the camera (from 13 m on in a picture 1280 wide, wholly from 3 m) foam gets streaks along the wind, froth and holes, and its white grows with its thickness; pictures under some 430 pixels wide (47 degrees), so the 128 x 96 of training, are drawn as before. By eye.
+It flickers more where much of it is near: at 960 x 540, 0.8 m over sea state 6, pixels within 5 m change by 20 of 255 from one picture to the next (1/30 s) in place of 15; in sea states 3 and 5 as before (19 and 27).
 
 **Light first.** `water.light(...)` gives the light itself (half floats, 1 about white, the sun in the ten thousands) and `water.develop(light)` the picture;
 `draw` is both. `BoatView` puts spray and drops between them. The sun's path is made of sparks: a pixel looks one facet of its water up in the finest
-ripples, so a few pixels are bright and the rest dark, with the light of the smooth formula on average (test). Set by eye against 14 photos and 9 clips, then
+ripples, so a few pixels are bright and the rest dark, with the light of the smooth formula on average (test). One spark lasts less than a picture at 30 a second
+(likeness of single pixels from one to the next 0.2; patches of 10 pixels are steady): look at this before a policy is shown the path picture by picture. Set by eye against 14 photos and 9 clips, then
 measured beside one photo (sun 14 deg, choppy water), share of the path's core at 240 or more of 255:
 
 | | under the horizon | middle | at the boat | pure white, of all water |

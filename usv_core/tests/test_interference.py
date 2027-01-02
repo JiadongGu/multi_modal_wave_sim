@@ -599,6 +599,27 @@ def test_the_pieces_of_a_puff_are_the_same_until_it_lands_and_hold_its_water():
     assert torch.equal(c.kind[on], kind[on])
 
 
+def test_a_plume_leaves_where_it_is_set_or_where_the_formula_throws():
+    """The middle of the water that leaves, boat lengths ahead of midship, by default against splash.py's own water, and with `plume` against that setting."""
+    got, eye = {}, (0.22, 0.38)
+    assert SprayCfg().plume is None and SprayCfg.light().plume is None
+    for plume in (eye, None):
+        place, mass = [], []
+        for i, (c, keel) in enumerate(fall(256, plume=plume, gather=0.02)):
+            new = (c.mass > 0) & (c.age <= 1 / 60 + 1e-6)
+            place.append((c.pos[..., 0] - c.vel[..., 0] * c.age - 3.0 * i / 60)[new] / HULL.length)
+            mass.append(c.mass[new])
+        place, order = torch.cat(place).sort()
+        got[plume] = float(place[torch.searchsorted(torch.cat(mass)[order].cumsum(0), sum(m.sum() for m in mass) / 2)])
+    given = c._flew.sum((0, 2)).cumsum(0) / c._flew.sum()                                      # by place, stern to stem
+    k = int(torch.searchsorted(given, 0.5))
+    x = torch.cat([c.shape.x[:1], c.shape.x])                                                  # a place's water lies from the one behind it up to it
+    before = given[k - 1]
+    formula = float(x[k] + (0.5 - before) / (given[k] - before) * (x[k + 1] - x[k])) / HULL.length
+    assert abs(got[eye] - 0.27) < 0.05                                              # 0.22 to 0.38, less the quarter that washes aft
+    assert abs(got[None] - formula) < 0.05 and abs(got[eye] - formula) > 0.1, (got, formula)
+
+
 def test_settings_of_the_beams_are_checked():
     for bad in (dict(source="hose"), dict(lumps=1), dict(stream=0.0), dict(foam=-1.0), dict(specks=0), dict(scale=(0.0, 3.0)), dict(stretch=0.5)):
         with pytest.raises(ValueError):
@@ -640,7 +661,8 @@ def within(hull, q, by=0.0):
 def test_spray_never_passes_through_the_boat(hull, cfg, dt, clip):
     """No puff inside the hull after any step; none that went through it: never over the middle line, no straight line between two steps that
     cuts its curved side deeper than `clip` (in 0.1 s the wind carries a puff 2 m round the bow: the way bends, the line does not;
-    there one line in 100,000 cuts deeper, 5 of 532,264 and 6 of 540,106 over 12 seeds with two versions of splash.py, so up to 2 of a run's 45,000 may); less than 2 % of the volume of what the sensors see inside; the water adds up."""
+    there one line in 100,000 cuts deeper, 5 of 532,264 and 6 of 540,106 over 12 seeds with two versions of splash.py, so up to 2 of a run's 45,000 may;
+    for the planing bow at 10 Hz that is counted over many seeds, in the next test); less than 2 % of the volume of what the sensors see inside; the water adds up."""
     seen, u, aboard = 0, torch.linspace(0, 1, 41)[:, None, None, None], 0.0
     g = torch.Generator().manual_seed(1)
     ball = torch.randn(48, 3, generator=g)
@@ -653,7 +675,7 @@ def test_spray_never_passes_through_the_boat(hull, cfg, dt, clip):
         seen += int(on.sum())
         assert not bool((within(hull, end) & on).any())
         deep += int((within(hull, way, clip).any(0) & on).sum())
-        assert deep <= (2 if dt > 0.05 else 0)
+        assert hull is PLANING and dt > 0.05 or deep <= (2 if dt > 0.05 else 0)
         past = c._from[..., 1] * end[..., 1] < 0
         cut = c._from + (end - c._from) * (c._from[..., 1] / (c._from[..., 1] - end[..., 1])).nan_to_num(0.0)[..., None]
         assert not bool((past & on & within(hull, cut, 0.02)).any())
@@ -668,6 +690,25 @@ def test_spray_never_passes_through_the_boat(hull, cfg, dt, clip):
             volume, inside = volume + float(part.sum()), inside + float((within(hull, own).float().mean(1) * part).sum())
         aboard = float(c.aboard.sum() / c.thrown.sum().clamp_min(1e-9))
     assert seen > 2000 and inside < 0.02 * volume and aboard < 0.5
+
+
+DEEPEST = {True: 0.45, False: 0.50}                       # [m] light, full. Measured over the 24 seeds: 0.429 and 0.479; with the old place of the spray 0.470 and 0.525
+
+
+@pytest.mark.parametrize("light", [True, False], ids=["light", "full"])
+def test_few_ways_cut_the_round_bow_of_a_planing_boat_and_none_deeply(light):
+    """At 10 steps a second, seeds 0 to 23 (light) and 0 to 11 (full; half a minute each): straight lines between two steps that cut the hull deeper than 0.25 m, at most 4 in 100,000, and none deeper
+    than DEEPEST. Until Jan 2027 a single run was allowed 2; the old place of the spray (`plume`) broke that in 6 of 48 runs, the new one in 6.
+    Measured over seeds 0 to 23, old place / new: light 18 of 1,074,813 / 29 of 1,035,638, full 35 of 2,051,059 / 43 of 1,981,743."""
+    seen, deep, worst, u = 0, 0, 0.0, torch.linspace(0, 1, 41)[:, None, None, None]
+    for seed in range(24 if light else 12):
+        for c in rolling(PLANING, dt=0.1, cfg=SprayCfg.light() if light else SprayCfg(foam=0.0), seed=seed):
+            on, end = c.mass > 0, c._seen(c.pos, *c.boat)
+            half, deck = outline(PLANING, (way := c._from + (end - c._from) * u)[..., 0], way[..., 2])
+            inside = torch.minimum(half - way[..., 1].abs(), deck - way[..., 2]).amax(0)[on]
+            seen, deep = seen + len(inside), deep + int((inside > 0.25).sum())
+            worst = max(worst, float(inside.max()) if len(inside) else 0.0)
+    assert seen > 500_000 and deep <= 4e-5 * seen and worst < DEEPEST[light], (seen, deep, worst)
 
 
 def test_without_a_solid_boat_the_same_spray_is_inside_it():

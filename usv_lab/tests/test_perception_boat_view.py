@@ -393,6 +393,39 @@ def test_falling_rain_is_drawn_and_kept_apart(boats):
     assert boats("boat: {camera: training}").boat_view.drops.max() == 0
 
 
+def test_the_streaks_lean_the_way_the_wind_blows(boats):
+    """Wind from the right carries the drops to the left while they fall, from the left to the right."""
+    lean = {}
+    for side in (90, -90):
+        env, total = boats(f"air: {{rain_mm_h: 40}}\nsky: {{clouds_share: 1}}\nboat: {{camera: training}}\nwind: {{speed_ms: 14, from_deg: {side}}}", 6), 0.0
+        blows = env.weather.wind.at(torch.zeros(6, 1, 3), 0.0, 1.5)[:, 0, 1].mean()                  # + to the left
+        for _ in range(6):
+            env.sim_time += env.step_dt
+            d = env.boat_view.drops
+            right, down = (d[:, 1:-1, 2:] - d[:, 1:-1, :-2]), (d[:, 2:, 1:-1] - d[:, :-2, 1:-1])
+            total += float((right * down).sum())                                               # + where bright lines run from the upper right to the lower left
+        lean[side] = total * float(blows.sign())
+        assert abs(blows) > 5
+    assert lean[90] > 0 and lean[-90] > 0, lean
+
+
+def test_the_drops_on_the_glass_are_given_the_sun(boats, monkeypatch):
+    """The sun stands beside the picture: only the drops can show it. They are lighter than the same drops drawn without it, most on its side."""
+    env = boats("air: {rain_mm_h: 6}\nsky: {clouds_share: 0.5, sun_height_deg: 12, sun_from_deg: 30}\nwind: {speed_ms: 10}\nboat: {camera: training}", 6)
+    env.camera.data.output["distance_to_image_plane"][:] = math.inf
+    module, more = sys.modules[type(env.boat_view).__module__], []
+    draw = module.through_spray
+
+    def both(*a, **k):
+        seen = draw(*a, **k)
+        more.append((seen.rgb.float() - draw(*a, **{**k, "sun": None}).rgb.float()).mean(-1) * (seen.wet > 0.5))
+        return seen
+    monkeypatch.setattr(module, "through_spray", both)
+    run(env, 12).boat_view.rgb
+    left, right = more[-1][:, :, :W // 2].mean(), more[-1][:, :, W // 2:].mean()
+    assert float(right) > 0.005 and float(right) > 5 * float(left.abs())
+
+
 def test_a_clear_day_without_the_sun_in_view_is_the_picture_as_it_was(boats):
     """Mean difference under 3 of 255 against the picture before light went through the chain (its means over 16 x 16 pixels, kept here)."""
     env = run(boats("wind: {speed_ms: 8}\nsky: {sun_height_deg: 30, sun_from_deg: 180}\nboat: {camera: training}\nrun: {seed: 4}", 2), 1.0)

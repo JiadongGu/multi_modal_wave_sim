@@ -16,8 +16,9 @@ along both sides. They are thrown while the bow goes down: at every step what sp
 already. The rest is BY EYE, beside clips from boats, not measured:
   how much   water x `scale`, small slams twice that, none more than `most`; nothing at a mere touch, nor from water slower than 1-2.5 m/s or
              once the bow has slowed down: that only swells up and turns white. The lower side of a leaning boat throws e times more every `lean` deg
-  where      the water of a side gathers into two plumes, one the larger, drawn at each slam within `plume`, `gather` wide; a quarter washes low
-             along the hull behind them
+  where      the water of a side gathers into two plumes, one the larger, `gather` wide, where splash.py throws it in this slam: near the stem at
+             first, moving aft as the bow goes down; a quarter washes low along the hull. `plume` = (0.22, 0.38), as set by eye on one clip and the
+             default up to Jan 2027: at a place drawn there for each slam, 0.05-0.11 boat lengths too far aft of splash.py on our boat
   how fast   all of a plume moves alike, at twice the closing speed, in the direction splash.py gives; x `reach`, x `lift` upward, little of it
              ahead; its puffs differ by `round`, evenly within a ball, never toward the hull. After `before` it breaks into drops (`fine`), the air
              stops it, and it hangs as a veil that the wind carries aft and the gusts of a puff's own size widen. Up to LEE of the wind acts at
@@ -124,6 +125,7 @@ LEE = 6.0                                               # [m/s] wind that new sp
 PROBES, ROOM = 12, 0.02                                 # places looked at on a puff's way past the boat; [m] a puff's middle keeps off its side
 FOAM, CELL = 128, 0.16                                  # cells of white water a side, and their size [m]; around and around as the boat goes on
 WHITE = 1.0                                             # [m^2] water made white by 1 kg that lands. By eye
+SMALL = 0.35                                            # share of a side's water in the smaller of its two plumes. By eye
 PIECE = 0.16                                            # radius of a piece of the beams' puffs / the puff's, for 16 pieces
 WAVES = 4.0                                             # [rad per radius of the lump] of the largest; each next is half as long and as high
 TURN = ((0.36, 0.48, -0.80), (-0.80, 0.60, 0.00), (0.48, 0.64, 0.60))         # a rotation from each size of waves to the next
@@ -179,7 +181,8 @@ class SprayCfg:
     most: float = 0.009                                 # [kg / m^3 of boat length cubed] the most a slam throws: 0.5 kg for 3.8 m, 2 kg for 6.1 m. By eye
     plunge: float = 3.0                                 # `most` grows with this power of the depth over DEEP (3 times at most), `before` with the depth itself. By eye
     shelter: float = 0.1                                # [s] time after which spray has felt most of a wind over LEE. By eye
-    plume: tuple[float, float] = (0.22, 0.38)           # where a plume leaves the side, boat lengths ahead of midship; drawn at each slam
+    plume: tuple[float, float] | None = None            # where a plume leaves the side: where splash.py throws the water; (low, high): boat lengths ahead
+                                                        # of midship, drawn at each slam. Up to Jan 2027: (0.22, 0.38)
     round: tuple[float, float] = (0.2, 0.35)            # how much its puffs differ in speed, all ways, over the speed they share: how round it grows
     gather: float = 0.05                                # how wide it is where it leaves, boat lengths
     lean: float = 9.0                                   # [deg] heel at which the lower side throws e times the water of the other
@@ -399,6 +402,7 @@ class SprayCloud:
         self.drift = torch.zeros(n, 2, **kw)                                            # [m] how far the surface has carried it
         self.level = torch.zeros(n, 4, **kw)                                            # height of the water 4 m ahead, behind, left, right in x and y
         self._given = torch.zeros(n, len(self.shape.x), 2, **kw)                        # [kg] thrown in this slam so far, by place and side
+        self._flew = torch.zeros_like(self._given)                                      # [kg] the part of it that is spray, with plume=None
         self._since = torch.full((n,), math.inf, **kw)                                  # [s] since the bow touched; inf: not going down
         self._hit = torch.zeros(n, **kw)                                                # [m/s] how fast the bow touched
         self._plume = torch.zeros(n, 2, 2, **kw)                                        # where the two plumes of each side stand
@@ -750,10 +754,13 @@ class SprayCloud:
         part = (self._gap / (self._gap - gap)).clamp(0.0, 1.0)
         since = torch.where(slam, (1 - part) * dt, self._since + dt)
         since = torch.where((gap <= 0) & (rate > 0.15 * SLAM_FROUDE * top) & (since < 1.5), since, math.inf)
-        self._given = torch.where(slam[:, None, None], 0.0, self._given)
+        self._given, self._flew = (torch.where(slam[:, None, None], 0.0, v) for v in (self._given, self._flew))
         self._torn = torch.where(slam[:, None], 2 * math.pi * self._rand((n, 6)), self._torn)
-        lo, hi = c.plume
-        self._plume = torch.where(slam[:, None, None], lo + (hi - lo) * self._rand((n, 2, 2)), self._plume)
+        lo, hi = c.plume or (0.0, 1.0)
+        lie = lo + (hi - lo) * self._rand((n, 2, 2))
+        if c.plume is None:                                                             # which part of the side's water lies aft of it: the large one ahead of the small one
+            lie = lie * lie.new_tensor([1 - SMALL, SMALL]) + lie.new_tensor([SMALL, 0.0])
+        self._plume = torch.where(slam[:, None, None], lie, self._plume)
         self.slam, self.slams = slam, self.slams + slam
         self.closing = torch.where(slam, rate, 0.0).clamp(max=top)
         self._hit = torch.where(slam, self.closing, self._hit)
@@ -802,8 +809,19 @@ class SprayCloud:
         sides = sides * new.sum((1, 2))[:, None] / sides.sum(1, keepdim=True).clamp_min(1e-12)
         side = (((torch.arange(k, device=self.device) + unit()) / k) * sides.sum(1, keepdim=True) >= sides[:, :1]).long()
         side = torch.where(sides[:, 1:] > 0, side, 0)
-        lobe = (unit() < 0.35).long()
-        middle, wide = self._plume[ids][..., :2] * L, c.gather * L                                  # [M, 2, 2] sides, plumes: m ahead of midship
+        lobe = (unit() < SMALL).long()
+        middle, wide = self._plume[ids] * L, c.gather * L                                           # [M, 2, 2] sides, plumes: m ahead of midship
+        if c.plume is None:
+            self._flew[ids] += new
+            part = self._flew[ids].cumsum(1).transpose(1, 2).contiguous()                           # [M, 2, S] what flew in this slam so far, from the stern on
+            part = part / part[..., -1:].clamp_min(1e-12)
+
+            def lies(u):                                                                            # [M, 2, any] parts -> with so much of the water aft of it: m ahead of midship
+                above = torch.searchsorted(part, u.clamp(1e-6, 1 - 1e-6).contiguous()).clamp(1, s - 1)
+                low, high, x = part.gather(2, above - 1), part.gather(2, above), self.shape.x
+                return x[above - 1] + ((u - low) / (high - low).clamp_min(1e-9)).clamp(0, 1) * (x[above] - x[above - 1])
+
+            middle = lies(self._plume[ids])
         far = (self.shape.x[None, :, None, None] - middle[:, None]) / wide                          # [M, S, 2, 2]
         weigh = new[..., None] * (torch.exp(-far.square() / 2) + 1e-4)
         flip = self._side[[0, -1]][:, None, None] * torch.tensor([0.0, 1.0, 0.0], device=self.device) + torch.tensor([1.0, 0.0, 1.0], device=self.device)          # [2, 1, 3] left as right
@@ -812,7 +830,9 @@ class SprayCloud:
         mean = mean[:, None] * flip                                                                 # [M, 2, 2, 3]
         x = middle[row, side, lobe] + wide * unit().mul(2).sub(1) * (0.4 + 0.8 * unit())
         skirt = unit() < 0.25                                                                       # and some washes along the hull behind it, low
-        x = torch.where(skirt, middle[row, side, lobe] - 0.3 * L * unit(), x)
+        aft = unit()
+        aft = middle[row, side, lobe] - 0.3 * L * aft if c.plume else lies(aft[:, None].expand(-1, 2, -1)).gather(1, side[:, None])[:, 0]
+        x = torch.where(skirt, aft, x)
         gx = (x - self.shape.x[0]) / (self.shape.x[-1] - self.shape.x[0]) * (s - 1)
         near = gx.floor().long().clamp(0, s - 2)
         w = (gx - near).clamp(0, 1)[..., None]
