@@ -16,8 +16,9 @@ along both sides. They are thrown while the bow goes down: at every step what sp
 already. The rest is BY EYE, beside clips from boats, not measured:
   how much   water x `scale`, small slams twice that, none more than `most`; nothing at a mere touch, nor from water slower than 1-2.5 m/s or
              once the bow has slowed down: that only swells up and turns white. The lower side of a leaning boat throws e times more every `lean` deg
-  where      the water of a side gathers into two plumes, one the larger, drawn at each slam within `plume`, `gather` wide; a quarter washes low
-             along the hull behind them. `plume` was set on one clip and is too far aft for a bow that touches at the stem; None: where splash.py has it
+  where      the water of a side gathers into two plumes, one the larger, `gather` wide, where splash.py throws it in this slam: near the stem at
+             first, moving aft as the bow goes down; a quarter washes low along the hull. `plume` = (0.22, 0.38), as set by eye on one clip and the
+             default up to Jan 2027: at a place drawn there for each slam, 0.05-0.11 boat lengths too far aft of splash.py on our boat
   how fast   all of a plume moves alike, at twice the closing speed, in the direction splash.py gives; x `reach`, x `lift` upward, little of it
              ahead; its puffs differ by `round`, evenly within a ball, never toward the hull. After `before` it breaks into drops (`fine`), the air
              stops it, and it hangs as a veil that the wind carries aft and the gusts of a puff's own size widen. Up to LEE of the wind acts at
@@ -180,8 +181,8 @@ class SprayCfg:
     most: float = 0.009                                 # [kg / m^3 of boat length cubed] the most a slam throws: 0.5 kg for 3.8 m, 2 kg for 6.1 m. By eye
     plunge: float = 3.0                                 # `most` grows with this power of the depth over DEEP (3 times at most), `before` with the depth itself. By eye
     shelter: float = 0.1                                # [s] time after which spray has felt most of a wind over LEE. By eye
-    plume: tuple[float, float] | None = (0.22, 0.38)    # where a plume leaves the side, boat lengths ahead of midship; drawn at each slam. None: where
-                                                        # splash.py throws the water, nearer the stem, and moving aft as the bow goes down
+    plume: tuple[float, float] | None = None            # where a plume leaves the side: where splash.py throws the water; (low, high): boat lengths ahead
+                                                        # of midship, drawn at each slam. Up to Jan 2027: (0.22, 0.38)
     round: tuple[float, float] = (0.2, 0.35)            # how much its puffs differ in speed, all ways, over the speed they share: how round it grows
     gather: float = 0.05                                # how wide it is where it leaves, boat lengths
     lean: float = 9.0                                   # [deg] heel at which the lower side throws e times the water of the other

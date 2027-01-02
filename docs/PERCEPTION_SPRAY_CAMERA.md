@@ -170,6 +170,8 @@ meets the water and the way the water leans were placed by hand, not predicted. 
   0.03 % of the volume of what the sensors see. 2.4 % of the water comes down on the deck at 30 steps a second, 3 % at 10. A straight line between two steps still cuts the curved side by over
   0.15 m in 32 of 861,000 ways at 10 steps a second, in none at 30; the way itself bends round the hull.
 - The water gathers into rounded plumes some way aft of the stem; the lower side throws more.
+  Since 2 Jan 2027 they stand where splash.py throws the water (`SprayCfg.plume=None`): 0.05-0.11 boat lengths nearer the stem on our boat. The pictures and numbers in this file were made with the
+  old place, `plume=(0.22, 0.38)`; beside this clip the two look nearly alike.
 - Spray is as bright as the sky and half way to white from the colour of its brightest part. Over the dinghy's clip: ours 196 / 198 / 207 where thick, the clip's own brightest tenth
   213 / 213 / 211. Not checked there: place, size, shape.
 
