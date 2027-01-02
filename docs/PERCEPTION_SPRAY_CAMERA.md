@@ -279,7 +279,7 @@ heavy rain from ahead: after 10 s one drop had run, after 40 s 33. A drop that r
 Both count the same water. Between 12, 32 and 128 kept drops the covered share differs by less than 20 % (measured: 3 %).
 
 **A hit renews the glass where it lands** (31 Dec). Before, the drops one saw hung on the amount of water alone, so after every splash the very same ones were there again. Now each cell of 2.5 mm that gets 0.02 mm
-of spray within 0.1 s is under a sheet of water at once, in which edges wobble and smear; the sheet drains, opens from the upper edge down, is gone after 0.4 to 1.5 s and leaves other drops, large ones too. Cells that were not hit keep theirs: a weak hit takes a part of
+of spray within 0.1 s is under a sheet of water at once, in which edges wobble and smear; the sheet drains, opens from the upper edge down, is gone after 0.4 to 1.5 s and leaves other drops. Large ones are moved only from and to where the sheet hides all of them, so none is seen to jump: nearly all after a strong hit, a sixth to a fifth after a weak one. Cells that were not hit keep theirs: a weak hit takes a part of
 the glass, a strong one all of it. A single drop from 1.5 mm up, of rain too, does the same on its own splat for a fifth of a second, so heavy rain renews a glass slowly. Thresholds and times are by eye. The water and the covered share after the
 sheet stay as they were; while it is there the wet share goes to 1 where it lies. `CameraCfg.weather(..., renew=False)` gives the old glass.
 

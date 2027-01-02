@@ -678,6 +678,44 @@ def test_without_a_hit_the_drops_stay_and_each_boat_is_on_its_own(drops):
     assert not torch.equal(both[1][0][0], both[1][0][1])
 
 
+def hidden(glass, place, radius):
+    """[N, k] is a drop of this base radius at `place` [N, k, 2] all under a fresh sheet of water?"""
+    x0, x1, y0, y1 = glass.window
+    (nx, ny), (x, y) = glass.cells, glass._centres
+    dx = ((place[..., 0, None] - x).abs() - (x1 - x0) / nx / 2).clamp_min(0)[:, :, None, :]
+    dy = ((place[..., 1, None] - y).abs() - (y1 - y0) / ny / 2).clamp_min(0)[:, :, :, None]
+    far = torch.where(glass.sheet[:, None] < ic.FULL, (dx ** 2 + dy ** 2).sqrt(), math.inf)
+    return far.amin((2, 3)) > radius
+
+
+@pytest.mark.parametrize("drops", ["tracked", "noise"])
+@pytest.mark.parametrize("rate, small", [(10.0, 0.45), (50.0, 0.7)])
+def test_in_rain_no_large_drop_is_seen_to_jump_or_to_appear(drops, rate, small):
+    """Each large drop, step by step, 10 s without a hit. noise: one that begins a new round has at most `small` of the largest drop's width (2.6 mm base
+    radius) after its first step, as without renewal (0.41 and 0.64 measured); one that sits keeps its place. Both kinds: what _renew moves (the
+    rest are drops that land, merge and run) was and is all under the sheet."""
+    n = 16
+    glass = showers(n, rate, 5.0, (-10.0, 0.0), (3.0, 0.0, 0.0), (0, 10, 0), drops=drops)
+    none, quat, renew, seen = cloud([[0.0] * 5], n), quat_from_euler(torch.zeros(n), torch.full((n,), math.radians(10)), torch.zeros(n)), glass._renew, 0
+
+    def watched(*args):
+        was, wide = glass.place.clone(), torch.where(glass.volume > 0, glass.base(), -1.0)
+        renew(*args)
+        moved = (wide > 0) & (glass.place != was).any(-1)
+        assert bool((hidden(glass, was, wide) & hidden(glass, glass.place, wide))[moved].all())
+    glass._renew = watched
+    for _ in range(300):
+        was, phase = glass.place.clone(), glass.phase.clone() if drops == "noise" else None
+        glass.step(none, torch.zeros(n, 3), quat, AHEAD.expand(n, 3), 1 / 30, (-10.0, 0.0), rate)
+        seen += int((glass.volume > 0).sum())
+        if drops == "noise":
+            new, wide = glass.phase.floor() != phase.floor(), glass.base()
+            assert bool((~new | (wide <= small * glass.largest) | hidden(glass, glass.place, wide)).all())
+            sits = ~new & (torch.remainder(glass.phase, 1.0) < ic.SLIDE)
+            assert torch.equal(glass.place[sits], was[sits])
+    assert seen > 1000
+
+
 @pytest.mark.parametrize("drops", ["tracked", "noise"])
 def test_rain_renews_the_glass_drop_by_drop(drops):
     share = lambda rate, seconds: float((showers(64, rate, seconds, (-10.0, 0.0), (3.0, 0.0, 0.0), (0, 10, 0), drops=drops).batch > 0).float().mean())
