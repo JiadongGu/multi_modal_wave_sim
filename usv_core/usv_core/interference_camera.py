@@ -880,6 +880,8 @@ class LensWater:
             low, size = x.new_tensor([x0, y0]), x.new_tensor([x1 - x0, y1 - y0])
             there = low + torch.remainder((place - low)[:, :, None] * torch.where(one[..., 2:4] > 0.5, 1.0, -1.0) + one[..., :2] * size, size)
         fits = self._hidden(there, wide, bare)
+        if not self.noise:                                                                              # nor onto a drop that is there
+            fits &= ~((there[:, :, :, None] - place[:, None, None]).norm(dim=-1) < (wide[:, :, None] + wide[:, None])[:, :, None] * (wide > 0)[:, None, None]).any(-1)
         which, swept = fits.float().argmax(-1), swept & fits.any(-1)
         if self.noise:
             self.phase[rows] = self.phase[rows] + swept * k[which]
